@@ -1,24 +1,24 @@
-//! Bit- and byte-level readers for decoders.
+//! Bit-level and byte-level readers for decoders.
 
 use crate::Error;
 
-/// An error in a named codec.
+/// An error of a named codec.
 #[must_use]
 pub fn corrupt(codec: &str) -> Error {
     Error::Corrupt(codec.to_owned())
 }
 
-/// Reads bits most significant first.
+/// A reader of bits, most significant first.
 #[derive(Debug)]
 pub struct BitReader<'a> {
     data: &'a [u8],
-    /// Position in bits.
+    /// The position in bits.
     pos: usize,
     codec: &'static str,
 }
 
 impl<'a> BitReader<'a> {
-    /// A reader at the start of `data`, naming `codec` in errors.
+    /// Create a reader at the start of `data`, which names `codec` in its errors.
     #[must_use]
     pub fn new(data: &'a [u8], codec: &'static str) -> Self {
         Self {
@@ -28,10 +28,10 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// The next bit.
+    /// Read the next bit.
     ///
     /// # Errors
-    /// [`Error::Corrupt`] past the end.
+    /// [`Error::Corrupt`] past the end of the data.
     pub fn bit(&mut self) -> Result<bool, Error> {
         let byte = self
             .data
@@ -43,10 +43,10 @@ impl<'a> BitReader<'a> {
         Ok(b)
     }
 
-    /// `n` (at most 64) bits as a big-endian number.
+    /// Read `n` bits, at most 64, as a big-endian number.
     ///
     /// # Errors
-    /// [`Error::Corrupt`] past the end or for `n > 64`.
+    /// [`Error::Corrupt`] past the end of the data or for `n > 64`.
     pub fn bits(&mut self, n: u32) -> Result<u64, Error> {
         if n > 64 {
             return Err(corrupt(self.codec));
@@ -70,10 +70,10 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// A little-endian `u32` at `at`.
+/// Read a little-endian `u32` at `at`.
 ///
 /// # Errors
-/// [`Error::Corrupt`] past the end.
+/// [`Error::Corrupt`] past the end of the data.
 pub fn le32(data: &[u8], at: usize, codec: &str) -> Result<u32, Error> {
     let b = at
         .checked_add(4)
@@ -87,10 +87,10 @@ pub fn le32(data: &[u8], at: usize, codec: &str) -> Result<u32, Error> {
     ]))
 }
 
-/// A big-endian unsigned number of `n` bytes at `at`.
+/// Read a big-endian unsigned number of `n` bytes at `at`.
 ///
 /// # Errors
-/// [`Error::Corrupt`] past the end.
+/// [`Error::Corrupt`] past the end of the data.
 pub fn be(data: &[u8], at: usize, n: usize, codec: &str) -> Result<u64, Error> {
     let b = at
         .checked_add(n)

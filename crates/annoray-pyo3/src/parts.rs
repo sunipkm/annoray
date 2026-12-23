@@ -1,17 +1,19 @@
 //! The exchange format ("parts") between annoray values in Rust and the `annoray` Python
-//! package: plain Python dicts of numpy arrays and strings, which any extension module can
-//! build and read without access to another module's Rust types.
+//! package.
+//! The parts are plain Python dicts of NumPy arrays and strings, which any extension module can
+//! build and read without access to the Rust types of another module.
 //!
-//! The same code runs on both sides: in `annoray._annoray` (whose `_array_from_parts`,
-//! `_array_to_parts` and their dataset and tree counterparts call it) and in every extension
-//! that links this crate. [`PROTOCOL`](crate::PROTOCOL) names the format; both sides check
-//! that they agree before exchanging anything.
+//! The same code runs on both sides: in `annoray._annoray`, whose `_array_from_parts`,
+//! `_array_to_parts` and their dataset and tree counterparts call it, and in every extension
+//! that links this crate.
+//! The constant [`PROTOCOL`](crate::PROTOCOL) names the format, and both sides check that they
+//! agree before exchanging anything.
 //!
-//! # The format (protocol 1)
+//! # The Format (Protocol 1)
 //!
-//! A **variable** is a dict:
+//! A **variable** is a dict with the following keys:
 //!
-//! | key | value |
+//! | Key | Value |
 //! |---|---|
 //! | `"dims"` | tuple of `str` |
 //! | `"kind"` | `"number"`, `"text"`, `"datetime"`, `"timedelta"` or `"cfdate"` |
@@ -21,10 +23,12 @@
 //! | `"time_zone"` | the zone of `datetime` values, or `None` |
 //! | `"attrs"` | dict of `str` → `str`, list of `str`, or numeric numpy array / scalar |
 //!
-//! A **data array** is `{"name", "variable", "coords"}` (`coords`: name → variable), a
-//! **dataset** `{"data_vars", "coords", "attrs"}`, and a **tree**
-//! `{"name", "dataset", "children"}` (`children`: name → tree, recursively). Encodings
-//! (how values are stored on disk) are not part of the format.
+//! A **data array** is `{"name", "variable", "coords"}`, where `coords` maps names to
+//! variables.
+//! A **dataset** is `{"data_vars", "coords", "attrs"}`.
+//! A **tree** is `{"name", "dataset", "children"}`, where `children` maps names to trees,
+//! recursively.
+//! Encodings, which describe how values are stored on disk, are not part of the format.
 
 use annoray::units::{Calendar, CfDate};
 use annoray::{
@@ -41,21 +45,22 @@ use crate::convert::{
     attrs_from_py, attrs_to_py, into_numpy, nanos_from_numpy, numbers_from_numpy, numpy_buffer,
 };
 
-/// Values a variable lends instead of a copy (a read-only numpy view of its data), when it
-/// can: given the variable, `Some(array)` or `None` to copy.
+/// The lending of values by a variable instead of a copy, as a read-only NumPy view of its
+/// data, where it can.
+/// Given the variable, the function returns `Some(array)`, or `None` to copy.
 pub type Lend<'a, 'py> = &'a dyn Fn(&Variable) -> PyResult<Option<Bound<'py, PyAny>>>;
 
 fn value_error(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
-/// A required entry of a parts dict.
+/// Return a required entry of a parts dict.
 fn item<'py>(d: &Bound<'py, PyDict>, key: &str) -> PyResult<Bound<'py, PyAny>> {
     d.get_item(key)?
         .ok_or_else(|| PyValueError::new_err(format!("annoray parts: missing {key:?}")))
 }
 
-/// An optional string entry (`None` or absent for none).
+/// Return an optional string entry, which is `None` when the entry is `None` or absent.
 fn opt_str(d: &Bound<'_, PyDict>, key: &str) -> PyResult<Option<String>> {
     match d.get_item(key)? {
         Some(v) if !v.is_none() => Ok(Some(v.extract()?)),
@@ -74,7 +79,8 @@ fn dict<'py>(v: &Bound<'py, PyAny>, what: &str) -> PyResult<Bound<'py, PyDict>> 
 /// A one-byte field of a CF date (month, day, hour, minute or second).
 type Field = fn(&CfDate) -> u8;
 
-/// `values` as numpy (moved, not copied, for numbers), with the kind and the calendar.
+/// Convert `values` to NumPy, moved rather than copied for numbers, with the kind and the
+/// calendar.
 fn values_into_py<'py>(
     py: Python<'py>,
     t: TypedArray<Owned>,
@@ -116,7 +122,7 @@ fn values_into_py<'py>(
     })
 }
 
-/// One field array of CF dates, as `T`.
+/// Return one field array of CF dates, as `T`.
 fn field<T: numpy::Element + Copy>(fields: &Bound<'_, PyDict>, key: &str) -> PyResult<ArrayD<T>> {
     let a = item(fields, key)?;
     let dtype = numpy::dtype::<T>(a.py());
@@ -197,7 +203,7 @@ fn values_from_py(
     })
 }
 
-/// Whether a variable of `dtype` can lend its values (numbers, date-times, durations).
+/// Return whether a variable of `dtype` can lend its values (numbers, date-times, durations).
 #[must_use]
 pub fn lends(dtype: DType) -> bool {
     !matches!(dtype, DType::Str | DType::CfDate)
@@ -227,11 +233,11 @@ fn kind_of(dtype: DType) -> &'static str {
     }
 }
 
-/// A variable's parts, its values moved into numpy (numbers without a copy; lazily read
-/// values are read).
+/// Return the parts of a variable, with its values moved into NumPy.
+/// Numbers move without a copy, and lazily read values are read.
 ///
 /// # Errors
-/// If the values cannot be read or exchanged.
+/// Returns an error if the values cannot be read or exchanged.
 pub fn variable_into_parts(py: Python<'_>, var: Variable) -> PyResult<Bound<'_, PyDict>> {
     let d = metadata(py, &var)?;
     let (kind, values, calendar) = values_into_py(py, var.into_typed().map_err(value_error)?)?;
@@ -241,10 +247,11 @@ pub fn variable_into_parts(py: Python<'_>, var: Variable) -> PyResult<Bound<'_, 
     Ok(d)
 }
 
-/// A variable's parts: its values lent by `lend` (see [`Lend`]) or else copied.
+/// Return the parts of a variable, with its values lent by `lend` (see [`Lend`]) or else
+/// copied.
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn variable_to_parts<'py>(
     py: Python<'py>,
     var: &Variable,
@@ -262,13 +269,14 @@ pub fn variable_to_parts<'py>(
     variable_into_parts(py, var.clone())
 }
 
-/// A variable from its parts. Numbers, date-times and durations are read in place, keeping the
-/// numpy array alive; they are only moved or lent arrays here, which nothing writes to. Other
-/// values are copied.
+/// Build a variable from its parts.
+/// Numbers, date-times and durations are read in place, and the NumPy array is kept alive.
+/// They are only moved or lent arrays here, which nothing writes to.
+/// Other values are copied.
 ///
 /// # Errors
-/// `TypeError` / `ValueError` for parts that do not follow the format, or values,
-/// dimensions, units or zones annoray refuses.
+/// Returns `TypeError` or `ValueError` for parts that do not follow the format, or for values,
+/// dimensions, units or zones that annoray rejects.
 pub fn variable_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<Variable> {
     let d = dict(parts, "a variable")?;
     let dims: Vec<String> = item(&d, "dims")?.extract()?;
@@ -311,10 +319,10 @@ fn variables_from_parts(d: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<(Name,
 
 // ----- data arrays, datasets, trees -----
 
-/// A data array's parts, its values moved (see [`variable_into_parts`]).
+/// Return the parts of a data array, with its values moved (see [`variable_into_parts`]).
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn dataarray_into_parts(py: Python<'_>, da: DataArray) -> PyResult<Bound<'_, PyDict>> {
     let (name, var, coords) = da.into_parts();
     let d = PyDict::new(py);
@@ -328,10 +336,10 @@ pub fn dataarray_into_parts(py: Python<'_>, da: DataArray) -> PyResult<Bound<'_,
     Ok(d)
 }
 
-/// A data array's parts, its values lent by `lend` or copied.
+/// Return the parts of a data array, with its values lent by `lend` or copied.
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn dataarray_to_parts<'py>(
     py: Python<'py>,
     da: &DataArray,
@@ -348,10 +356,11 @@ pub fn dataarray_to_parts<'py>(
     Ok(d)
 }
 
-/// A data array from its parts.
+/// Build a data array from its parts.
 ///
 /// # Errors
-/// As for [`variable_from_parts`], and coordinates that do not fit the data.
+/// Returns the errors of [`variable_from_parts`], and an error for coordinates that do not fit
+/// the data.
 pub fn dataarray_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<DataArray> {
     let d = dict(parts, "a data array")?;
     let mut da = DataArray::new(variable_from_parts(&item(&d, "variable")?)?);
@@ -364,10 +373,10 @@ pub fn dataarray_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<DataArray> {
     Ok(da)
 }
 
-/// A dataset's parts, its values moved.
+/// Return the parts of a dataset, with its values moved.
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn dataset_into_parts(py: Python<'_>, mut ds: Dataset) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("attrs", attrs_to_py(py, ds.attrs())?)?;
@@ -386,10 +395,10 @@ pub fn dataset_into_parts(py: Python<'_>, mut ds: Dataset) -> PyResult<Bound<'_,
     Ok(d)
 }
 
-/// A dataset's parts, its values lent by `lend` or copied.
+/// Return the parts of a dataset, with its values lent by `lend` or copied.
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn dataset_to_parts<'py>(
     py: Python<'py>,
     ds: &Dataset,
@@ -407,10 +416,11 @@ pub fn dataset_to_parts<'py>(
     Ok(d)
 }
 
-/// A dataset from its parts.
+/// Build a dataset from its parts.
 ///
 /// # Errors
-/// As for [`variable_from_parts`], and variables whose dimensions disagree.
+/// Returns the errors of [`variable_from_parts`], and an error for variables whose dimensions
+/// disagree.
 pub fn dataset_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<Dataset> {
     let d = dict(parts, "a dataset")?;
     let mut ds = Dataset::new();
@@ -426,10 +436,11 @@ pub fn dataset_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<Dataset> {
     Ok(ds)
 }
 
-/// A tree's parts, its values moved; `name` is the root's name.
+/// Return the parts of a tree, with its values moved.
+/// The argument `name` is the name of the root.
 ///
 /// # Errors
-/// As for [`variable_into_parts`].
+/// Returns the errors of [`variable_into_parts`].
 pub fn tree_into_parts<'py>(
     py: Python<'py>,
     tree: DataTree,
@@ -447,11 +458,11 @@ pub fn tree_into_parts<'py>(
     Ok(d)
 }
 
-/// A tree from its parts, and its root's name.
+/// Build a tree, and the name of its root, from its parts.
 ///
 /// # Errors
-/// As for [`dataset_from_parts`], and children that disagree with the coordinates they
-/// inherit.
+/// Returns the errors of [`dataset_from_parts`], and an error for children that disagree with
+/// the coordinates they inherit.
 pub fn tree_from_parts(parts: &Bound<'_, PyAny>) -> PyResult<(DataTree, Option<String>)> {
     let d = dict(parts, "a tree")?;
     let mut tree = DataTree::new(dataset_from_parts(&item(&d, "dataset")?)?);

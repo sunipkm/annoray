@@ -1,5 +1,6 @@
-//! Dataset operators (`+ - * / ** < == & | ^ ~ -`), numpy ufuncs on datasets, `where`,
-//! `isnull`, `notnull` and `map`, variable by variable as xarray.
+//! Implements the dataset operators (`+ - * / ** < == & | ^ ~ -`) and NumPy ufuncs on datasets.
+//! It also implements `where`, `isnull`, `notnull` and `map`.
+//! Each operation applies variable by variable, as in xarray.
 
 use annoray::{BinOp, CmpOp, DataArray, Dataset, LogicOp, MathFn, UnitPolicy};
 use pyo3::exceptions::PyTypeError;
@@ -10,7 +11,7 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::convert::OrPy;
 use crate::native::{PyDataArray, PyDataset, new_da, new_ds, operand, positional_operand};
 
-/// The other operand of a dataset operation.
+/// Holds the other operand of a dataset operation.
 enum Other<'py> {
     Dataset(PyRef<'py, PyDataset>),
     /// A plain array, broadcast by position onto each variable.
@@ -42,8 +43,9 @@ fn other<'py>(
 }
 
 impl PyDataset {
-    /// `self op other` (or `other op self` when `reflected`) with `f` applied to each pair of
-    /// variables; NotImplemented for unsupported operands.
+    /// Compute `self op other`, or `other op self` when `reflected`.
+    /// `f` is applied to each pair of variables.
+    /// It returns `NotImplemented` for an unsupported operand.
     fn zip_op(
         &self,
         py: Python<'_>,
@@ -110,8 +112,8 @@ impl PyDataset {
 
 #[pymethods]
 impl PyDataset {
-    /// A unit-aware function by its numpy name, variable by variable (see
-    /// `DataArray._math`).
+    /// Apply a unit-aware function by its NumPy name to each variable.
+    /// The functions are those of `DataArray._math`.
     fn _math(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyDataset>> {
         let f = MathFn::from_numpy(name)
             .ok_or_else(|| PyTypeError::new_err(format!("unknown function {name:?}")))?;
@@ -186,8 +188,9 @@ fn logic_op(name: &str) -> Option<LogicOp> {
 
 #[pymethods]
 impl PyDataset {
-    /// Elementwise comparisons of every data variable (`ds > 0`), with a number, a quantity,
-    /// a DataArray or another Dataset (its common variables).
+    /// Compare every data variable elementwise (`ds > 0`).
+    /// The other operand is a number, a quantity, a `DataArray`, or another `Dataset`.
+    /// With another `Dataset`, the variables the two have in common are compared.
     fn __richcmp__(
         &self,
         py: Python<'_>,
@@ -245,7 +248,8 @@ impl PyDataset {
         self.unary(py, MathFn::Abs)
     }
 
-    /// `ds ** e` for a number `e` (units raised, or rooted for `1/n`).
+    /// Compute `ds ** e` for a number `e`.
+    /// Units are raised to the power `e`, or rooted when `e` is `1/n`.
     fn __pow__(
         &self,
         py: Python<'_>,
@@ -267,7 +271,8 @@ impl PyDataset {
         Ok(new_ds(py, py.detach(|| self.inner.pow(x)).py_err()?)?.into_any())
     }
 
-    /// numpy ufuncs, variable by variable (the unit-aware set of `DataArray`).
+    /// Apply a NumPy ufunc to each variable.
+    /// The ufuncs supported are the unit-aware set of `DataArray`.
     #[pyo3(signature = (ufunc, method, *inputs, **kwargs))]
     fn __array_ufunc__(
         slf: &Bound<'_, Self>,
@@ -317,13 +322,15 @@ impl PyDataset {
         )))
     }
 
-    /// Keep values where `cond` (a boolean DataArray, a Dataset of booleans for the common
-    /// variables, or a callable taking this dataset) holds; NaN (NaT) or `other` elsewhere.
-    /// `other` is a number or a quantity, converted into each variable's unit (a bare number
-    /// beside a unit only when NaN, or 0 in a ratio-scale unit).
+    /// Keep the values where `cond` holds, and gives NaN, NaT or `other` elsewhere.
+    /// `cond` is a boolean `DataArray`, or a `Dataset` of booleans for the common variables.
+    /// It may also be a callable that takes this dataset.
+    /// `other` is a number or a quantity, converted into the unit of each variable.
+    /// Beside a unit, a bare number is accepted only if it is NaN.
+    /// A bare 0 is also accepted in a ratio-scale or logarithmic unit.
     ///
-    /// `cond` may also be a boolean numpy array, broadcast onto each variable by position.
-    /// `drop=True` also removes positions where `cond` holds nowhere.
+    /// `cond` may also be a boolean NumPy array, broadcast onto each variable by position.
+    /// `drop=True` also removes the positions where `cond` holds in no variable.
     #[pyo3(signature = (cond, other=None, drop=false))]
     fn r#where(
         slf: &Bound<'_, Self>,
@@ -366,18 +373,19 @@ impl PyDataset {
         Ok(new_ds(py, out.py_err()?)?.into_any())
     }
 
-    /// Where each data variable is missing (NaN/NaT).
+    /// Test where each data variable is missing (NaN or NaT).
     fn isnull(&self, py: Python<'_>) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.isnull()).py_err()?)
     }
 
-    /// Where each data variable is present.
+    /// Test where each data variable is present.
     fn notnull(&self, py: Python<'_>) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.notnull()).py_err()?)
     }
 
-    /// `func(variable, *args, **kwargs)` for every data variable (a DataArray in, a DataArray
-    /// out), as xarray's `Dataset.map`; attributes kept unless `keep_attrs=False`.
+    /// Apply `func(variable, *args, **kwargs)` to every data variable, as xarray's `Dataset.map`.
+    /// `func` takes a `DataArray` and returns a `DataArray`.
+    /// Attributes are kept unless `keep_attrs=False`.
     #[pyo3(signature = (func, keep_attrs=None, args=None, **kwargs))]
     fn map(
         &self,

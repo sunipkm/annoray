@@ -1,8 +1,8 @@
 # Examples
 
-Each example exists in Rust and in Python, and both print the same lines. The sources are
-in [`annoray/examples`](https://github.com/sunipkm/annoray/tree/main/annoray/examples) and
-[`annoray-python/examples`](https://github.com/sunipkm/annoray/tree/main/annoray-python/examples):
+This page is intended for users who learn annoray from complete programs in Python or in Rust.
+Each example exists in Rust and in Python, and both versions print the same lines.
+The sources are in [`annoray/examples`](https://github.com/sunipkm/annoray/tree/main/annoray/examples) and [`annoray-python/examples`](https://github.com/sunipkm/annoray/tree/main/annoray-python/examples):
 
 ```sh
 cargo run --release --example quickstart   # in annoray/
@@ -11,7 +11,7 @@ python examples/quickstart.py              # in annoray-python/
 
 ## Quickstart
 
-Building arrays and datasets, selecting, arithmetic with units, reductions.
+This example builds arrays and datasets, selects from them, computes with units and reduces.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -28,7 +28,7 @@ Building arrays and datasets, selecting, arithmetic with units, reductions.
 
 ## Quantities
 
-Scalars with units, dimension-checked at run time in Python and at compile time in Rust.
+This example computes with scalars that carry units, whose dimensions are checked at run time in Python and at compile time in Rust.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -45,7 +45,7 @@ Scalars with units, dimension-checked at run time in Python and at compile time 
 
 ## Weather
 
-Grouping, resampling and climatologies on a synthetic weather record.
+This example groups, resamples and computes climatologies on a synthetic weather record.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -60,10 +60,9 @@ Grouping, resampling and climatologies on a synthetic weather record.
 :::
 ::::
 
-## Disk to disk
+## Disk to Disk
 
-Compressed netCDF out, lazy reads, and computations streamed from disk without loading the
-data.
+This example writes compressed netCDF, reads it lazily, and streams computations from disk without loading the data.
 
 ::::{tab-set}
 :::{tab-item} Python
@@ -78,11 +77,11 @@ data.
 :::
 ::::
 
-## Streaming to a new file
+## Streaming to a New File
 
-A file made from a template and filled in hour by hour along an unlimited dimension, read
-back while it is written, then corrected in place. See also
-[Writing in place](../user-guide/io.md#writing-in-place).
+This example creates a file from a template and fills it in hour by hour along an unlimited dimension.
+The file is read back while it is written, and then corrected in place.
+[Writing in Place](../user-guide/io.md#writing-in-place) describes the writer in detail.
 
 ::::{tab-set}
 :::{tab-item} Python

@@ -1,4 +1,4 @@
-//! Procedural macros for annoray. Use them through the `annoray` facade crate.
+//! The procedural macros of annoray, which are used through the `annoray` facade crate.
 
 #![deny(missing_docs)]
 
@@ -9,29 +9,35 @@ use syn::{Error, Expr, Ident};
 
 mod schema;
 
-/// A struct of typed views of a dataset: `Name::schema()` says what the dataset must hold, and
-/// `Name::view(&ds)` checks it (reporting every problem) and borrows the fields. Use it as
-/// `annoray::schema::Schema`.
+/// Derive a struct of typed views of a dataset, used as `annoray::schema::Schema`.
+/// The function `Name::schema()` states what the dataset must hold.
+/// The function `Name::view(&ds)` checks the dataset, reports every problem, and borrows the
+/// fields.
 ///
 /// Fields are variables (data variables, or coordinates with `coord`) or, with `attr`,
-/// dataset attributes. A variable field is an `ArrayView` of its element type and
-/// dimensionality (`ArrayView2<'a, f32>`), a `&'a VariableBase<S>` for the unit with the
-/// values, or `Option` of either for a variable that may be absent; an attribute field is
-/// `&'a str`, `String`, `f64`, `i64`, `&'a AttrValue`, or `Option` of one.
+/// dataset attributes.
+/// A variable field is an `ArrayView` of its element type and dimensionality
+/// (`ArrayView2<'a, f32>`), a `&'a VariableBase<S>` for the unit with the values, or an
+/// `Option` of either for a variable that may be absent.
+/// An attribute field is `&'a str`, `String`, `f64`, `i64`, `&'a AttrValue`, or an `Option` of
+/// one of them.
 ///
-/// | Field option | Means |
-/// |---|---|
-/// | `coord` | a coordinate (default: a data variable) |
-/// | `attr` | a dataset attribute |
-/// | `name = "…"` | the variable's or attribute's name (default: the field's) |
-/// | `dims = ["y", "x"]` | its dimensions, in order |
-/// | `unit = "…"` | its unit (equal as units compare) |
-/// | `convertible = "…"` | a unit convertible to this one |
-/// | `dimension = Length` | a unit of this dimension (`annoray::dims`) |
-/// | `no_unit` | no unit |
+/// The options of a field are the following.
 ///
-/// On the struct: `attr("name")`, `attr_eq("name", value)` and `attr_in("name", value, …)`
-/// for dataset attributes, and `closed` to allow no variables but the fields'.
+/// | Field option          | Meaning                                                      |
+/// | --------------------- | ------------------------------------------------------------ |
+/// | `coord`               | A coordinate (default: a data variable)                      |
+/// | `attr`                | A dataset attribute                                          |
+/// | `name = "…"`          | The name of the variable or attribute (default: field name)  |
+/// | `dims = ["y", "x"]`   | Its dimensions, in order                                     |
+/// | `unit = "…"`          | Its unit, equal as units compare                             |
+/// | `convertible = "…"`   | A unit convertible to this one                               |
+/// | `dimension = Length`  | A unit of this dimension (`annoray::dims`)                   |
+/// | `no_unit`             | The absence of a unit                                        |
+///
+/// The options of the struct are `attr("name")`, `attr_eq("name", value)` and
+/// `attr_in("name", value, …)` for dataset attributes, and `closed`, which rejects variables
+/// other than those of the fields.
 ///
 /// ```ignore
 /// #[derive(annoray::schema::Schema)]
@@ -55,7 +61,7 @@ pub fn derive_schema(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
         .into()
 }
 
-/// Select by position or by dimension name with Python-style slices, returning a view.
+/// Select by position or by dimension name with Python-style slices, and returns a view.
 ///
 /// ```ignore
 /// let v = isel!(var[0, 10:20:2, ::-1])?;              // positional
@@ -65,8 +71,9 @@ pub fn derive_schema(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// let v = isel!(var[time = i:i + n, lon = {a::B}])?;  // expressions; wrap paths in braces
 /// ```
 ///
-/// Expands to a `Result` and never panics: out-of-range integers, zero steps, unknown
-/// dimensions and overflowing bounds are all returned as errors.
+/// The macro expands to a `Result` and never panics.
+/// Out-of-range integers, zero steps, unknown dimensions and overflowing bounds are returned as
+/// errors.
 #[proc_macro]
 pub fn isel(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand_isel(input.into())
@@ -74,7 +81,7 @@ pub fn isel(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         .into()
 }
 
-/// One parsed indexer term.
+/// A parsed indexer term.
 enum Term {
     Ellipsis(Span),
     Expr(Expr),
@@ -120,7 +127,7 @@ fn parse_invocation(input: TokenStream) -> syn::Result<(bool, Expr, Vec<Item>)> 
     Ok((mutable, receiver, items))
 }
 
-/// Named items, checked: no positional items, no repeats, no `..`.
+/// Return the named items, checked to contain neither positional items, repeats nor `..`.
 fn named_items(items: &[Item]) -> syn::Result<Vec<(&Ident, &Term)>> {
     let mut out: Vec<(&Ident, &Term)> = Vec::new();
     for it in items {
@@ -147,8 +154,8 @@ fn named_items(items: &[Item]) -> syn::Result<Vec<(&Ident, &Term)>> {
     Ok(out)
 }
 
-/// `match collect(items) { Ok(items) => receiver.method(items), Err(e) => Err(e) }`, using
-/// method-call syntax so the receiver auto-derefs (`&T`, `&mut T`, `Box<T>`, …).
+/// Generate `match collect(items) { Ok(items) => receiver.method(items), Err(e) => Err(e) }`.
+/// It uses method-call syntax, so that the receiver auto-derefs (`&T`, `&mut T`, `Box<T>`, …).
 fn dispatch(
     receiver: &Expr,
     collect: TokenStream,
@@ -201,7 +208,8 @@ fn expand_isel(input: TokenStream) -> syn::Result<TokenStream> {
     }})
 }
 
-/// Select by coordinate label, returning a view. Dimensions are always named.
+/// Select by coordinate label, and returns a view.
+/// Dimensions are always named.
 ///
 /// ```ignore
 /// let v = sel!(ds[time = "2020-01-01":"2020-06-30", lat = 30.0:60.0])?;  // inclusive slices
@@ -211,9 +219,11 @@ fn expand_isel(input: TokenStream) -> syn::Result<TokenStream> {
 /// let v = sel!(mut ds[lat = 0.0:10.0])?;                                   // mutable view
 /// ```
 ///
-/// Scalars drop the dimension; slices (`a:b`, `a:b:step`, or Rust's `a..=b`) keep it and are
-/// inclusive at both ends, as in xarray. Labels with units are converted into the
-/// coordinate's unit. Expands to a `Result` and never panics.
+/// Scalars drop the dimension.
+/// Slices (`a:b`, `a:b:step`, or the Rust range `a..=b`) keep it, and are inclusive at both
+/// ends, as in xarray.
+/// Labels with units are converted into the unit of the coordinate.
+/// The macro expands to a `Result` and never panics.
 #[proc_macro]
 pub fn sel(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand_sel(input.into())
@@ -281,7 +291,8 @@ fn label_term_tokens(term: &Term, rt: &TokenStream) -> syn::Result<TokenStream> 
     })
 }
 
-/// Recognise `nearest(x)`, `nearest(x, tol = t)`, `nearest(x, t)`, `pad(x)`, `backfill(x)`.
+/// Recognise `nearest(x)`, `nearest(x, tol = t)`, `nearest(x, t)`, `pad(x)` and
+/// `backfill(x)`.
 fn method_call(e: &Expr) -> syn::Result<Option<(Ident, &Expr, Option<&Expr>)>> {
     let Expr::Call(call) = e else { return Ok(None) };
     let Expr::Path(path) = &*call.func else {
@@ -408,7 +419,8 @@ fn parse_term(tokens: Vec<TokenTree>) -> syn::Result<Term> {
     Ok(Term::Slice(span, parts))
 }
 
-/// Reject `a::b`: it is either a path or the slice `a: :b`, and guessing wrong would be silent.
+/// Reject `a::b`, which is either a path or the slice `a: :b`.
+/// A wrong guess would be silent.
 fn check_ambiguous_paths(tokens: &[TokenTree]) -> syn::Result<()> {
     for w in tokens.windows(4) {
         if let [prev, TokenTree::Punct(c1), TokenTree::Punct(c2), next] = w {
@@ -429,8 +441,9 @@ fn check_ambiguous_paths(tokens: &[TokenTree]) -> syn::Result<()> {
     Ok(())
 }
 
-/// Split a token stream on a punctuation character at the top level. Delimited groups are
-/// single token trees, so separators inside `(...)`, `[...]` and `{...}` are left alone.
+/// Split a token stream on a punctuation character at the top level.
+/// Delimited groups are single token trees, so separators inside `(...)`, `[...]` and `{...}`
+/// are left alone.
 fn split_top(stream: TokenStream, sep: char) -> Vec<Vec<TokenTree>> {
     let mut parts = vec![Vec::new()];
     for tt in stream {

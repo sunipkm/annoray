@@ -7,13 +7,14 @@ kernelspec:
 
 # Overview
 
-annoray's containers are xarray's: a {class}`~annoray.DataArray` is an N-dimensional array
-with named dimensions, coordinates and attributes, and a {class}`~annoray.Dataset` is a
-dict-like collection of them sharing dimensions. What annoray adds is that the data carries a
-physical unit, checked by every operation. The code on this page runs when the documentation
-is built.
+This page is intended for new users of annoray, and introduces its data model and main operations in Python.
+The containers of annoray are those of xarray.
+A {class}`~annoray.DataArray` is an N-dimensional array with named dimensions, coordinates and attributes.
+A {class}`~annoray.Dataset` is a dict-like collection of data arrays that share dimensions.
+In addition, the data carry a physical unit, which every operation checks.
+The code on this page runs when the documentation is built.
 
-## Arrays with units
+## Arrays with Units
 
 ```{code-cell} python
 import numpy as np
@@ -29,14 +30,14 @@ temp = ar.DataArray(
 temp
 ```
 
-Units propagate through arithmetic and convert exactly:
+Units propagate through arithmetic and are converted exactly:
 
 ```{code-cell} python
 print(temp.to("degC").values)
 print((temp.mean("time") - temp.min("time")).units)  # a kelvin-sized step
 ```
 
-Dimensionally inconsistent operations raise instead of producing a number:
+A dimensionally inconsistent operation raises an error instead of producing a number:
 
 ```{code-cell} python
 try:
@@ -45,8 +46,8 @@ except ar.UnitError as e:
     print("UnitError:", e)
 ```
 
-A bare number beside data with a unit is accepted only as 0 or NaN; other values are given
-as quantities, so a threshold cannot silently be in the wrong unit:
+A bare number beside data with a unit is accepted only as 0 or NaN.
+Other values are given as quantities, so that a threshold cannot silently be in the wrong unit:
 
 ```{code-cell} python
 warm = temp.where(temp > ar.Quantity(10.0, "degC"))
@@ -55,27 +56,27 @@ print(warm.values)
 
 ## Selecting
 
-Positional and label-based selection follow xarray; label slices include both ends.
+Positional and label-based selection follow xarray.
+Label slices include both ends.
 
 ```{code-cell} python
 print(temp.isel(time=0).values)
 print(temp.sel(station=["a", "c"], time="2026-07-02").values)
 ```
 
-## Updating values
+## Updating Values
 
-Values are immutable from Python: an array's data never changes underneath a reference to
-it. Containers are not: a {class}`~annoray.Dataset` is a mutable collection of immutable
-variables, and a {class}`~annoray.DataArray`'s coordinates, attributes and name can be
-changed, but its data and unit are fixed for its lifetime.
+Values are immutable from Python: the data of an array never change underneath a reference to it.
+Containers are mutable.
+A {class}`~annoray.Dataset` is a mutable collection of immutable variables.
+The coordinates, attributes and name of a {class}`~annoray.DataArray` can be changed, but its data and unit are fixed for its lifetime.
 
-| | Values | Replaceable in place |
-|---|---|---|
-| `DataArray` | immutable (`da[...] = v` and `.values[...] = v` raise) | coordinates, `attrs`, `name` |
-| `Dataset` | immutable (each variable's) | variables (`ds["v"] = ...`, `del ds["v"]`, `update`), coordinates, `attrs` |
+| Container   | Values                                                          | Replaceable in place                                                       |
+| ----------- | --------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `DataArray` | Immutable (`da[...] = v` and `.values[...] = v` raise an error) | Coordinates, `attrs`, `name`                                               |
+| `Dataset`   | Immutable (the values of each variable)                         | Variables (`ds["v"] = ...`, `del ds["v"]`, `update`), coordinates, `attrs` |
 
-{meth}`~annoray.DataArray.put` (by position) and {meth}`~annoray.DataArray.put_sel` (by
-label) return an updated copy, converting the value into the array's unit:
+{meth}`~annoray.DataArray.put` (by position) and {meth}`~annoray.DataArray.put_sel` (by label) return an updated copy, and convert the value into the unit of the array:
 
 ```{code-cell} python
 fixed = temp.put_sel(ar.Quantity(9.0, "degC"), station="b", time="2026-07-01")
@@ -83,9 +84,10 @@ print(fixed.values)
 print(temp.values[0, 1])  # unchanged
 ```
 
-A dataset has no `put` of its own: a variable is edited with `put` and put back, which
-replaces it in the dataset (or `assign` gives a new dataset and leaves this one as it was).
-Arrays taken from the dataset before keep their values:
+A dataset has no `put` method of its own.
+A variable is edited with `put` and assigned back, which replaces it in the dataset.
+Alternatively, `assign` returns a new dataset and leaves the original unchanged.
+Arrays taken from the dataset before the change keep their values:
 
 ```{code-cell} python
 ds = temp.to_dataset()
@@ -95,11 +97,11 @@ print(ds["temperature"].values[:, 1])
 print(before.values[:, 1])  # unchanged
 ```
 
-## Adding values
+## Adding Values
 
-An array grows along a dimension with {func}`~annoray.concat`; there is no `append`
-method. A new value is a one-element array with its coordinate, in any compatible unit
-(it is converted into the first array's):
+An array grows along a dimension with {func}`~annoray.concat`, because arrays have no `append` method.
+A new value is a one-element array with its coordinate, in any compatible unit.
+The value is converted into the unit of the first array:
 
 ```{code-cell} python
 point = ar.DataArray(
@@ -112,9 +114,9 @@ longer = ar.concat([temp, point], dim="time")
 print(longer.sizes, longer.values[-1])
 ```
 
-Since values are immutable, each `concat` copies everything it joins, so growing an array
-one value at a time in a loop takes time quadratic in its length. Values that arrive one
-by one are collected first and joined in a single `concat`:
+Because values are immutable, each `concat` copies everything it joins.
+Growing an array one value at a time in a loop therefore takes time quadratic in its length.
+Values that arrive one by one are collected first and joined in a single `concat`:
 
 ```{code-cell} python
 pieces = [temp]
@@ -124,10 +126,9 @@ for day in range(3, 6):
 print(ar.concat(pieces, dim="time").sizes)
 ```
 
-Values streamed to a file go through {class}`~annoray.NetcdfWriter`, whose `append` grows the
-file in place without rewriting what is already written.
+Values streamed to a file are written with {class}`~annoray.NetcdfWriter`, whose `append` method grows the file in place without rewriting what is already written.
 
-## Grouping and windows
+## Grouping and Windows
 
 ```{code-cell} python
 hourly = ar.DataArray(
@@ -140,12 +141,12 @@ print(hourly.resample(time="1D").mean().values)
 print(hourly.rolling(time=24).mean().dropna("time").values[:3])
 ```
 
-## Times and time zones
+## Times and Time Zones
 
-Date-times are `datetime64[ns]` instants in UTC. A variable of them can carry a time zone,
-which sets the wall-clock times its components, resampling bins and display use; times that
-know their zone (whenever's, timezone-aware `datetime`s, pandas') keep it when they become an
-array. The [time chapter](../user-guide/time.md) covers the details.
+Date-times are `datetime64[ns]` instants in UTC.
+A variable of date-times can carry a time zone, which sets the wall-clock times that its components, resampling bins and display use.
+Times that carry their zone (those of whenever and pandas, and timezone-aware `datetime` objects) keep it when they become an array.
+The [time chapter](../user-guide/time.md) describes the details.
 
 ```{code-cell} python
 local = hourly.assign_coords(time=hourly.time.dt.tz_convert("America/New_York"))
@@ -153,15 +154,14 @@ print(local.time.dt.hour.values[:3])  # 20:00, 21:00, 22:00 on the evening befor
 print(local.resample(time="1D").mean().sizes)  # local days: one more than in UTC
 ```
 
-## Complex numbers
+## Complex Numbers
 
-`complex64` and `complex128` data work as in numpy, with units: arithmetic, the numpy functions,
-`sum`, `mean` and `var` (real, in the unit squared), conversion (both parts scale), and storage
-in netCDF-4/HDF5 and Zarr. A single complex value with a unit is a complex
-{class}`~annoray.Quantity`, so `.item()` keeps the unit. Complex numbers have no order, so `max` and `<` are errors, and a
-cast to a real type refuses to drop the imaginary part silently (see the
-[differences from xarray](../xarray-differences.md#element-types)). Interpolation, rolling
-windows and cumulative reductions do not support them yet.
+`complex64` and `complex128` data behave as in NumPy, with units.
+They support arithmetic, the NumPy functions, `sum`, `mean`, `var` (real, in the unit squared), conversion (both parts scale), and storage in netCDF-4, HDF5 and Zarr.
+A single complex value with a unit is a complex {class}`~annoray.Quantity`, so `.item()` keeps the unit.
+Complex numbers have no order, so `max` and `<` raise errors.
+A cast to a real type does not silently drop the imaginary part (see the [differences from xarray](../xarray-differences.md#element-types)).
+Interpolation, rolling windows and cumulative reductions do not support complex data.
 
 ```{code-cell} python
 z = ar.DataArray([3 + 4j, 1 - 1j], dims="x", units="V")
@@ -177,8 +177,8 @@ except TypeError as e:
 
 ## Files
 
-netCDF and Zarr are read and written by annoray's own backends. Files open lazily:
-selections and reductions read only what they need, in slabs within a memory budget.
+The backends of annoray read and write netCDF and Zarr.
+Files are opened lazily: selections and reductions read only the values they require, in slabs within a memory budget.
 
 ```{code-cell} python
 import tempfile, os
@@ -193,7 +193,7 @@ print(ds["temperature"].mean("time").to("degC").values)
 
 ## In Rust
 
-The same model, with the dimensional check available at compile time as well:
+The Rust crate has the same model, and the dimensional check is also available at compile time:
 
 ```rust
 use annoray::io::open_dataset;
@@ -208,4 +208,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Paired examples with identical output in both languages: [Examples](examples.md).
+[Examples](examples.md) lists paired examples with identical output in both languages.
+

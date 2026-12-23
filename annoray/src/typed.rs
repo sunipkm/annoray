@@ -1,6 +1,6 @@
 //! Arrays of compile-time quantities (`uom`, `whippyunits`; see [`StaticUnit`]):
-//! [`DataArrayBase::to_typed`], [`DataArrayBase::view_typed`], [`DataArray::from_typed`], and
-//! typed labels for `sel`.
+//! [`DataArrayBase::to_typed`], [`DataArrayBase::view_typed`], [`DataArray::from_typed`], and typed
+//! labels for `sel`.
 
 use annoray_units::{StaticUnit, StaticValue, Unit, converter_from, converter_into};
 use ndarray::{ArrayD, ArrayViewD, IxDyn};
@@ -12,8 +12,8 @@ fn unit_or_one(u: Option<&Unit>) -> Unit {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The values as compile-time quantities `Q`, converted into `Q`'s unit (a copy). An
-    /// array without a unit counts as dimensionless.
+    /// Return the values as compile-time quantities `Q`, converted into the unit of `Q` (a copy).
+    /// An array without a unit counts as dimensionless.
     ///
     /// ```
     /// # #[cfg(feature = "whippyunits")] {
@@ -30,7 +30,8 @@ impl<S: Repr> DataArrayBase<S> {
     /// ```
     ///
     /// # Errors
-    /// [`CoreError::Unit`] if the unit measures something else than `Q`; errors of
+    /// [`CoreError::Unit`] if the unit measures a quantity other than that of `Q`, and the errors
+    /// of
     /// [`to_f64`](Self::to_f64) for values that are not numbers.
     pub fn to_typed<Q: StaticUnit>(&self) -> Result<ArrayD<Q>> {
         let c = converter_into::<Q>(&unit_or_one(self.unit()))?;
@@ -39,14 +40,17 @@ impl<S: Repr> DataArrayBase<S> {
             .mapv(|x| Q::from_raw(Q::Value::from_f64(c.apply(x)))))
     }
 
-    /// The values viewed in place as compile-time quantities `Q`: only when the array holds
-    /// `Q::Value` contiguously, in exactly `Q`'s unit, and `Q` is layout-compatible with its
-    /// value (whippyunits). Lazy data is loaded first.
+    /// View the values in place as compile-time quantities `Q`.
+    /// This is possible only when the array holds `Q::Value` contiguously, in exactly the unit of
+    /// `Q`,
+    /// and `Q` is layout-compatible with its value (whippyunits).
+    /// Lazy data is loaded first.
     ///
     /// # Errors
-    /// [`CoreError::NotViewable`] unless the unit is exactly `Q`'s, the data contiguous and
-    /// `Q` viewable (use [`to_typed`](Self::to_typed)); [`CoreError::DTypeMismatch`] for
-    /// another element type.
+    /// [`CoreError::NotViewable`] unless the unit is exactly that of `Q`, the data is contiguous
+    /// and
+    /// `Q` is viewable (use [`to_typed`](Self::to_typed) otherwise), and
+    /// [`CoreError::DTypeMismatch`] for another element type.
     pub fn view_typed<Q>(&self) -> Result<ArrayViewD<'_, Q>>
     where
         Q: StaticUnit,
@@ -74,10 +78,10 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl DataArray {
-    /// A data array of compile-time quantities: the raw values, in `Q`'s unit.
+    /// Create a data array of compile-time quantities from the raw values, in the unit of `Q`.
     ///
     /// # Errors
-    /// Errors of [`StaticUnit::unit`] (a uom kind with no runtime unit); as for
+    /// The errors of [`StaticUnit::unit`] (a uom kind without a runtime unit), and otherwise as for
     /// [`from_array`](Self::from_array).
     pub fn from_typed<Q, D>(dims: D, data: ArrayD<Q>) -> Result<Self>
     where
@@ -90,10 +94,12 @@ impl DataArray {
         Ok(Self::from_array(dims, data.mapv(StaticUnit::into_raw))?.with_unit(unit))
     }
 
-    /// The values of `Q` in `unit`: a typed array converted to a runtime one in a chosen unit.
+    /// Create a data array from the values of `Q` in `unit`: a typed array converted to a runtime
+    /// array
+    /// in a chosen unit.
     ///
     /// # Errors
-    /// [`CoreError::Unit`] if `unit` measures something else; as for
+    /// [`CoreError::Unit`] if `unit` measures another quantity, and otherwise as for
     /// [`from_typed`](Self::from_typed).
     pub fn from_typed_in<Q, D>(dims: D, data: &ArrayD<Q>, unit: Unit) -> Result<Self>
     where
@@ -107,7 +113,8 @@ impl DataArray {
     }
 }
 
-/// `sel` by compile-time quantities: `sel!(da[height = {Length::new::<kilometer>(2.0)}])`.
+/// Implements `sel` by compile-time quantities:
+/// `sel!(da[height = {Length::new::<kilometer>(2.0)}])`.
 macro_rules! typed_labels {
     ($($(#[$attr:meta])* [$($gen:tt)*] $ty:ty;)*) => {$(
         $(#[$attr])*

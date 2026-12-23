@@ -1,4 +1,4 @@
-//! [`DataArrayBase`]: a variable with a name and coordinates.
+//! The [`DataArrayBase`] type: a variable with a name and coordinates.
 
 use annoray_units::Unit;
 use indexmap::IndexMap;
@@ -14,10 +14,10 @@ use crate::{
 /// Coordinates, held in the coordinate representation of `S`.
 pub type Coords<S> = IndexMap<Name, VariableBase<<S as Repr>::Coord>>;
 
-/// A labelled n-dimensional array: a [`VariableBase`] plus a name and coordinates.
+/// A labelled n-dimensional array: a [`VariableBase`] with a name and coordinates.
 ///
-/// Use the aliases [`DataArray`], [`DataArrayView`] and [`DataArrayViewMut`]. In a mutable
-/// view only the data can be written; coordinates are shared views.
+/// The aliases [`DataArray`], [`DataArrayView`] and [`DataArrayViewMut`] name its forms.
+/// In a mutable view only the data can be written, and the coordinates are shared views.
 pub struct DataArrayBase<S: Repr> {
     pub(crate) name: Option<Name>,
     pub(crate) variable: VariableBase<S>,
@@ -28,11 +28,11 @@ pub struct DataArrayBase<S: Repr> {
 pub type DataArray = DataArrayBase<Owned>;
 /// A shared view of a data array.
 pub type DataArrayView<'a> = DataArrayBase<View<'a>>;
-/// A view whose data can be modified; coordinates are read-only.
+/// A view whose data can be modified, with read-only coordinates.
 pub type DataArrayViewMut<'a> = DataArrayBase<ViewMut<'a>>;
 
 impl DataArray {
-    /// A data array with no name and no coordinates.
+    /// Create a data array without a name or coordinates.
     #[must_use]
     pub fn new(variable: Variable) -> Self {
         Self {
@@ -42,10 +42,10 @@ impl DataArray {
         }
     }
 
-    /// A data array from dimension names and an array.
+    /// Create a data array from dimension names and an array.
     ///
     /// # Errors
-    /// As for [`Variable::new`].
+    /// The same errors as [`Variable::new`].
     pub fn from_array<T, D>(dims: D, data: ArrayD<T>) -> Result<Self>
     where
         T: Element,
@@ -55,11 +55,12 @@ impl DataArray {
         Ok(Self::new(Variable::new(dims, data)?))
     }
 
-    /// A 0-dimensional array holding `value` (e.g. a quantity, with
-    /// [`with_unit`](Self::with_unit)).
+    /// Create a 0-dimensional array holding `value`, such as a quantity with
+    /// [`with_unit`](Self::with_unit).
     ///
     /// # Errors
-    /// None in practice; the `Result` matches [`from_array`](Self::from_array).
+    /// The function does not fail in practice; the `Result` matches
+    /// [`from_array`](Self::from_array).
     pub fn scalar<T: Element>(value: T) -> Result<Self> {
         Ok(Self::new(Variable::new(
             Vec::<Name>::new(),
@@ -67,8 +68,9 @@ impl DataArray {
         )?))
     }
 
-    /// An independent copy: every loaded value gets memory of its own, where a
-    /// [`clone`](Clone::clone) shares it until one of the two is written to.
+    /// Return an independent copy, in which every loaded value has memory of its own.
+    /// A [`clone`](Clone::clone), in contrast, shares the memory until one of the two is written
+    /// to.
     #[must_use]
     pub fn deep_copy(&self) -> Self {
         let mut out = self.clone();
@@ -103,8 +105,8 @@ impl DataArray {
         self
     }
 
-    /// Add (or replace) a coordinate. Its dimensions must be dimensions of the data, with the
-    /// same lengths.
+    /// Add or replaces a coordinate.
+    /// Its dimensions must be dimensions of the data, with the same lengths.
     ///
     /// # Errors
     /// [`CoreError::CoordDimNotInData`] or [`CoreError::DimLengthMismatch`].
@@ -125,10 +127,11 @@ impl DataArray {
         Ok(self)
     }
 
-    /// A 1-D dimension coordinate named after its dimension: `with_dim_coord("time", array)`.
+    /// Add a 1-D dimension coordinate named after its dimension, as in
+    /// `with_dim_coord("time", array)`.
     ///
     /// # Errors
-    /// As for [`with_coord`](Self::with_coord).
+    /// The same errors as [`with_coord`](Self::with_coord).
     pub fn with_dim_coord<T: Element>(
         self,
         dim: impl Into<Name>,
@@ -139,17 +142,17 @@ impl DataArray {
         self.with_coord(dim, coord)
     }
 
-    /// Mutable access to the attributes.
+    /// Return mutable access to the attributes.
     pub fn attrs_mut(&mut self) -> &mut Attrs {
         self.variable.attrs_mut()
     }
 
-    /// Replace the unit, returning the old one.
+    /// Replace the unit and returns the previous unit.
     pub fn set_unit(&mut self, unit: Option<Unit>) -> Option<Unit> {
         self.variable.set_unit(unit)
     }
 
-    /// Split into name, variable and coordinates.
+    /// Split the array into its name, variable and coordinates.
     #[must_use]
     pub fn into_parts(self) -> (Option<Name>, Variable, IndexMap<Name, Variable>) {
         (self.name, self.variable, self.coords)
@@ -157,7 +160,7 @@ impl DataArray {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Assemble from parts already known to be consistent.
+    /// Assemble a data array from parts already known to be consistent.
     pub(crate) fn from_parts(
         name: Option<Name>,
         variable: VariableBase<S>,
@@ -170,121 +173,121 @@ impl<S: Repr> DataArrayBase<S> {
         }
     }
 
-    /// The name, if any.
+    /// Return the name, if any.
     #[must_use]
     pub fn name(&self) -> Option<&Name> {
         self.name.as_ref()
     }
 
-    /// The underlying variable.
+    /// Return the underlying variable.
     #[must_use]
     pub fn variable(&self) -> &VariableBase<S> {
         &self.variable
     }
 
-    /// Dimension names, in axis order.
+    /// Return the dimension names, in axis order.
     #[must_use]
     pub fn dims(&self) -> &[Name] {
         self.variable.dims()
     }
 
-    /// Number of dimensions.
+    /// Return the number of dimensions.
     #[must_use]
     pub fn ndim(&self) -> usize {
         self.variable.ndim()
     }
 
-    /// Length of each axis.
+    /// Return the length of each axis.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         self.variable.shape()
     }
 
-    /// `(name, length)` for each dimension.
+    /// Return `(name, length)` for each dimension.
     pub fn sizes(&self) -> impl Iterator<Item = (&Name, usize)> {
         self.variable.sizes()
     }
 
-    /// Length of dimension `dim`.
+    /// Return the length of dimension `dim`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`].
+    /// [`CoreError::NoSuchDim`] if the array has no dimension `dim`.
     pub fn len_of(&self, dim: &str) -> Result<usize> {
         self.variable.len_of(dim)
     }
 
-    /// Total number of elements.
+    /// Return the total number of elements.
     #[must_use]
     pub fn len(&self) -> usize {
         self.variable.len()
     }
 
-    /// Whether there are no elements.
+    /// Return whether the array has no elements.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.variable.is_empty()
     }
 
-    /// Element type.
+    /// Return the element type.
     #[must_use]
     pub fn dtype(&self) -> DType {
         self.variable.dtype()
     }
 
-    /// Unit of the data, if known.
+    /// Return the unit of the data, if known.
     #[must_use]
     pub fn unit(&self) -> Option<&Unit> {
         self.variable.unit()
     }
 
-    /// Attributes of the data.
+    /// Return the attributes of the data.
     #[must_use]
     pub fn attrs(&self) -> &Attrs {
         self.variable.attrs()
     }
 
-    /// The data as a typed ndarray view.
+    /// Return the data as a typed ndarray view.
     ///
     /// # Errors
-    /// [`CoreError::DTypeMismatch`].
+    /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`.
     pub fn data<T: Element>(&self) -> Result<ArrayViewD<'_, T>> {
         self.variable.data()
     }
 
-    /// The values as one slice in row-major order, borrowed when stored that way (see
-    /// [`VariableBase::values_slice`]).
+    /// Return the values as one slice in row-major order, borrowed when they are stored that way;
+    /// see [`VariableBase::values_slice`].
     ///
     /// # Errors
-    /// As for [`VariableBase::values_slice`].
+    /// The same errors as [`VariableBase::values_slice`].
     pub fn values_slice<T: Element>(&self) -> Result<std::borrow::Cow<'_, [T]>> {
         self.variable.values_slice()
     }
 
-    /// The values as `f64` (xarray's `.astype(float)`): numbers and booleans; NaN stays NaN.
+    /// Return numbers and booleans as `f64`, as xarray's `.astype(float)` does; NaN stays NaN.
     ///
     /// # Errors
-    /// As for [`VariableBase::to_f64`].
+    /// The same errors as [`VariableBase::to_f64`].
     pub fn to_f64(&self) -> Result<ndarray::ArrayD<f64>> {
         self.variable.to_f64()
     }
 
-    /// The coordinates.
+    /// Return the coordinates.
     #[must_use]
     pub fn coords(&self) -> &Coords<S> {
         &self.coords
     }
 
-    /// One coordinate.
+    /// Return the coordinate `name`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `name`.
     pub fn coord(&self, name: &str) -> Result<&VariableBase<S::Coord>> {
         self.coords
             .get(name)
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// A shared view.
+    /// Return a shared view.
     #[must_use]
     pub fn view(&self) -> DataArrayView<'_> {
         DataArrayBase {
@@ -298,7 +301,7 @@ impl<S: Repr> DataArrayBase<S> {
         }
     }
 
-    /// Copy into an owned data array.
+    /// Copy the array into an owned data array.
     #[must_use]
     pub fn to_owned(&self) -> DataArray {
         DataArrayBase {
@@ -312,7 +315,8 @@ impl<S: Repr> DataArrayBase<S> {
         }
     }
 
-    /// Select by dimension name and position, returning a view. Coordinates are sliced along.
+    /// Select by dimension name and position, returning a view.
+    /// The coordinates are sliced with the data.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] or an indexing error.
@@ -328,7 +332,7 @@ impl<S: Repr> DataArrayBase<S> {
     /// Select by position, returning a view.
     ///
     /// # Errors
-    /// As for [`VariableBase::isel_pos`].
+    /// The same errors as [`VariableBase::isel_pos`].
     pub fn isel_pos<I>(&self, indexers: I) -> Result<DataArrayView<'_>>
     where
         I: IntoIterator,
@@ -337,11 +341,13 @@ impl<S: Repr> DataArrayBase<S> {
         self.view().isel_pos_move(indexers)
     }
 
-    /// Select by coordinate label, returning a view. Slices are inclusive at both ends.
+    /// Select by coordinate label, returning a view.
+    /// Slices are inclusive at both ends.
     ///
     /// # Errors
-    /// [`CoreError::NoIndex`] if a dimension has no coordinate, [`CoreError::LabelNotFound`],
-    /// [`CoreError::NotMonotonic`], [`CoreError::InvalidLabel`], or a unit error.
+    /// [`CoreError::NoIndex`] if a dimension has no coordinate.
+    /// [`CoreError::LabelNotFound`], [`CoreError::NotMonotonic`], [`CoreError::InvalidLabel`], or a
+    /// unit error.
     pub fn sel<I, K, X>(&self, indexers: I) -> Result<DataArrayView<'_>>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -351,10 +357,10 @@ impl<S: Repr> DataArrayBase<S> {
         self.view().sel_move(indexers)
     }
 
-    /// [`isel`](Self::isel), consuming `self` and keeping its representation.
+    /// Perform [`isel`](Self::isel), consuming `self` and keeping its representation.
     ///
     /// # Errors
-    /// As for [`isel`](Self::isel).
+    /// The same errors as [`isel`](Self::isel).
     pub fn isel_move<I, K, X>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -369,10 +375,10 @@ impl<S: Repr> DataArrayBase<S> {
         })
     }
 
-    /// [`isel_pos`](Self::isel_pos), consuming `self`.
+    /// Perform [`isel_pos`](Self::isel_pos), consuming `self`.
     ///
     /// # Errors
-    /// As for [`isel_pos`](Self::isel_pos).
+    /// The same errors as [`isel_pos`](Self::isel_pos).
     pub fn isel_pos_move<I>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator,
@@ -382,10 +388,10 @@ impl<S: Repr> DataArrayBase<S> {
         self.isel_move(named)
     }
 
-    /// [`sel`](Self::sel), consuming `self`.
+    /// Perform [`sel`](Self::sel), consuming `self`.
     ///
     /// # Errors
-    /// As for [`sel`](Self::sel).
+    /// The same errors as [`sel`](Self::sel).
     pub fn sel_move<I, K, X>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -402,11 +408,12 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Copy the elements at `indices` along `dim` (fancy indexing); coordinates along `dim`
-    /// are taken too. Returns owned data.
+    /// Copy the elements at `indices` along `dim`, as fancy indexing does.
+    /// The coordinates along `dim` are taken as well.
+    /// Returns owned data.
     ///
     /// # Errors
-    /// As for [`VariableBase::take`].
+    /// The same errors as [`VariableBase::take`].
     pub fn take(&self, dim: &str, indices: &[isize]) -> Result<DataArray> {
         let coords = self
             .coords
@@ -429,11 +436,12 @@ impl<S: Repr> DataArrayBase<S> {
         })
     }
 
-    /// Select a list of labels along `dim` (fancy label indexing). Each item may be a label
-    /// (exact match) or any [`LabelIndexer`](crate::LabelIndexer) (e.g. `nearest`).
+    /// Select a list of labels along `dim`, as fancy label indexing does.
+    /// Each item may be a label, matched exactly, or any [`LabelIndexer`](crate::LabelIndexer),
+    /// such as `nearest`.
     ///
     /// # Errors
-    /// As for [`sel`](Self::sel).
+    /// The same errors as [`sel`](Self::sel).
     pub fn sel_take<L: IntoLabelIndexer>(
         &self,
         dim: &str,
@@ -449,8 +457,8 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl DataArray {
-    /// The array with `attrs` as its attributes (results that keep their source's, as
-    /// xarray's default `keep_attrs`).
+    /// Return the array with `attrs` as its attributes, for results that keep the attributes of
+    /// their source, as with xarray's default `keep_attrs`.
     pub(crate) fn with_attrs_from(mut self, attrs: &crate::Attrs) -> Self {
         *self.attrs_mut() = attrs.clone();
         self
@@ -458,7 +466,7 @@ impl DataArray {
 }
 
 impl<S: ReprMut> DataArrayBase<S> {
-    /// A mutable view: data writable, coordinates shared.
+    /// Return a mutable view, in which the data is writable and the coordinates are shared.
     #[must_use]
     pub fn view_mut(&mut self) -> DataArrayViewMut<'_> {
         DataArrayBase {
@@ -472,24 +480,24 @@ impl<S: ReprMut> DataArrayBase<S> {
         }
     }
 
-    /// The data as a typed mutable ndarray view.
+    /// Return the data as a typed mutable ndarray view.
     ///
     /// # Errors
-    /// [`CoreError::DTypeMismatch`].
+    /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`.
     pub fn data_mut<T: Element>(&mut self) -> Result<ArrayViewMutD<'_, T>> {
         self.variable.data_mut()
     }
 
-    /// The variable, mutably viewed.
+    /// Return a mutable view of the variable.
     #[must_use]
     pub fn variable_mut(&mut self) -> VariableViewMut<'_> {
         self.variable.view_mut()
     }
 
-    /// [`isel`](DataArrayBase::isel) returning a mutable view.
+    /// Perform [`isel`](DataArrayBase::isel), returning a mutable view.
     ///
     /// # Errors
-    /// As for [`isel`](DataArrayBase::isel).
+    /// The same errors as [`isel`](DataArrayBase::isel).
     pub fn isel_mut<I, K, X>(&mut self, indexers: I) -> Result<DataArrayViewMut<'_>>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -499,10 +507,10 @@ impl<S: ReprMut> DataArrayBase<S> {
         self.view_mut().isel_move(indexers)
     }
 
-    /// [`isel_pos`](DataArrayBase::isel_pos) returning a mutable view.
+    /// Perform [`isel_pos`](DataArrayBase::isel_pos), returning a mutable view.
     ///
     /// # Errors
-    /// As for [`isel_pos`](DataArrayBase::isel_pos).
+    /// The same errors as [`isel_pos`](DataArrayBase::isel_pos).
     pub fn isel_pos_mut<I>(&mut self, indexers: I) -> Result<DataArrayViewMut<'_>>
     where
         I: IntoIterator,
@@ -511,10 +519,10 @@ impl<S: ReprMut> DataArrayBase<S> {
         self.view_mut().isel_pos_move(indexers)
     }
 
-    /// [`sel`](DataArrayBase::sel) returning a mutable view.
+    /// Perform [`sel`](DataArrayBase::sel), returning a mutable view.
     ///
     /// # Errors
-    /// As for [`sel`](DataArrayBase::sel).
+    /// The same errors as [`sel`](DataArrayBase::sel).
     pub fn sel_mut<I, K, X>(&mut self, indexers: I) -> Result<DataArrayViewMut<'_>>
     where
         I: IntoIterator<Item = (K, X)>,

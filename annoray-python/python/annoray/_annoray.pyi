@@ -1,9 +1,11 @@
-"""Type stubs for annoray's Rust extension module (`annoray._annoray`).
+"""Type stubs for the Rust extension module of annoray (`annoray._annoray`).
 
-`Quantity` and `DataArray` are generic over a named dimension (`annoray.dims.Length`, …):
-`Quantity[Length]` in annotations documents the dimension for type checkers, and
-`annoray.dims.checked` enforces it at run time. Arithmetic results are `Quantity[Any]`:
-Python's type system cannot compute dimensions (Rust's `Quantity<_D>` does).
+`Quantity` and `DataArray` are generic over a named dimension (`annoray.dims.Length` and
+others).
+In annotations, `Quantity[Length]` documents the dimension for type checkers, and
+`annoray.dims.checked` enforces it at run time.
+Arithmetic results are `Quantity[Any]`, because the type system of Python cannot compute
+dimensions; the Rust type `Quantity<_D>` does.
 """
 
 import os
@@ -59,20 +61,25 @@ _Reduction: TypeAlias = Literal[
 ]
 
 class UnitError(ValueError):
-    """Incompatible or unknown units (e.g. adding metres to seconds)."""
+    """An error for incompatible or unknown units, such as adding metres to seconds."""
 
 class ReadLimitError(ValueError):
-    """A file breaches the read limits it was opened with (`limits=` of `open_dataset`)."""
+    """An error for a file that breaches its read limits (`limits=` of `open_dataset`)."""
 
 class SchemaError(ValueError):
-    """A dataset does not match a `Schema`; `problems` lists every way it differs."""
+    """An error for a dataset that does not match a `Schema`.
+
+    The attribute `problems` lists every way in which the dataset differs."""
 
     problems: list[str]
 
 class Schema:
-    """What a dataset must hold: `data_vars` and `coords` map names to dicts of `dims`, `ndim`,
-    `dtype`, `units` (`None`: no unit), `convertible`, `dimension`, `sizes`, `min_sizes`,
-    `attrs` and `optional`; `attrs` maps names to a value, a set of values, or `...`."""
+    """A description of what a dataset must hold.
+
+    `data_vars` and `coords` map variable names to dicts with the keys `dims`, `ndim`,
+    `dtype`, `units` (`None` for no unit), `convertible`, `dimension`, `sizes`, `min_sizes`,
+    `attrs` and `optional`.
+    `attrs` maps attribute names to a value, a set of values, or `...`."""
 
     def __init__(
         self,
@@ -86,7 +93,7 @@ class Schema:
     def check(self, ds: Dataset) -> None: ...
 
 class Dimension:
-    """A physical dimension: exponents of the base quantities (SI and angle)."""
+    """A physical dimension: the exponents of the base quantities, SI and angle."""
     def __init__(
         self,
         *,
@@ -112,7 +119,7 @@ class Dimension:
     def __hash__(self) -> int: ...
 
 class Unit:
-    """A unit of measurement, parsed and checked when made."""
+    """A unit of measurement, parsed and checked when it is created."""
     def __init__(self, unit: str | Unit) -> None: ...
     @property
     def dimension(self) -> Dimension: ...
@@ -143,8 +150,9 @@ class Unit:
     def __hash__(self) -> int: ...
 
 class Quantity(Generic[_D]):
-    """A number with a unit; `Quantity[Length]` names its dimension for type checkers. The
-    number is a `float` or a `complex`."""
+    """A number with a unit; `Quantity[Length]` names its dimension for type checkers.
+
+    The number is a `float` or a `complex`."""
     def __init__(self, magnitude: Any, units: str | Unit | Any | None = None) -> None: ...
     @property
     def magnitude(self) -> float | complex: ...
@@ -347,26 +355,28 @@ class _Reductions:
     ) -> Any: ...
 
 class DatetimeAccessor:
-    """Date and time components: `da.dt.year`, `da.dt.dayofyear`, …"""
+    """Date and time components, such as `da.dt.year` and `da.dt.dayofyear`."""
     @property
     def tz(self) -> str | None:
-        """The time zone (`None`: UTC): `"UTC"`, an offset such as `"+05:30"`, or an IANA
-        name."""
+        """The time zone: `"UTC"`, an offset such as `"+05:30"`, or an IANA name.
+
+        `None` means UTC."""
     def tz_convert(self, tz: Any) -> DataArray:
-        """The same instants with their wall-clock times in `tz` (`None`: UTC)."""
+        """Return the same instants with their wall-clock times in `tz` (`None` for UTC)."""
     def tz_localize(
         self,
         tz: Any,
         disambiguate: Literal["compatible", "earlier", "later", "raise"] = "compatible",
     ) -> DataArray:
-        """The instants at which clocks in `tz` show the wall-clock times these show now."""
+        """Return the instants at which clocks in `tz` show the current wall-clock times."""
     def to_whenever(self) -> Any:
-        """The date-times as whenever objects (a numpy object array)."""
+        """Return the date-times as whenever objects, in a NumPy object array."""
     def __getattr__(self, name: str) -> Any: ...
 
 class DataArray(_Reductions, Generic[_D]):
-    """A labelled, units-aware N-dimensional array; `DataArray[Velocity]` names its
-    dimension for type checkers."""
+    """A labelled, units-aware N-dimensional array.
+
+    `DataArray[Velocity]` names its dimension for type checkers."""
     def __init__(
         self,
         data: Any,
@@ -777,7 +787,7 @@ class DataArray(_Reductions, Generic[_D]):
     def __rtruediv__(self, other: Any) -> DataArray[Any]: ...
 
 class Dataset(_Reductions):
-    """A units-aware collection of labelled arrays sharing dimensions."""
+    """A units-aware collection of labelled arrays that share dimensions."""
     def __init__(
         self,
         data_vars: Mapping[str, Any] | None = None,
@@ -1159,7 +1169,7 @@ class Dataset(_Reductions):
     def to_xarray(self) -> Any: ...
 
 class GroupBy(_Reductions):
-    """Groups of a data array or dataset (`groupby`, `groupby_bins`, `resample`)."""
+    """The groups of a data array or dataset (`groupby`, `groupby_bins`, `resample`)."""
     def first(self) -> Any: ...
     def last(self) -> Any: ...
     def __len__(self) -> int: ...
@@ -1191,7 +1201,9 @@ class RollingExp:
     def corr(self, other: DataArray[Any], keep_attrs: bool | None = None) -> Any: ...
 
 class Weighted:
-    """Weighted reductions; results are DataArrays (or Datasets, from `Dataset.weighted`)."""
+    """Weighted reductions.
+
+    The results are DataArrays, or Datasets for `Dataset.weighted`."""
     def sum_of_weights(self, dim: str | Sequence[str] | None = None) -> Any: ...
     def sum(self, dim: str | Sequence[str] | None = None) -> Any: ...
     def mean(self, dim: str | Sequence[str] | None = None) -> Any: ...
@@ -1238,9 +1250,11 @@ class Rolling:
     def argmax(self) -> Any: ...
 
 class DataTree:
-    """A node of a tree of datasets (netCDF-4 groups / Zarr groups): its own variables and
-    children, inheriting its ancestors' dimension coordinates. Nodes taken from a tree are
-    views of it (edits through them change the tree)."""
+    """A node of a tree of datasets, such as the groups of a netCDF-4 file or a Zarr store.
+
+    A node holds its own variables and children, and inherits the dimension coordinates of
+    its ancestors.
+    Nodes taken from a tree are views of it: edits through them change the tree."""
     def __init__(
         self,
         dataset: Dataset | None = None,
@@ -1429,7 +1443,7 @@ class DataTree:
     def _load(self) -> None: ...
 
 class RawGroup:
-    """A group of a file opened lazily, serving raw (not CF-decoded) variables."""
+    """A group of a lazily opened file, serving raw variables that are not CF-decoded."""
     @staticmethod
     def open(path: _Path, group: str | None = None) -> RawGroup: ...
     @property
@@ -1449,7 +1463,7 @@ class RawGroup:
     def read(self, name: str, start: Sequence[int], count: Sequence[int]) -> npt.NDArray[Any]: ...
 
 class NetcdfWriter:
-    """A netCDF-4 file open for writing in place (streaming, appending, regions)."""
+    """A netCDF-4 file open for writing in place: streaming, appending and regions."""
 
     def __init__(self, path: _Path) -> None: ...
     @staticmethod

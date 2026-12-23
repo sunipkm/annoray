@@ -1,19 +1,25 @@
-//! `stack` and `unstack`: several dimensions as one (xarray's multi-index dimensions).
+//! The `stack` and `unstack` operations: several dimensions as one (the multi-index dimensions of
+//! xarray).
 //!
-//! - `stack(new, dims)` moves `dims` to the end, in the given order, and flattens them into
-//!   `new` (row-major). Every variable with any of `dims` is stacked (broadcast over those it
-//!   lacks first). The coordinates of `dims` become *levels*: coordinates along `new`, each
-//!   marked in its encoding (`level_of`) with `new` and its position; a dimension without a
-//!   coordinate gets `0..n` as its level, as xarray.
-//! - `unstack(dim)` reverses it: the levels' distinct values, in order of first appearance
-//!   (xarray's `factorize`), become new dimensions at the end, in level order; every value
-//!   goes to its combination. Combinations that are absent are filled with NaN (`fill_value`)
-//!   for numbers, integers becoming `f64` unless the fill is a whole number they can hold, and
-//!   NaT for times; strings and booleans need every combination. Repeated combinations are an
-//!   error. Without level markers (a file, say), every coordinate along `dim` alone is a
-//!   level, in coordinate order.
-//! - Units, attributes and encodings are kept; no coordinate named after the stacked
-//!   dimension is created (xarray's tuple-valued multi-index coordinate). Lazy data is read.
+//! - `stack(new, dims)` moves `dims` to the end, in the given order, and flattens them into `new`
+//!   in row-major order.
+//!   Every variable with any of `dims` is stacked, after it is broadcast over those that it lacks.
+//!   The coordinates of `dims` become *levels*: coordinates along `new`, each marked in its
+//!   encoding (`level_of`) with `new` and its position.
+//!   A dimension without a coordinate receives `0..n` as its level, as in xarray.
+//! - `unstack(dim)` reverses `stack`: the distinct values of the levels, in order of first
+//!   appearance (`factorize` of xarray), become new dimensions at the end, in level order.
+//!   Every value goes to its combination.
+//!   Absent combinations are filled with NaN (`fill_value`) for numbers, and with NaT for times.
+//!   Integers become `f64` unless the fill value is a whole number that they can hold.
+//!   Strings and booleans require every combination.
+//!   Repeated combinations are an error.
+//!   Without level markers (as in a dataset read from a file), every coordinate along `dim` alone
+//!   is a level, in coordinate order.
+//! - Units, attributes and encodings are kept.
+//!   No coordinate named after the stacked dimension is created (the tuple-valued multi-index
+//!   coordinate of xarray).
+//!   Lazy data is read.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -36,7 +42,7 @@ fn shape_err(e: ndarray::ShapeError) -> CoreError {
     invalid(e.to_string())
 }
 
-/// `var` with `dims` (broadcast to `sizes` where missing) flattened into `new` at the end.
+/// Flatten `dims` of `var` (broadcast to `sizes` where they are missing) into `new` at the end.
 fn stack_var<R: Repr>(
     var: &VariableBase<R>,
     dims: &[Name],
@@ -109,7 +115,7 @@ fn stack_var<R: Repr>(
     Ok(out)
 }
 
-/// The coordinates and variables of a stack: `(coords, stacked)`.
+/// Return the coordinates and variables of a stack, as `(coords, stacked)`.
 fn stack_parts<C: Repr>(
     coords: &IndexMap<Name, VariableBase<C>>,
     sizes: &IndexMap<Name, usize>,
@@ -157,7 +163,8 @@ fn stack_parts<C: Repr>(
     Ok(out)
 }
 
-/// Codes (into first-appearance uniques) and the first position of each unique.
+/// Return the codes (into the uniques in order of first appearance), and the first position of
+/// each unique.
 fn factorize<T: Eq + Hash + Clone>(v: &[T]) -> (Vec<usize>, Vec<usize>) {
     let mut seen: HashMap<T, usize> = HashMap::new();
     let mut firsts = Vec::new();
@@ -175,8 +182,8 @@ fn factorize<T: Eq + Hash + Clone>(v: &[T]) -> (Vec<usize>, Vec<usize>) {
     (codes, firsts)
 }
 
-/// How a stacked dimension unstacks: level names, their coordinates, and where each
-/// position goes in the product of the levels.
+/// The way a stacked dimension unstacks: the level names, their coordinates, and the place of each
+/// position in the product of the levels.
 struct Plan {
     dim: Name,
     levels: Vec<(Name, Variable)>,
@@ -265,7 +272,7 @@ fn plan<C: Repr>(coords: &IndexMap<Name, VariableBase<C>>, dim: &Name, len: usiz
     })
 }
 
-/// `var` with `plan.dim` split into the levels at the end (absent combinations filled).
+/// Split `plan.dim` of `var` into the levels at the end, filling absent combinations.
 fn unstack_var<R: Repr>(var: &VariableBase<R>, plan: &Plan, fill: Option<f64>) -> Result<Variable> {
     let Some(axis) = var.dims().iter().position(|d| *d == plan.dim) else {
         return Ok(var.to_owned());
@@ -406,7 +413,7 @@ fn unstack_var<R: Repr>(var: &VariableBase<R>, plan: &Plan, fill: Option<f64>) -
     Ok(out)
 }
 
-/// The single element of a 0-d fill array.
+/// Return the single element of a 0-d fill array.
 fn first<T: Clone>(a: &ArrayD<T>) -> Result<T> {
     a.iter()
         .next()
@@ -414,8 +421,8 @@ fn first<T: Clone>(a: &ArrayD<T>) -> Result<T> {
         .ok_or_else(|| invalid("fill value"))
 }
 
-/// The coordinates after unstacking: levels become dimension coordinates, others along the
-/// dimension are unstacked.
+/// Return the coordinates after unstacking: levels become dimension coordinates, and other
+/// coordinates along the dimension are unstacked.
 fn unstack_coords<C: Repr>(
     coords: &IndexMap<Name, VariableBase<C>>,
     plan: &Plan,
@@ -435,10 +442,10 @@ fn unstack_coords<C: Repr>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Flatten `dims` into a new dimension `new` at the end; see the module notes.
+    /// Flatten `dims` into a new dimension `new` at the end; see the module documentation.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::DuplicateDim`] if `new` exists.
+    /// [`CoreError::NoSuchDim`], and [`CoreError::DuplicateDim`] if `new` exists.
     pub fn stack(&self, new: &str, dims: &[&str]) -> Result<DataArray> {
         let new = Name::from(new);
         let dims: Vec<Name> = dims.iter().map(|d| Name::from(*d)).collect();
@@ -448,13 +455,14 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// Split the stacked dimension `dim` back into its levels; see the module notes.
-    /// `fill_value` fills absent combinations (NaN/NaT by default).
+    /// Split the stacked dimension `dim` back into its levels; see the module documentation.
+    /// `fill_value` fills absent combinations, with NaN or NaT by default.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] without levels, for repeated
-    /// combinations or a NaN level; [`CoreError::UnsupportedDType`] for strings or booleans
-    /// with absent combinations; [`CoreError::DuplicateDim`] if a level's name is a dimension.
+    /// combinations or for a NaN level; [`CoreError::UnsupportedDType`] for strings or booleans
+    /// with
+    /// absent combinations; and [`CoreError::DuplicateDim`] if the name of a level is a dimension.
     pub fn unstack(&self, dim: &str, fill_value: Option<f64>) -> Result<DataArray> {
         let dim = Name::from(dim);
         let len = self.variable().len_of(&dim)?;
@@ -469,7 +477,7 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// The stacked dimensions (those with level markers).
+    /// The stacked dimensions, which are those with level markers.
     #[must_use]
     pub fn stacked_dims(&self) -> Vec<Name> {
         stacked(self.coords())
@@ -489,7 +497,7 @@ fn stacked<C: Repr>(coords: &IndexMap<Name, VariableBase<C>>) -> Vec<Name> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::stack`] of every variable.
+    /// Apply [`DataArrayBase::stack`] to every variable.
     ///
     /// # Errors
     /// As for [`DataArrayBase::stack`].
@@ -509,7 +517,7 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// [`DataArrayBase::unstack`] of every variable.
+    /// Apply [`DataArrayBase::unstack`] to every variable.
     ///
     /// # Errors
     /// As for [`DataArrayBase::unstack`].
@@ -533,7 +541,7 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// The stacked dimensions (those with level markers).
+    /// The stacked dimensions, which are those with level markers.
     #[must_use]
     pub fn stacked_dims(&self) -> Vec<Name> {
         stacked(self.coords())
@@ -542,12 +550,14 @@ impl<S: Repr> DatasetBase<S> {
 
 // ----- files: CF compression by gathering -----
 
-/// `ds` with each stacked dimension in CF "compression by gathering" form (CF §8.2, as
-/// cf_xarray's `encode_multi_index_as_compress`): every level becomes a dimension coordinate
-/// of its distinct values, and an integer coordinate named after the stacked dimension holds
-/// each point's row-major position in the product of the levels, with `compress = "<levels>"`.
-/// `None` when nothing is stacked. A stacked dimension that cannot be written this way
-/// (repeated combinations, a name already taken) is left as it is.
+/// Return `ds` with each stacked dimension in the CF "compression by gathering" form (CF §8.2, as
+/// `encode_multi_index_as_compress` of cf_xarray writes it).
+/// Every level becomes a dimension coordinate of its distinct values.
+/// An integer coordinate named after the stacked dimension holds the row-major position of each
+/// point in the product of the levels, with `compress = "<levels>"`.
+/// The result is `None` when nothing is stacked.
+/// A stacked dimension that cannot be written in this form (repeated combinations, or a name
+/// already taken) is left unchanged.
 pub(crate) fn compress_stacked<S: Repr>(ds: &DatasetBase<S>) -> Result<Option<Dataset>> {
     let dims = stacked(ds.coords());
     if dims.is_empty() {
@@ -609,10 +619,10 @@ pub(crate) fn compress_stacked<S: Repr>(ds: &DatasetBase<S>) -> Result<Option<Da
     Ok(Some(out))
 }
 
-/// The inverse of [`compress_stacked`] on a decoded dataset: an integer dimension coordinate
-/// with a `compress` attribute naming dimension coordinates becomes marked levels along its
-/// dimension. Indexes that do not fit (unknown names, out-of-range positions, levels also
-/// used by other variables) are left as they are, with a warning.
+/// Invert [`compress_stacked`] on a decoded dataset: an integer dimension coordinate with a
+/// `compress` attribute naming dimension coordinates becomes marked levels along its dimension.
+/// Indexes that do not fit (unknown names, out-of-range positions, or levels also used by other
+/// variables) are left unchanged, with a warning.
 pub(crate) fn decompress_stacked(ds: Dataset, warnings: &mut Vec<String>) -> Result<Dataset> {
     let indexes: Vec<(Name, Vec<Name>)> = ds
         .coords()

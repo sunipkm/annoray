@@ -1,8 +1,9 @@
-//! Time zones: UTC, fixed offsets from UTC, and IANA zones (`America/New_York`), which give
-//! the wall-clock time of an [`Instant`] and the instant of a wall-clock time.
+//! Time zones: UTC, fixed offsets from UTC, and IANA zones such as `America/New_York`.
+//! A zone gives the wall-clock time of an [`Instant`] and the instant of a wall-clock time.
 //!
 //! IANA zones come from the system's time zone database (`/usr/share/zoneinfo`), or from a
-//! copy built into the program with the `tzdb-bundle` feature (always on Windows).
+//! copy built into the program.
+//! The `tzdb-bundle` feature enables the built-in copy, and builds for Windows always include it.
 
 use std::fmt;
 use std::str::FromStr;
@@ -11,29 +12,31 @@ use std::sync::Arc;
 use crate::time::{Calendar, CfDate};
 use crate::{Instant, UnitError};
 
-/// A time zone: UTC, a fixed offset from UTC, or an IANA zone. Two zones are equal when their
-/// names are.
+/// A time zone: UTC, a fixed offset from UTC, or an IANA zone.
+/// Two zones are equal when their names are equal.
 #[derive(Clone)]
 pub struct TimeZone {
     tz: jiff::tz::TimeZone,
-    /// `UTC`, `+05:30`, or the IANA name.
+    /// The name: `UTC`, an offset such as `+05:30`, or the IANA name.
     name: Arc<str>,
 }
 
-/// How a wall-clock time that a zone's clocks skip (a gap, as clocks go forward) or repeat (a
-/// fold, as clocks go back) becomes an instant. The names and the default are those of
-/// whenever and the JavaScript Temporal API.
+/// The rule by which a wall-clock time that the clocks of a zone skip or repeat becomes an
+/// instant.
+/// A time is skipped in a gap, as clocks go forward, and repeated in a fold, as clocks go back.
+/// The names and the default are those of the whenever library and the JavaScript Temporal API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Disambiguation {
-    /// The earlier of two repeated times; a skipped time moved forward by the gap's length.
+    /// The earlier of two repeated times, and a skipped time moved forward by the length of
+    /// the gap.
     #[default]
     Compatible,
-    /// The earlier of two repeated times; for a skipped time, the instant the offset before
-    /// the gap gives.
+    /// The earlier of two repeated times, and for a skipped time, the instant that the offset
+    /// before the gap gives.
     Earlier,
-    /// The later of two repeated times; for a skipped time, the instant the offset after the
-    /// gap gives.
+    /// The later of two repeated times, and for a skipped time, the instant that the offset
+    /// after the gap gives.
     Later,
     /// An error ([`UnitError::LocalTime`]) for skipped and repeated times.
     Raise,
@@ -42,7 +45,7 @@ pub enum Disambiguation {
 impl FromStr for Disambiguation {
     type Err = UnitError;
 
-    /// `"compatible"`, `"earlier"`, `"later"` or `"raise"`.
+    /// Parse `"compatible"`, `"earlier"`, `"later"` or `"raise"`.
     fn from_str(s: &str) -> Result<Self, UnitError> {
         Ok(match s {
             "compatible" => Self::Compatible,
@@ -61,7 +64,7 @@ impl FromStr for Disambiguation {
 }
 
 impl TimeZone {
-    /// Coordinated Universal Time.
+    /// Return Coordinated Universal Time (UTC).
     #[must_use]
     pub fn utc() -> Self {
         Self {
@@ -70,10 +73,11 @@ impl TimeZone {
         }
     }
 
-    /// A fixed offset from UTC, east positive (`+05:30` is 19 800 s), to the second.
+    /// Return a fixed offset from UTC, positive to the east, to the second.
+    /// For example, `+05:30` is 19 800 s.
     ///
     /// # Errors
-    /// [`UnitError::UnknownTimeZone`] for an offset beyond ±25:59:59.
+    /// Returns [`UnitError::UnknownTimeZone`] for an offset beyond ±25:59:59.
     pub fn fixed(offset_seconds: i32) -> Result<Self, UnitError> {
         let unknown = || UnitError::UnknownTimeZone(format!("{offset_seconds} s"));
         let offset = jiff::tz::Offset::from_seconds(offset_seconds).map_err(|_| unknown())?;
@@ -91,10 +95,10 @@ impl TimeZone {
         })
     }
 
-    /// An IANA zone by name (case-insensitive), from the time zone database.
+    /// Return an IANA zone by its case-insensitive name, from the time zone database.
     ///
     /// # Errors
-    /// [`UnitError::UnknownTimeZone`] if the database has no such zone.
+    /// Returns [`UnitError::UnknownTimeZone`] if the database has no such zone.
     pub fn iana(name: &str) -> Result<Self, UnitError> {
         let unknown = || UnitError::UnknownTimeZone(name.to_owned());
         let tz = jiff::tz::TimeZone::get(name).map_err(|_| unknown())?;
@@ -105,19 +109,20 @@ impl TimeZone {
         })
     }
 
-    /// The name: `UTC`, an offset such as `+05:30`, or the IANA name.
+    /// Return the name: `UTC`, an offset such as `+05:30`, or the IANA name.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Whether this is UTC (not an offset of zero, which is a fixed zone of its own).
+    /// Return whether this zone is UTC.
+    /// An offset of zero is a fixed zone of its own, not UTC.
     #[must_use]
     pub fn is_utc(&self) -> bool {
         &*self.name == "UTC"
     }
 
-    /// The offset from UTC at `t`, in seconds east (0 for NaT).
+    /// Return the offset from UTC at `t`, in seconds east, or 0 for NaT.
     #[must_use]
     pub fn offset_at(&self, t: Instant) -> i32 {
         if t.is_nat() {
@@ -127,22 +132,24 @@ impl TimeZone {
             .map_or(0, |ts| self.tz.to_offset(ts).seconds())
     }
 
-    /// The wall-clock date and time of `t` in this zone, as a `proleptic_gregorian`
+    /// Return the wall-clock date and time of `t` in this zone, as a `proleptic_gregorian`
     /// [`CfDate`].
     ///
     /// # Errors
-    /// [`UnitError::InstantRange`] for NaT.
+    /// Returns [`UnitError::InstantRange`] for NaT.
     pub fn to_local(&self, t: Instant) -> Result<CfDate, UnitError> {
         t.to_local(self.offset_at(t))
     }
 
-    /// The instant at which clocks in this zone show `local` (a date in a real-world calendar,
-    /// read as a proleptic Gregorian wall-clock time), resolving skipped and repeated times
-    /// with `how`.
+    /// Return the instant at which clocks in this zone show `local`, resolving skipped and
+    /// repeated times with `how`.
+    /// The date `local` is in a real-world calendar, and is read as a proleptic Gregorian
+    /// wall-clock time.
     ///
     /// # Errors
-    /// [`UnitError::LocalTime`] for a skipped or repeated time with
-    /// [`Disambiguation::Raise`]; [`UnitError::InstantRange`] outside the range of an instant.
+    /// Returns [`UnitError::LocalTime`] for a skipped or repeated time with
+    /// [`Disambiguation::Raise`].
+    /// Returns [`UnitError::InstantRange`] outside the range of an instant.
     pub fn instant_of(&self, local: &CfDate, how: Disambiguation) -> Result<Instant, UnitError> {
         if local.is_nat() {
             return Ok(Instant::NAT);
@@ -199,7 +206,7 @@ impl TimeZone {
 impl FromStr for TimeZone {
     type Err = UnitError;
 
-    /// `UTC` (or `Z`, `GMT`), an offset (`+05:30`, `-0400`, `+05`), or an IANA name.
+    /// Parse `UTC` (or `Z`, `GMT`), an offset (`+05:30`, `-0400`, `+05`), or an IANA name.
     fn from_str(s: &str) -> Result<Self, UnitError> {
         let t = s.trim();
         if ["UTC", "Z", "GMT"]
@@ -215,7 +222,7 @@ impl FromStr for TimeZone {
     }
 }
 
-/// Seconds east of UTC for `±hh`, `±hhmm`, `±hh:mm` or `±hh:mm:ss`.
+/// Return the seconds east of UTC for `±hh`, `±hhmm`, `±hh:mm` or `±hh:mm:ss`.
 fn parse_offset(s: &str) -> Option<i32> {
     let (neg, rest) = match s.as_bytes().first()? {
         b'+' => (false, s.get(1..)?),

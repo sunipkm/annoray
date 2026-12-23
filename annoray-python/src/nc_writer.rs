@@ -1,5 +1,5 @@
-//! `annoray.NetcdfWriter`: writing into netCDF-4 files in place (streaming a new file
-//! from a template, appending along an unlimited dimension, writing regions).
+//! Implements `annoray.NetcdfWriter`, which writes into netCDF-4 files in place.
+//! It streams a new file from a template, appends along an unlimited dimension and writes regions.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -13,15 +13,18 @@ use pyo3::types::{PyDict, PySlice};
 use crate::convert::OrPy;
 use crate::native::{PyDataset, dict_iter, new_ds, xr_error};
 
-/// A netCDF-4 file open for writing in place.
+/// Holds a netCDF-4 file open for writing in place.
 ///
-/// `NetcdfWriter.create(path, template)` makes a new file with the template's dimensions,
-/// variables, attributes and encodings, writing its coordinates; its data variables read as
-/// fill values until written. `NetcdfWriter(path)` opens an existing file. Then `write(ds,
-/// region=...)` writes values into a part of the file and `append(ds, dim)` grows the file
-/// along an unlimited dimension; `dataset()` is the file as it now is, opened lazily. Values
-/// are encoded with the file's own encoding of each variable. Changes are buffered until
-/// `flush()`, `dataset()` or `close()` (also on leaving a `with` block).
+/// `NetcdfWriter.create(path, template)` creates a new file with the structure of the template.
+/// The structure comprises its dimensions, variables, attributes and encodings.
+/// The method also writes the coordinates of the template.
+/// The data variables of the new file read as fill values until they are written.
+/// `NetcdfWriter(path)` opens an existing file.
+/// `write(ds, region=...)` writes values into a part of the file.
+/// `append(ds, dim)` extends the file along an unlimited dimension.
+/// `dataset()` returns the file in its present state, opened lazily.
+/// Values are encoded with the encoding that the file holds for each variable.
+/// Changes are buffered until `flush()`, `dataset()` or `close()`, or until a `with` block exits.
 #[pyclass(name = "NetcdfWriter", module = "annoray")]
 pub(crate) struct PyNetcdfWriter {
     inner: Mutex<Option<NetcdfWriter>>,
@@ -43,8 +46,8 @@ impl PyNetcdfWriter {
     }
 }
 
-/// `region`: dimension → start (an int, or a slice whose start is used and whose length must
-/// match the data's).
+/// Read `region`, which maps each dimension to a start.
+/// A start is an int, or a slice whose start is used and whose length must match the data.
 fn region_of(
     region: Option<&Bound<'_, PyDict>>,
     ds: &annoray::Dataset,
@@ -86,8 +89,8 @@ impl PyNetcdfWriter {
         })
     }
 
-    /// A new netCDF-4 file from `template` (see the class documentation); `encoding` and
-    /// `unlimited_dims` as for `to_netcdf`.
+    /// Create a new netCDF-4 file from `template`, as the class documentation describes.
+    /// `encoding` and `unlimited_dims` have the meanings they have in `to_netcdf`.
     #[staticmethod]
     #[pyo3(signature = (path, template, *, format="NETCDF4", encoding=None, unlimited_dims=None))]
     fn create(
@@ -123,9 +126,11 @@ impl PyNetcdfWriter {
         })
     }
 
-    /// Write `ds` into the file: along each dimension of `region` (dimension → start, or a
-    /// slice), from there; along the others, from 0. Coordinates along no region dimension
-    /// are not written.
+    /// Write `ds` into the file.
+    /// Along each dimension of `region`, writing starts at the start that `region` gives.
+    /// `region` maps each dimension to a start, an int or a slice.
+    /// Along the other dimensions, writing starts at 0.
+    /// Coordinates that lie along no dimension of `region` are not written.
     #[pyo3(signature = (ds, region=None))]
     fn write(
         &self,
@@ -139,31 +144,33 @@ impl PyNetcdfWriter {
         py.detach(|| self.with(|w| w.write(data, &region)))
     }
 
-    /// Append `ds` along the unlimited dimension `dim`: it must hold every variable of the
-    /// file along `dim`.
+    /// Append `ds` along the unlimited dimension `dim`.
+    /// `ds` must hold every variable of the file that lies along `dim`.
     fn append(&self, py: Python<'_>, ds: &Bound<'_, PyDataset>, dim: &str) -> PyResult<()> {
         let ds = ds.borrow();
         let data = &ds.inner;
         py.detach(|| self.with(|w| w.append(data, dim)))
     }
 
-    /// The current length of a dimension.
+    /// Return the current length of a dimension.
     fn dim_len(&self, dim: &str) -> PyResult<usize> {
         self.with(|w| w.dim_len(dim))
     }
 
-    /// The file as it now is, opened lazily (writes what is buffered first).
+    /// Return the file in its present state, opened lazily.
+    /// The buffered changes are written first.
     fn dataset(&self, py: Python<'_>) -> PyResult<Py<PyDataset>> {
         let ds = py.detach(|| self.with(NetcdfWriter::dataset))?;
         new_ds(py, ds)
     }
 
-    /// Write what is buffered.
+    /// Write the buffered changes.
     fn flush(&self, py: Python<'_>) -> PyResult<()> {
         py.detach(|| self.with(NetcdfWriter::flush))
     }
 
-    /// Write what is buffered and close (further calls fail).
+    /// Write the buffered changes and closes the file.
+    /// Further calls raise `ValueError`.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         let taken = self
             .inner

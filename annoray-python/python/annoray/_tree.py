@@ -1,11 +1,16 @@
-"""xarray's DataTree API on annoray's tree nodes (``annoray._annoray.DataTree``: a shared
-root and a path, so nodes taken from a tree are views of it).
+"""The DataTree API of xarray on the tree nodes of annoray.
 
-Traversal is breadth first, as xarray's ``subtree``. ``map_over_datasets``, arithmetic and
-the Dataset methods apply node by node to each node's dataset with its inherited
-coordinates; results do not repeat inherited coordinates. A node removed from its tree (or
-replaced) is no longer reachable through views taken earlier — take a ``copy()`` to keep
-one (xarray keeps such a node alive as its own tree).
+A node of ``annoray._annoray.DataTree`` is a shared root and a path, so nodes taken from a
+tree are views of it.
+
+Traversal is breadth first, as in the ``subtree`` of xarray.
+``map_over_datasets``, arithmetic and the Dataset methods apply node by node, to the dataset
+of each node with its inherited coordinates.
+Results do not repeat inherited coordinates.
+A node that is removed from its tree, or replaced, is no longer reachable through views taken
+earlier.
+To keep such a node, take a ``copy()`` of it first; xarray keeps such a node alive as its own
+tree.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from annoray._annoray import DataArray, Dataset, DataTree
 
 
 def children(node: DataTree) -> dict[str, DataTree]:
-    """Child name → node."""
+    """A mapping of child names to child nodes."""
     return dict(zip(node._child_names(), node._list_children(), strict=True))
 
 
@@ -45,7 +50,7 @@ def leaves(node: DataTree) -> list[DataTree]:
 
 
 def parents(node: DataTree) -> list[DataTree]:
-    """The ancestors, nearest first."""
+    """The ancestors of this node, nearest first."""
     out = []
     p = node.parent
     while p is not None:
@@ -59,7 +64,7 @@ def lineage(node: DataTree) -> list[DataTree]:
 
 
 def ancestors(node: DataTree) -> list[DataTree]:
-    """The root first, this node last."""
+    """The ancestors of this node with the root first, and this node last."""
     return lineage(node)[::-1]
 
 
@@ -77,7 +82,7 @@ def depth(node: DataTree) -> int:
 
 
 def width(node: DataTree) -> int:
-    """The number of nodes at this node's level, across the whole tree."""
+    """The number of nodes at the level of this node, across the whole tree."""
     lv = level(node)
     return sum(1 for n in subtree(node.root) if level(n) == lv)
 
@@ -100,7 +105,7 @@ def is_empty(node: DataTree) -> bool:
 
 
 def relative_to(node: DataTree, other: DataTree) -> str:
-    """This node's path relative to ``other`` (in the same tree)."""
+    """Return the path of this node relative to ``other``, which must be in the same tree."""
     if not node._same_root(other):
         raise ValueError("relative_to: the nodes are not in the same tree")
     return posixpath.relpath(node.path, other.path)
@@ -121,7 +126,9 @@ def find_common_ancestor(node: DataTree, other: DataTree) -> DataTree:
 
 
 def isomorphic(node: DataTree, other: DataTree) -> bool:
-    """The same structure: the same child names at every level (any order)."""
+    """Return whether ``other`` has the same structure, with the same child names at every level.
+
+    The order of the children does not matter."""
     if not isinstance(other, DataTree):
         return False
     mine, theirs = children(node), children(other)
@@ -129,7 +136,7 @@ def isomorphic(node: DataTree, other: DataTree) -> bool:
 
 
 def _at(tree: DataTree, rel: str) -> DataTree:
-    """The node at relative path ``rel`` (``"."`` for ``tree`` itself)."""
+    """Return the node at the relative path ``rel`` (``"."`` for ``tree`` itself)."""
     found = tree if rel == "." else tree._node(rel)
     if found is None:
         raise KeyError(rel)
@@ -142,7 +149,7 @@ def _all_pairs(node: DataTree, other: DataTree) -> Iterator[tuple[DataTree, Data
 
 
 def equals(node: DataTree, other: Any) -> bool:
-    """Isomorphic, every node's own dataset ``equals``."""
+    """Return whether the trees are isomorphic and the own dataset of every node ``equals``."""
     return (
         isinstance(other, DataTree)
         and isomorphic(node, other)
@@ -154,7 +161,9 @@ def equals(node: DataTree, other: Any) -> bool:
 
 
 def identical(node: DataTree, other: Any) -> bool:
-    """Isomorphic, every node's own dataset ``identical``, and the same name."""
+    """Return whether the trees are isomorphic, with identical datasets and the same names.
+
+    The own dataset of every node must be ``identical``."""
     return (
         isinstance(other, DataTree)
         and node.name == other.name
@@ -170,7 +179,7 @@ def identical(node: DataTree, other: Any) -> bool:
 
 
 def ds(node: DataTree) -> Dataset:
-    """This node's dataset with the coordinates it inherits (a copy)."""
+    """A copy of the dataset of this node, with the coordinates it inherits."""
     return node.to_dataset(inherit=True)
 
 
@@ -239,8 +248,9 @@ def _split(key: str) -> tuple[str, str]:
 
 
 def getitem(node: DataTree, key: str) -> Any:
-    """A node (``"a"``, ``"a/b"``, ``"/a"``) or a variable (``"v"``, ``"a/v"``; inherited
-    coordinates too)."""
+    """Return a node (``"a"``, ``"a/b"``, ``"/a"``) or a variable (``"v"``, ``"a/v"``).
+
+    Inherited coordinates are variables too."""
     if not isinstance(key, str):
         raise TypeError("DataTree keys are paths or variable names (strings)")
     found = node._node(key)
@@ -256,7 +266,9 @@ def getitem(node: DataTree, key: str) -> Any:
 
 
 def setitem(node: DataTree, key: str, value: Any) -> None:
-    """A child (a DataTree, copied; or a Dataset as a new node) or a variable."""
+    """Set a child or a variable.
+
+    A DataTree is copied as the child, and a Dataset becomes a new node."""
     parent, name = _split(key)
     owner = node._node(parent) if parent else node
     if owner is None:
@@ -290,13 +302,15 @@ def delitem(node: DataTree, key: str) -> None:
 
 
 def contains(node: DataTree, key: str) -> bool:
-    """A variable of this node (inherited coordinates included) or a child: not a path,
-    as xarray."""
+    """Return whether ``key`` is a variable or a child of this node.
+
+    Inherited coordinates count as variables.
+    As in xarray, ``key`` is not a path."""
     return key in node._child_names() or key in node.to_dataset(inherit=True)
 
 
 def keys(node: DataTree) -> list[str]:
-    """The node's data variables, then its children (xarray's iteration order)."""
+    """Return the data variables of the node, then its children, as xarray iterates them."""
     return [*node.to_dataset(inherit=False).data_vars, *node._child_names()]
 
 
@@ -323,7 +337,9 @@ def get(node: DataTree, key: str, default: Any = None) -> Any:
 
 
 def to_dict(node: DataTree, relative: bool = False) -> dict[str, Dataset]:
-    """Path → each node's own dataset (absolute paths, or relative to this node)."""
+    """Return a mapping of paths to the own dataset of each node.
+
+    The paths are absolute, or relative to this node."""
     return {
         (relative_to(n, node) if relative else n.path): n.to_dataset(inherit=False)
         for n in subtree(node)
@@ -331,13 +347,15 @@ def to_dict(node: DataTree, relative: bool = False) -> dict[str, Dataset]:
 
 
 def copy(node: DataTree, deep: bool = True) -> DataTree:
-    """This node's subtree as a new tree (annoray never shares data between trees)."""
+    """Return the subtree of this node as a new tree; annoray never shares data between trees."""
     return node._detached()
 
 
 def _rebuild(node: DataTree, datasets: dict[str, Dataset]) -> DataTree:
-    """A tree from relative path → dataset; a coordinate identical to one an ancestor
-    defines is not repeated below it (as xarray rebuilds results)."""
+    """Build a tree from a mapping of relative paths to datasets.
+
+    A coordinate identical to one that an ancestor defines is not repeated below it, as
+    xarray rebuilds results."""
     out = DataTree.from_dict(
         {"/" if k == "." else k: v for k, v in datasets.items()}, name=node.name
     )
@@ -356,9 +374,11 @@ def _rebuild(node: DataTree, datasets: dict[str, Dataset]) -> DataTree:
 def map_over_datasets(
     node: DataTree, func: Callable[..., Any], *args: Any, kwargs: Any = None
 ) -> Any:
-    """``func(dataset, *args)`` for every node (each node's dataset with its inherited
-    coordinates; DataTree arguments give their corresponding node's dataset), as a tree of
-    the results (a tuple of trees for tuple results)."""
+    """Apply ``func(dataset, *args)`` to every node and returns a tree of the results.
+
+    Each node passes its dataset with its inherited coordinates.
+    A DataTree argument passes the dataset of its corresponding node.
+    Tuple results give a tuple of trees."""
     kwargs = kwargs or {}
     results: dict[str, Any] = {}
     for n in subtree(node):
@@ -374,8 +394,10 @@ def map_over_datasets(
 
 
 def map_over_datasets_fn(func: Callable[..., Any], *args: Any, kwargs: Any = None) -> Any:
-    """xarray's module-level ``map_over_datasets``: the trees among ``args`` must be
-    isomorphic; ``func`` gets each node's datasets in their place."""
+    """Apply ``func`` to the datasets of each node, as the module-level ``map_over_datasets``.
+
+    The trees among ``args`` must be isomorphic.
+    ``func`` receives the datasets of each node in the place of the trees."""
     trees = [a for a in args if isinstance(a, DataTree)]
     if not trees:
         raise TypeError("map_over_datasets needs at least one DataTree")
@@ -394,7 +416,7 @@ def map_over_datasets_fn(func: Callable[..., Any], *args: Any, kwargs: Any = Non
 
 
 def group_subtrees(*trees: DataTree) -> Iterator[tuple[str, tuple[DataTree, ...]]]:
-    """``(relative path, nodes)`` for every position of isomorphic trees, breadth first."""
+    """Yield ``(relative path, nodes)`` for every position of isomorphic trees, breadth first."""
     if not trees:
         return
     for t in trees[1:]:
@@ -406,8 +428,10 @@ def group_subtrees(*trees: DataTree) -> Iterator[tuple[str, tuple[DataTree, ...]
 
 
 def match(node: DataTree, pattern: str) -> DataTree:
-    """The nodes whose path (relative to this one) matches the glob ``pattern``, as a new
-    tree (ancestors not matched are empty; matched nodes keep what they inherited)."""
+    """Return the nodes whose path relative to this node matches the glob ``pattern``.
+
+    The result is a new tree.
+    Ancestors that do not match are empty, and the matched nodes keep what they inherited."""
     picked = {
         relative_to(n, node): n.to_dataset(inherit=True)
         for n in subtree(node)
@@ -417,8 +441,9 @@ def match(node: DataTree, pattern: str) -> DataTree:
 
 
 def filter(node: DataTree, filterfunc: Callable[[DataTree], bool]) -> DataTree:
-    """The nodes for which ``filterfunc(node)`` holds, as a new tree (keeping what they
-    inherited)."""
+    """Return the nodes for which ``filterfunc(node)`` holds, as a new tree.
+
+    The nodes keep what they inherited."""
     picked = {
         relative_to(n, node): n.to_dataset(inherit=True) for n in subtree(node) if filterfunc(n)
     }
@@ -426,13 +451,13 @@ def filter(node: DataTree, filterfunc: Callable[[DataTree], bool]) -> DataTree:
 
 
 def filter_like(node: DataTree, other: DataTree) -> DataTree:
-    """The nodes whose relative path also exists in ``other``."""
+    """Return the nodes whose relative path also exists in ``other``."""
     paths = {relative_to(n, other) for n in subtree(other)}
     return filter(node, lambda n: relative_to(n, node) in paths)
 
 
 def drop_nodes(node: DataTree, names: Any, *, errors: str = "raise") -> DataTree:
-    """A copy without the named children."""
+    """Return a copy without the named children."""
     names = [names] if isinstance(names, str) else list(names)
     missing = [n for n in names if n not in node._child_names()]
     if missing and errors == "raise":
@@ -445,7 +470,7 @@ def drop_nodes(node: DataTree, names: Any, *, errors: str = "raise") -> DataTree
 
 
 def prune(node: DataTree, drop_size_zero_vars: bool = False) -> DataTree:
-    """A copy without the nodes whose subtree holds no data variables."""
+    """Return a copy without the nodes whose subtree holds no data variables."""
 
     def keeps(n: DataTree) -> bool:
         for m in subtree(n):
@@ -473,7 +498,7 @@ def pipe(node: DataTree, func: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 def assign(node: DataTree, items: Any = None, **kwargs: Any) -> DataTree:
-    """A copy with variables (or children) added or replaced on this node."""
+    """Return a copy with variables or children added or replaced on this node."""
     out = copy(node)
     for k, v in {**(items or {}), **kwargs}.items():
         setitem(out, k, v)
@@ -481,20 +506,20 @@ def assign(node: DataTree, items: Any = None, **kwargs: Any) -> DataTree:
 
 
 def load(node: DataTree, **kwargs: Any) -> DataTree:
-    """Read every lazily loaded value of this subtree, in place; returns this node."""
+    """Read every lazily loaded value of this subtree in place, and returns this node."""
     node._load()
     return node
 
 
 def compute(node: DataTree, **kwargs: Any) -> DataTree:
-    """A copy with every value read into memory."""
+    """Return a copy with every value read into memory."""
     out = copy(node)
     out._load()
     return out
 
 
 def chunk(node: DataTree, *args: Any, **kwargs: Any) -> DataTree:
-    """No-op without dask."""
+    """Return this node; without dask, this method has no effect."""
     return node
 
 
@@ -623,7 +648,7 @@ _BINOPS = {
 
 
 def binary(node: DataTree, other: Any, op: str, reflected: bool = False) -> Any:
-    """``node op other`` node by node (a tree ``other`` must be isomorphic)."""
+    """Apply ``node op other`` node by node; a tree ``other`` must be isomorphic."""
     f = _BINOPS[op]
     if isinstance(other, DataTree):
         if not isomorphic(node, other):
@@ -643,14 +668,14 @@ def unary(node: DataTree, op: str) -> DataTree:
 
 
 def open_groups(filename_or_obj: Any, **kwargs: Any) -> dict[str, Dataset]:
-    """Every group of a file (or Zarr store) as a dataset, by path."""
+    """Open every group of a file or Zarr store as a dataset, in a mapping by path."""
     from annoray._annoray import open_datatree
 
     return to_dict(open_datatree(filename_or_obj, **kwargs))
 
 
 def open_datatree(filename_or_obj: Any, *, engine: str | None = None, **kwargs: Any) -> DataTree:
-    """Open every group of a netCDF-4/HDF5 file or Zarr store as a DataTree (lazily)."""
+    """Open every group of a netCDF-4 or HDF5 file or a Zarr store lazily, as a DataTree."""
     from annoray._annoray import open_datatree as _open
     from annoray._io import _check
 

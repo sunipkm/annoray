@@ -1,21 +1,24 @@
-//! Pure-Rust netCDF-4: the netCDF data model on top of HDF5 ([`annoray_hdf5`]), read and
-//! written the way netCDF-C does.
+//! The pure-Rust netCDF-4 backend: the netCDF data model over HDF5 ([`annoray_hdf5`]), read and
+//! written as netCDF-C reads and writes it.
 //!
-//! - **Dimensions** are HDF5 dimension scales (`CLASS = "DIMENSION_SCALE"`). A dimension with no
-//!   coordinate variable is an empty dataset whose `NAME` is
-//!   `"This is a netCDF dimension but not a netCDF variable.%10d"`. Dimension ids live in
-//!   `_Netcdf4Dimid`; unlimited dimensions are scales with an unlimited maximum size.
-//! - **Variables** point at their dimensions through `DIMENSION_LIST` (object references) and
-//!   carry `_Netcdf4Coordinates` (their dimension ids); each scale lists its users in
-//!   `REFERENCE_LIST`. A variable that shares a dimension's name without being its coordinate
-//!   variable is stored as `_nc4_non_coord_<name>`.
-//! - **Types**: `NC_CHAR` is a 1-byte fixed string; `NC_STRING` is a variable-length string;
-//!   text attributes are exact-length fixed strings.
-//! - **`_FillValue`** is both the dataset fill property and an ordinary attribute.
-//! - The root group carries `_NCProperties`; the classic model adds `_nc3_strict`.
+//! - **Dimensions** are HDF5 dimension scales (`CLASS = "DIMENSION_SCALE"`).
+//!   A dimension without a coordinate variable is an empty dataset whose `NAME` is
+//!   `"This is a netCDF dimension but not a netCDF variable.%10d"`.
+//!   Dimension IDs are stored in `_Netcdf4Dimid`.
+//!   Unlimited dimensions are scales with an unlimited maximum size.
+//! - **Variables** refer to their dimensions through `DIMENSION_LIST` (object references) and
+//!   carry `_Netcdf4Coordinates` (their dimension IDs).
+//!   Each scale lists the variables that use it in `REFERENCE_LIST`.
+//!   A variable that has the name of a dimension without being its coordinate variable is stored as
+//!   `_nc4_non_coord_<name>`.
+//! - **Types**: `NC_CHAR` is a 1-byte fixed-length string, and `NC_STRING` is a variable-length
+//!   string.
+//!   Text attributes are fixed-length strings of their exact length.
+//! - **`_FillValue`** is both the fill value property of the dataset and an ordinary attribute.
+//! - The root group carries `_NCProperties`, and the classic model adds `_nc3_strict`.
 //!
-//! These bookkeeping attributes are hidden when reading. HDF5 files without them (plain HDF5)
-//! get netCDF-C's `phony_dim_N` dimensions.
+//! These bookkeeping attributes are hidden when a file is read.
+//! HDF5 files without them (plain HDF5) receive the `phony_dim_N` dimensions of netCDF-C.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,7 +42,8 @@ pub struct Netcdf4;
 const NAME: &str = "netcdf4";
 pub(crate) const NON_COORD: &str = "_nc4_non_coord_";
 const DIM_ONLY: &str = "This is a netCDF dimension but not a netCDF variable.";
-/// Attributes netCDF-4 uses for its own bookkeeping; never shown as user attributes.
+/// The attributes that netCDF-4 uses for its own bookkeeping, which are never shown as user
+/// attributes.
 const HIDDEN: &[&str] = &[
     "CLASS",
     "NAME",
@@ -93,7 +97,7 @@ fn value_type(d: DType) -> Option<ValueType> {
     })
 }
 
-/// HDF5 values as a typed array (no copy).
+/// Convert HDF5 values to a typed array without copying them.
 fn typed(a: Array) -> Result<TypedArray<Owned>> {
     Ok(match a {
         Array::I8(x) => TypedArray::I8(x),
@@ -116,7 +120,7 @@ fn typed(a: Array) -> Result<TypedArray<Owned>> {
     })
 }
 
-/// A typed array as HDF5 values (no copy).
+/// Convert a typed array to HDF5 values without copying them.
 pub(crate) fn hdf5_array(a: TypedArray<Owned>) -> Result<Array> {
     // Row-major, as the writer takes it without going value by value.
     let a = if crate::array::typed_dispatch!(&a, x => x.is_standard_layout()) {
@@ -152,7 +156,8 @@ pub(crate) fn hdf5_array(a: TypedArray<Owned>) -> Result<Array> {
     })
 }
 
-/// An attribute value in the netCDF attribute model (`None` if it cannot be represented).
+/// Convert an attribute to the netCDF attribute model, or returns `None` if it cannot be
+/// represented.
 fn attr_value(a: &annoray_hdf5::Attribute) -> Option<AttrValue> {
     let v = a.value().ok()?;
     let scalar = a.shape.as_ref().is_some_and(Vec::is_empty);
@@ -173,7 +178,8 @@ fn attr_value(a: &annoray_hdf5::Attribute) -> Option<AttrValue> {
     })
 }
 
-/// An attribute to write: text as an exact-length fixed string, everything else 1-D.
+/// Convert an attribute for writing: text as a fixed-length string of its exact length, and every
+/// other value as a 1-D array.
 fn attr_data(v: &AttrValue) -> AttrData {
     fn one<T>(v: &[T]) -> ArrayD<T>
     where
@@ -197,14 +203,14 @@ fn attr_data(v: &AttrValue) -> AttrData {
     })
 }
 
-/// A lazy variable's values, read slice by slice as they are written.
+/// The values of a lazy variable, read one slice at a time as they are written.
 #[derive(Debug)]
 struct Streamed {
     source: Arc<dyn LazySource>,
     dtype: ValueType,
 }
 
-/// Values borrowed from the dataset being written, served slice by slice.
+/// Values borrowed from the dataset being written, served one slice at a time.
 #[derive(Debug)]
 struct Viewed<'a> {
     data: TypedArray<crate::View<'a>>,
@@ -254,7 +260,7 @@ struct Scale {
     name: Name,
     id: Option<i32>,
     dim: RawDim,
-    /// A dimension with no variable of its own.
+    /// Whether the dimension has no variable of its own.
     dim_only: bool,
 }
 
@@ -294,7 +300,7 @@ fn scale_of(name: &str, d: &Dataset) -> Result<Option<Scale>> {
     }))
 }
 
-/// Dimension names visible from a group: by scale address and by dimension id.
+/// The dimension names visible from a group, by scale address and by dimension ID.
 #[derive(Clone, Default)]
 struct Scope {
     by_addr: HashMap<u64, Name>,
@@ -324,7 +330,7 @@ fn user_attrs(
     out
 }
 
-/// `NC_CHAR` data: HDF5 1-byte strings back to bytes.
+/// Convert `NC_CHAR` data from HDF5 1-byte strings back to bytes.
 fn chars(data: TypedArray<Owned>) -> TypedArray<Owned> {
     match data {
         TypedArray::Str(a) => {
@@ -334,7 +340,7 @@ fn chars(data: TypedArray<Owned>) -> TypedArray<Owned> {
     }
 }
 
-/// One variable of an open file, read slice by slice.
+/// One variable of an open file, read one slice at a time.
 #[derive(Debug)]
 struct H5Source {
     dataset: Dataset,
@@ -374,7 +380,8 @@ impl LazySource for H5Source {
     }
 }
 
-/// h5py's booleans: an enumeration of `FALSE = 0` and `TRUE = 1` over a 1-byte integer.
+/// Whether `t` is the boolean type of h5py: an enumeration of `FALSE = 0` and `TRUE = 1` over a
+/// 1-byte integer.
 fn is_h5py_bool(t: &Datatype) -> bool {
     match t {
         Datatype::Enum { base, members } => {
@@ -391,7 +398,7 @@ fn is_h5py_bool(t: &Datatype) -> bool {
     }
 }
 
-/// 1-byte integers as booleans (non-zero is true, as h5py reads them).
+/// Convert 1-byte integers to booleans; a non-zero value is true, as h5py reads it.
 fn bools(data: &TypedArray<Owned>) -> TypedArray<Owned> {
     match data {
         TypedArray::I8(a) => TypedArray::Bool(a.mapv(|x| x != 0)),
@@ -400,9 +407,10 @@ fn bools(data: &TypedArray<Owned>) -> TypedArray<Owned> {
     }
 }
 
-/// An enumeration's members, their values in the base integer type; named after the
-/// committed datatype the dataset's type is, else one equal to it, as netCDF-C matches types
-/// (`named`: the named datatypes in scope).
+/// Return the members of an enumeration, with their values in the base integer type.
+/// The enumeration is named after the committed datatype that is the type of the dataset, or
+/// otherwise after a committed datatype equal to it, as netCDF-C matches types.
+/// `named` holds the named datatypes in scope.
 fn enum_type(d: &Dataset, named: &[(String, u64, Datatype)]) -> Option<super::raw::EnumType> {
     let Datatype::Enum { base, members } = d.dtype() else {
         return None;
@@ -438,7 +446,8 @@ fn enum_type(d: &Dataset, named: &[(String, u64, Datatype)]) -> Option<super::ra
     Some(super::raw::EnumType { name, members })
 }
 
-/// A name not yet used by a variable or dimension of `ds`: `base`, else `base_2`, `base_3`, ….
+/// Return a name that no variable or dimension of `ds` uses: `base`, otherwise `base_2`,
+/// `base_3`, and so on.
 fn fresh(ds: &RawDataset<'_>, base: &str) -> Name {
     let taken = |n: &str| ds.vars.contains_key(n) || ds.dims.contains_key(n);
     if !taken(base) {
@@ -450,12 +459,13 @@ fn fresh(ds: &RawDataset<'_>, base: &str) -> Name {
         .map_or_else(|| Name::from(base), |n| Name::from(n.as_str()))
 }
 
-/// The member names of a complex number stored as a compound: h5py's and nc-complex's
-/// `r`/`i`, and `real`/`imag`.
+/// The member names of a complex number stored as a compound: `r` and `i` (as h5py and nc-complex
+/// write them), and `real` and `imag`.
 const COMPLEX_NAMES: [(&str, &str); 2] = [("r", "i"), ("real", "imag")];
 
-/// The size of each part (4 or 8 bytes) when `t` is a complex number: a compound of exactly
-/// two floats of one size and byte order, real part first, named as [`COMPLEX_NAMES`].
+/// Return the size of each part (4 or 8 bytes) when `t` is a complex number.
+/// A complex number is a compound of exactly two floats of one size and byte order, with the real
+/// part first, named as in [`COMPLEX_NAMES`].
 fn complex_part_size(t: &Datatype) -> Option<usize> {
     let Datatype::Compound { size, members } = t else {
         return None;
@@ -490,7 +500,7 @@ fn complex_part_size(t: &Datatype) -> Option<usize> {
     .then_some(part)
 }
 
-/// A complex compound dataset (see [`complex_part_size`]) as `complex64` or `complex128`.
+/// Read a complex compound dataset (see [`complex_part_size`]) as `complex64` or `complex128`.
 fn read_complex(d: &Dataset, part: usize) -> Result<TypedArray<Owned>> {
     let fields = d.read_compound()?;
     let mut fields = fields.into_iter();
@@ -520,8 +530,8 @@ fn read_complex(d: &Dataset, part: usize) -> Result<TypedArray<Owned>> {
     })
 }
 
-/// A complex variable as an HDF5 compound of two floats `r` and `i` (h5py's layout, which
-/// netCDF4-python and nc-complex read as complex numbers).
+/// Convert a complex variable to an HDF5 compound of two floats `r` and `i`.
+/// This is the layout of h5py, which netCDF4-python and nc-complex read as complex numbers.
 fn complex_compound(v: &RawVariable<'_>) -> Result<Option<annoray_hdf5::WCompound>> {
     let values = v.data.values()?;
     let big_endian = v.storage.big_endian;
@@ -566,9 +576,10 @@ fn complex_compound(v: &RawVariable<'_>) -> Result<Option<annoray_hdf5::WCompoun
     })
 }
 
-/// A compound (record) variable as one variable per leaf field, `name.field` (dotted for
-/// nested members), on the variable's dimensions plus `name.field_dimK` for array members.
-/// Every field carries the variable's attributes, and in its storage the record type.
+/// Split a compound (record) variable into one variable per leaf field, named `name.field`, with
+/// nested members joined by dots.
+/// Each field has the dimensions of the variable, plus `name.field_dimK` for array members.
+/// Every field carries the attributes of the variable, and its storage records the record type.
 fn compound(
     d: &Dataset,
     name: &Name,
@@ -617,9 +628,10 @@ fn compound(
     Ok(())
 }
 
-/// A variable-length (ragged) variable as a CF contiguous ragged array: `name(name_obs)` holds
-/// every element's values in order, `name_count(dims…)` how many belong to each element (its
-/// `sample_dimension` attribute names `name_obs`).
+/// Convert a variable-length (ragged) variable to a CF contiguous ragged array.
+/// The variable `name(name_obs)` holds the values of every element in order.
+/// The variable `name_count(dims…)` holds the number of values of each element, and its
+/// `sample_dimension` attribute names `name_obs`.
 fn ragged(
     d: &Dataset,
     name: &Name,
@@ -912,25 +924,25 @@ fn read_group(g: &Group, parent: &Scope, lazy: bool) -> Result<RawDataset<'stati
     Ok(ds)
 }
 
-/// Read a netCDF-4 (or plain HDF5) file held in memory.
+/// Read a netCDF-4 or plain HDF5 file held in memory.
 ///
 /// # Errors
-/// [`IoError::Backend`] for unreadable files.
+/// [`IoError::Backend`] for an unreadable file.
 pub fn read_bytes(bytes: Vec<u8>) -> Result<RawDataset<'static>> {
     read_file_bytes(annoray_hdf5::FileBytes::Owned(bytes), false)
 }
 
-/// Read a netCDF-4 (or plain HDF5) file from its bytes; with `lazy`, values are read from
-/// them on demand.
+/// Read a netCDF-4 or plain HDF5 file from its bytes.
+/// With `lazy`, values are read from the bytes when they are first required.
 ///
 /// # Errors
-/// [`IoError::Backend`] for unreadable files.
+/// [`IoError::Backend`] for an unreadable file.
 pub fn read_file_bytes(bytes: annoray_hdf5::FileBytes, lazy: bool) -> Result<RawDataset<'static>> {
     read_file_bytes_limited(bytes, lazy, None)
 }
 
-/// [`read_file_bytes`], every read of the HDF5 file (those made while opening included) held
-/// to `load_limit` bytes.
+/// Run [`read_file_bytes`] with every read of the HDF5 file, those made while opening included,
+/// limited to `load_limit` bytes.
 pub(crate) fn read_file_bytes_limited(
     bytes: annoray_hdf5::FileBytes,
     lazy: bool,
@@ -943,7 +955,7 @@ pub(crate) fn read_file_bytes_limited(
     )
 }
 
-/// `f` with its load limit lowered to `limit`.
+/// Return `f` with its load limit lowered to `limit`.
 fn limited(f: File, limit: Option<u64>) -> File {
     match limit {
         Some(l) => f.with_load_limit(
@@ -957,7 +969,8 @@ fn limited(f: File, limit: Option<u64>) -> File {
 
 // ----- writing -----
 
-/// Raw little-endian bytes of the first element of a numeric attribute, in element type `d`.
+/// Return the raw little-endian bytes of the first element of a numeric attribute, in element type
+/// `d`.
 fn fill_bytes(a: &AttrValue, d: DType) -> Option<Vec<u8>> {
     Some(match (a, d) {
         (AttrValue::I8(v), DType::I8) => v.first()?.to_le_bytes().to_vec(),
@@ -974,13 +987,14 @@ fn fill_bytes(a: &AttrValue, d: DType) -> Option<Vec<u8>> {
     })
 }
 
-/// netCDF-C's default chunk cache size, which its default chunk sizes aim for.
+/// The default chunk cache size of netCDF-C, which its default chunk sizes aim for.
 const DEFAULT_CHUNK_SIZE: f64 = 16_777_216.0;
 const DEFAULT_1D_UNLIM_SIZE: usize = 4096;
 
-/// netCDF-C's default chunk shape (`nc4_find_default_chunksizes2`), ported exactly so files we
-/// write perform like netCDF-C's. Unlimited dimensions have length 0 at definition time in
-/// netCDF-C, so they never get the overhang adjustment.
+/// Computes the default chunk shape of netCDF-C (`nc4_find_default_chunksizes2`).
+/// It is ported exactly, so that the files annoray writes perform as those of netCDF-C do.
+/// Unlimited dimensions have length 0 when netCDF-C defines them, so they never receive the
+/// overhang adjustment.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -1063,25 +1077,22 @@ fn path_join(parent: &str, name: &str) -> String {
     }
 }
 
-/// Where each dimension's scale lives, and its id.
+/// The location of the scale of each dimension, and its ID.
 #[derive(Clone, Default)]
 struct WScope {
     dims: HashMap<Name, (String, i32, RawDim)>,
 }
 
-/// The group with each CF contiguous ragged array read from a variable-length variable (its
-/// values' storage names the count variable) merged back into one variable over the count
-/// variable's dimensions, with each element's length; `None` when there is none.
-/// Variables to write in a form of their own: ragged arrays as variable-length variables
-/// (each element's length), compound fields as one compound variable.
+/// The variables to write in a form of their own: ragged arrays as variable-length variables (with
+/// the length of each element), and compound fields as one compound variable.
 #[derive(Default)]
 struct Merged {
     counts: HashMap<Name, ArrayD<u64>>,
     compounds: HashMap<Name, annoray_hdf5::WCompound>,
 }
 
-/// The group with ragged arrays and compound fields merged back (see [`merge_ragged`],
-/// [`merge_compounds`]); `None` when there is nothing to merge.
+/// Return the group with ragged arrays and compound fields merged back (see [`merge_ragged`] and
+/// [`merge_compounds`]), or `None` when there is nothing to merge.
 fn merge<'a>(ds: &RawDataset<'a>) -> Result<Option<(RawDataset<'a>, Merged)>> {
     let ragged = ds.vars.values().any(|v| v.storage.ragged.is_some());
     let compound = ds.vars.values().any(|v| v.storage.compound.is_some());
@@ -1110,10 +1121,11 @@ fn merge<'a>(ds: &RawDataset<'a>) -> Result<Option<(RawDataset<'a>, Merged)>> {
     Ok(Some((out, merged)))
 }
 
-/// Fields of compound variables (each field's storage names its variable, member and the
-/// record type) packed back into one compound variable per variable, when every member is
-/// there on the same dimensions. The values are converted to the members' types (checked:
-/// a value a member cannot hold is an error).
+/// Pack the fields of compound variables back into one compound variable per variable, when every
+/// member is present on the same dimensions.
+/// The storage of each field names its variable, its member and the record type.
+/// The values are converted to the types of the members with a check: a value that a member cannot
+/// hold is an error.
 fn merge_compounds(out: &mut RawDataset<'_>) -> Result<HashMap<Name, annoray_hdf5::WCompound>> {
     let mut parents: Vec<Name> = Vec::new();
     for v in out.vars.values() {
@@ -1244,8 +1256,9 @@ fn merge_compounds(out: &mut RawDataset<'_>) -> Result<HashMap<Name, annoray_hdf
     Ok(packed)
 }
 
-/// The HDF5 enumeration a variable's [`EnumType`](super::raw::EnumType) describes, over the
-/// variable's integer type (in its byte order); every value must fit that type.
+/// Build the HDF5 enumeration that the [`EnumType`](super::raw::EnumType) of a variable describes,
+/// over the integer type of the variable in its byte order.
+/// Every value must fit that type.
 fn enum_datatype(name: &Name, v: &RawVariable<'_>, e: &super::raw::EnumType) -> Result<Datatype> {
     let dtype = v.data.dtype();
     let (size, signed): (u8, bool) = match dtype {
@@ -1307,8 +1320,8 @@ fn enum_datatype(name: &Name, v: &RawVariable<'_>, e: &super::raw::EnumType) -> 
     })
 }
 
-/// The compound types in `t` (itself included), each nested type before any that contains
-/// it, without repeats.
+/// Collect the compound types in `t`, `t` itself included, each nested type before any type that
+/// contains it, without repeats.
 fn compound_types(t: &Datatype, out: &mut Vec<Datatype>) {
     match t {
         Datatype::Compound { members, .. } => {
@@ -1324,6 +1337,10 @@ fn compound_types(t: &Datatype, out: &mut Vec<Datatype>) {
     }
 }
 
+/// Merge each CF contiguous ragged array read from a variable-length variable back into one
+/// variable over the dimensions of its count variable.
+/// The storage of the values of such an array names its count variable.
+/// Return the length of each element, by variable; the map is empty when there is no such array.
 fn merge_ragged(out: &mut RawDataset<'_>) -> Result<HashMap<Name, ArrayD<u64>>> {
     let pairs: Vec<(Name, Name)> = out
         .vars
@@ -1677,13 +1694,14 @@ fn build_group<'a>(
 /// Serialise a raw dataset as a netCDF-4 file in memory.
 ///
 /// # Errors
-/// [`IoError::Format`] for a non-netCDF-4 format or a classic-model violation; HDF5 writer
-/// errors otherwise.
+/// [`IoError::Format`] for a format other than netCDF-4 or a violation of the classic model, and
+/// the
+/// errors of the HDF5 writer otherwise.
 pub fn write_bytes(ds: &RawDataset, opts: &WriteOptions) -> Result<Vec<u8>> {
     Ok(annoray_hdf5::write_file(&build_root(ds, opts)?)?)
 }
 
-/// The HDF5 tree of a netCDF-4 dataset.
+/// Build the HDF5 tree of a netCDF-4 dataset.
 fn build_root<'a>(ds: &RawDataset<'a>, opts: &WriteOptions) -> Result<WGroup<'a>> {
     let format = opts.format;
     match format {
@@ -1747,8 +1765,9 @@ fn build_root<'a>(ds: &RawDataset<'a>, opts: &WriteOptions) -> Result<WGroup<'a>
     Ok(root)
 }
 
-/// Write `ds` as a netCDF-4 file, leaving the values of the root group's `deferred`
-/// variables unwritten (fill values until written in place: see
+/// Write `ds` as a netCDF-4 file, leaving the values of the `deferred` variables of the root group
+/// unwritten.
+/// Those variables hold fill values until they are written in place (see
 /// [`NetcdfWriter`](super::NetcdfWriter)).
 pub(crate) fn write_deferred(
     ds: &RawDataset<'_>,
@@ -1772,7 +1791,7 @@ pub(crate) fn write_deferred(
     })
 }
 
-/// `ds` with its loaded, non-empty numeric arrays behind in-memory sources (recursively).
+/// Return `ds` with its loaded, non-empty numeric arrays behind in-memory sources, recursively.
 fn held(mut ds: RawDataset<'_>) -> RawDataset<'_> {
     ds.vars = ds
         .vars
@@ -1818,12 +1837,13 @@ impl Backend for Netcdf4 {
         read_group(&f.root()?, &Scope::default(), true)
     }
 
-    /// Loaded numeric variables are written slice by slice from where they are, not copied.
+    /// Loaded numeric variables are written one slice at a time from where they are held, without a
+    /// copy.
     fn write_owned(&self, ds: RawDataset, path: &Path, opts: &WriteOptions) -> Result<()> {
         self.write(&held(ds), path, opts)
     }
 
-    /// Writes straight to the file, reading lazy variables slice by slice.
+    /// Write directly to the file, reading lazy variables one slice at a time.
     fn write(&self, ds: &RawDataset, path: &Path, opts: &WriteOptions) -> Result<()> {
         let root = build_root(ds, opts)?;
         // A new file beside the old one, renamed over it: datasets still reading the old one

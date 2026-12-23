@@ -1,9 +1,9 @@
 //! The backend-neutral I/O model.
 //!
 //! Backends read and write the plain **netCDF data model** ([`RawDataset`]): dimensions,
-//! variables with their on-disk element types, attributes exactly as stored, and groups. No CF
-//! interpretation happens here; [`cf`](crate::cf) turns a `RawDataset` into a `Dataset` and
-//! back.
+//! variables with their on-disk element types, attributes exactly as stored, and groups.
+//! This module performs no CF interpretation.
+//! The [`cf`](crate::cf) module converts a `RawDataset` into a `Dataset` and back.
 
 use std::path::Path;
 
@@ -13,29 +13,29 @@ use std::sync::Arc;
 
 use crate::{Attrs, CoreError, DType, LazySource, Name, Owned, TypedArray, View};
 
-/// Errors from reading or writing files.
+/// The errors of reading or writing files.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IoError {
     /// The underlying library or file system reported an error.
     #[error("{backend}: {message}")]
     Backend {
-        /// Which backend.
+        /// The name of the backend.
         backend: &'static str,
-        /// What it said.
+        /// The message that the library or file system reported.
         message: String,
     },
-    /// The file uses something this backend cannot represent.
+    /// The file uses a feature that this backend cannot represent.
     #[error("unsupported: {0}")]
     Unsupported(String),
     /// The dataset cannot be written in the requested format.
     #[error("cannot write {what} in format {format:?}: {reason}")]
     Format {
-        /// The offending item.
+        /// The item at fault.
         what: String,
         /// The target format.
         format: Format,
-        /// Why.
+        /// The reason why the item cannot be written.
         reason: String,
     },
     /// A requested group does not exist.
@@ -46,29 +46,31 @@ pub enum IoError {
     Core(#[from] CoreError),
 }
 
-/// Result type for I/O.
+/// The result type of I/O.
 pub type Result<T, E = IoError> = core::result::Result<T, E>;
 
 /// A file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Format {
-    /// netCDF-4 (HDF5 storage), the full data model.
+    /// The netCDF-4 format (HDF5 storage), with the full data model.
     #[default]
     Netcdf4,
-    /// netCDF-4 storage restricted to the classic data model.
+    /// The netCDF-4 storage, restricted to the classic data model.
     Netcdf4Classic,
-    /// netCDF-3 classic (CDF-1).
+    /// The classic netCDF-3 format (CDF-1).
     Netcdf3Classic,
-    /// netCDF-3 with 64-bit offsets (CDF-2).
+    /// The netCDF-3 format with 64-bit offsets (CDF-2).
     Netcdf3Offset64,
-    /// netCDF-3 with 64-bit data (CDF-5).
+    /// The netCDF-3 format with 64-bit data (CDF-5).
     Netcdf3Data64,
 }
 
 impl Format {
-    /// Whether this is one of the netCDF-3 formats (no groups, strings, unsigned or 64-bit
-    /// integer types, compression or chunking — except CDF-5, which adds the integer types).
+    /// Whether this is one of the netCDF-3 formats.
+    /// These formats do not support groups, strings, unsigned or 64-bit integer types,
+    /// compression or chunking.
+    /// CDF-5 is the exception for integers: it adds the unsigned and 64-bit integer types.
     #[must_use]
     pub const fn is_netcdf3(self) -> bool {
         matches!(
@@ -77,13 +79,13 @@ impl Format {
         )
     }
 
-    /// Whether the data model is classic (no groups, no strings).
+    /// Whether the data model is classic, without groups or strings.
     #[must_use]
     pub const fn is_classic_model(self) -> bool {
         !matches!(self, Self::Netcdf4)
     }
 
-    /// Whether element type `d` can be stored natively.
+    /// Whether the format stores element type `d` natively.
     #[must_use]
     pub fn supports(self, d: DType) -> bool {
         match self {
@@ -105,49 +107,54 @@ impl Format {
 /// A dimension as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawDim {
-    /// Current length.
+    /// The current length.
     pub len: usize,
-    /// Whether it is an unlimited (record) dimension.
+    /// Whether the dimension is unlimited (a record dimension).
     pub unlimited: bool,
 }
 
-/// How a variable's values are stored, beyond its element type.
+/// The storage of the values of a variable, beyond its element type.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Storage {
-    /// Chunk shape, if chunked.
+    /// The chunk shape, if the variable is chunked.
     pub chunks: Option<Vec<usize>>,
-    /// Deflate level, if compressed.
+    /// The deflate level, if the variable is compressed with deflate.
     pub deflate: Option<u8>,
-    /// Whether the shuffle filter is on.
+    /// Whether the shuffle filter is enabled.
     pub shuffle: bool,
     /// A compression codec other than deflate.
     pub compression: Option<crate::Compression>,
-    /// Fletcher-32 checksums on chunks.
+    /// Whether chunks carry Fletcher-32 checksums.
     pub fletcher32: bool,
-    /// Numbers stored big-endian.
+    /// Whether numbers are stored big-endian.
     pub big_endian: bool,
-    /// Stored contiguously (when read); asked for contiguous storage (when written).
+    /// Whether the values are stored contiguously (when read), or contiguous storage is requested
+    /// (when
+    /// written).
     pub contiguous: bool,
-    /// Floats stored as IEEE half precision (`float16`, HDF5 only: netCDF has no such type).
+    /// Whether floats are stored as IEEE half precision (`float16`).
+    /// This applies to HDF5 only, because netCDF has no such type.
     pub float16: bool,
-    /// For the values of a ragged array read from (or to be written as) a variable-length
-    /// variable: the CF count variable that holds each element's length.
+    /// For the values of a ragged array read from, or to be written as, a variable-length variable:
+    /// the CF count variable that holds the length of each element.
     pub ragged: Option<Name>,
-    /// For one field of a compound (record) variable read from netCDF-4/HDF5: which variable
-    /// and member it was, and the record type, so the fields can be written back as one.
+    /// For one field of a compound (record) variable read from netCDF-4 or HDF5: the variable and
+    /// member that the field was, and the record type, so that the fields can be written back as
+    /// one.
     pub compound: Option<CompoundField>,
-    /// An enumeration type (netCDF-4/HDF5): names for the integer values.
+    /// An enumeration type (netCDF-4 and HDF5): names for the integer values.
     pub enumeration: Option<EnumType>,
 }
 
-/// An enumeration type: an integer variable's values with names (netCDF-4's `NC_ENUM`). Its
-/// base type is the variable's on-disk integer type.
+/// An enumeration type: the values of an integer variable with names (`NC_ENUM` of netCDF-4).
+/// Its base type is the on-disk integer type of the variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnumType {
-    /// The type's name (netCDF-4 names every user-defined type; plain HDF5 may not).
+    /// The name of the type.
+    /// Every user-defined type is named in netCDF-4, and plain HDF5 may leave a type unnamed.
     pub name: Option<String>,
-    /// `(name, value)` pairs, in the type's order.
+    /// The `(name, value)` pairs, in the order of the type.
     pub members: Vec<(String, i128)>,
 }
 
@@ -156,22 +163,22 @@ pub struct EnumType {
 pub struct CompoundField {
     /// The compound variable.
     pub parent: Name,
-    /// The member's dotted path in the record (`u`, `wind.u`).
+    /// The dotted path of the member in the record (`u`, `wind.u`).
     pub path: String,
     /// The record type.
     pub dtype: Arc<annoray_hdf5::Datatype>,
 }
 
-/// A variable's values: in memory (owned, or borrowed from the dataset being written), or a
+/// The values of a variable: in memory (owned, or borrowed from the dataset being written), or a
 /// source to read them from on demand.
 #[derive(Clone)]
 pub enum RawData<'a> {
     /// Values in memory.
     Loaded(TypedArray<Owned>),
-    /// Values borrowed from memory (encoding for writing passes unchanged values through
-    /// without copying them).
+    /// Values borrowed from memory.
+    /// Encoding for writing passes unchanged values through without copying them.
     Borrowed(TypedArray<View<'a>>),
-    /// Values read on demand (only the parts selected).
+    /// Values read on demand, only the parts selected.
     Lazy(Arc<dyn LazySource>),
 }
 
@@ -198,7 +205,7 @@ impl<'a> From<TypedArray<View<'a>>> for RawData<'a> {
 }
 
 impl RawData<'_> {
-    /// Element type.
+    /// The element type.
     #[must_use]
     pub fn dtype(&self) -> DType {
         match self {
@@ -208,7 +215,7 @@ impl RawData<'_> {
         }
     }
 
-    /// Shape.
+    /// The shape.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         match self {
@@ -218,7 +225,7 @@ impl RawData<'_> {
         }
     }
 
-    /// The values in memory, as a view (`None` for a lazy source).
+    /// The values in memory, as a view, or `None` for a lazy source.
     #[must_use]
     pub fn in_memory(&self) -> Option<TypedArray<View<'_>>> {
         match self {
@@ -228,7 +235,7 @@ impl RawData<'_> {
         }
     }
 
-    /// The values in the box `[start, start + count)`, copying only that part.
+    /// Read the values in the box `[start, start + count)`, copying only that part.
     ///
     /// # Errors
     /// [`IoError::Core`] if a lazy source cannot be read.
@@ -240,7 +247,7 @@ impl RawData<'_> {
         }
     }
 
-    /// The values (read in full if lazy, copied if borrowed).
+    /// Return the values, read in full if they are lazy and copied if they are borrowed.
     ///
     /// # Errors
     /// [`IoError::Core`] if a lazy source cannot be read.
@@ -255,8 +262,8 @@ impl RawData<'_> {
         }
     }
 
-    /// The same values, owning them (borrowed values are copied), so they may live as long
-    /// as any `'b`.
+    /// Return the same values as owned values, so that they may live as long as any `'b`.
+    /// Borrowed values are copied.
     #[must_use]
     pub fn into_owned<'b>(self) -> RawData<'b> {
         match self {
@@ -267,7 +274,7 @@ impl RawData<'_> {
     }
 }
 
-/// `a[start .. start + count]`, copied out of a view (never the whole array).
+/// Copy `a[start .. start + count]` out of a view, without copying the whole array.
 pub(crate) fn slice_of(
     a: &TypedArray<View<'_>>,
     start: &[usize],
@@ -284,8 +291,8 @@ pub(crate) fn slice_of(
 }
 
 #[cfg(feature = "netcdf4")]
-/// Values already in memory, served slice by slice: a writer that streams slices takes them
-/// from here without first copying the whole array.
+/// Values already in memory, served one slice at a time.
+/// A writer that streams slices takes them from here without first copying the whole array.
 #[derive(Debug)]
 pub(crate) struct Held(pub(crate) TypedArray<Owned>);
 
@@ -304,40 +311,44 @@ impl LazySource for Held {
     }
 }
 
-/// A variable as stored: raw values in the on-disk type, attributes verbatim.
+/// A variable as stored: raw values in the on-disk type, and attributes verbatim.
 #[derive(Debug, Clone)]
 pub struct RawVariable<'a> {
-    /// Dimension names.
+    /// The dimension names.
     pub dims: Vec<Name>,
-    /// Values. `NC_CHAR` data is `U8` with [`is_char`](Self::is_char) set.
+    /// The values.
+    /// `NC_CHAR` data is `U8` with [`is_char`](Self::is_char) set.
     pub data: RawData<'a>,
     /// Whether the on-disk type is `NC_CHAR` (text as fixed-width byte arrays).
     pub is_char: bool,
-    /// Attributes exactly as stored, including `_FillValue`, `scale_factor`, `units`, ….
+    /// The attributes exactly as stored, including `_FillValue`, `scale_factor`, `units` and
+    /// others.
     pub attrs: Attrs,
-    /// Chunking and compression.
+    /// The chunking and compression.
     pub storage: Storage,
 }
 
-/// A group (or the root) as stored. `'a` is how long borrowed values
-/// ([`RawData::Borrowed`]) live: `'static` for what backends read.
+/// A group, or the root, as stored.
+/// The lifetime `'a` is how long borrowed values ([`RawData::Borrowed`]) live, and `'static` for
+/// the values that backends read.
 #[derive(Debug, Clone, Default)]
 pub struct RawDataset<'a> {
-    /// Dimensions defined in this group.
+    /// The dimensions defined in this group.
     pub dims: IndexMap<Name, RawDim>,
-    /// Variables, in file order.
+    /// The variables, in file order.
     pub vars: IndexMap<Name, RawVariable<'a>>,
-    /// Group attributes.
+    /// The group attributes.
     pub attrs: Attrs,
-    /// Child groups.
+    /// The child groups.
     pub groups: IndexMap<Name, RawDataset<'a>>,
-    /// Variables the backend could not represent, with the reason (e.g. compound types).
+    /// The variables that the backend could not represent, with the reason (such as compound
+    /// types).
     pub skipped: Vec<(Name, String)>,
 }
 
 impl RawDataset<'_> {
-    /// The same dataset, owning all its values (borrowed values are copied), so it may live
-    /// as long as any `'b`.
+    /// Return the same dataset with all its values owned, so that it may live as long as any `'b`.
+    /// Borrowed values are copied.
     #[must_use]
     pub fn into_owned<'b>(self) -> RawDataset<'b> {
         RawDataset {
@@ -368,7 +379,7 @@ impl RawDataset<'_> {
         }
     }
 
-    /// The group at a `/`-separated path (`""` or `"/"` is the root).
+    /// Return the group at a `/`-separated path; `""` and `"/"` are the root.
     ///
     /// # Errors
     /// [`IoError::NoSuchGroup`].
@@ -388,14 +399,14 @@ impl RawDataset<'_> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WriteOptions {
-    /// File format.
+    /// The file format.
     pub format: Format,
-    /// Compression for variables whose encoding sets none (netCDF-4 / HDF5).
+    /// The compression of the variables whose encoding sets none (netCDF-4 and HDF5).
     pub compress: Option<crate::Compress>,
 }
 
 impl WriteOptions {
-    /// Options for a given format.
+    /// Return the options for a given format.
     #[must_use]
     pub fn format(format: Format) -> Self {
         Self {
@@ -406,9 +417,8 @@ impl WriteOptions {
 
     /// Compress every variable whose encoding sets no compression (see [`Compress`]).
     ///
-    /// A single variable's storage is set on a view of the dataset instead, which borrows the
-    /// values: its encoding is the view's own.
-    ///
+    /// The storage of a single variable is set on a view of the dataset instead, which borrows the
+    /// values: the encoding of the view is its own.
     /// ```
     /// use annoray::io::{Format, ToNetcdf, WriteOptions};
     /// use annoray::ndarray::{ArrayD, IxDyn};
@@ -441,7 +451,7 @@ impl WriteOptions {
         self
     }
 
-    /// The options for CF-encoding a dataset to write with these.
+    /// The options for CF-encoding a dataset to be written with these options.
     pub(crate) fn encode_options(&self) -> crate::cf::EncodeOptions {
         let mut e = crate::cf::EncodeOptions::format(self.format);
         e.compress = self.compress;
@@ -451,33 +461,36 @@ impl WriteOptions {
 
 /// A file format implementation.
 pub trait Backend {
-    /// Short name, for error messages.
+    /// The short name, for error messages.
     fn name(&self) -> &'static str;
 
-    /// Read a whole file, all groups, into memory.
+    /// Read a whole file, with all its groups, into memory.
     ///
     /// # Errors
-    /// [`IoError::Backend`] for unreadable files.
+    /// [`IoError::Backend`] for an unreadable file.
     fn read(&self, path: &Path) -> Result<RawDataset<'static>>;
 
-    /// Open a file lazily: metadata now, variable data as [`RawData::Lazy`] sources that read
-    /// only the slices asked for. Backends without lazy support read everything.
+    /// Open a file lazily: the metadata is read at once, and the variable data becomes
+    /// [`RawData::Lazy`] sources that read only the slices requested.
+    /// Backends without lazy support read everything.
     ///
     /// # Errors
-    /// [`IoError::Backend`] for unreadable files.
+    /// [`IoError::Backend`] for an unreadable file.
     fn read_lazy(&self, path: &Path) -> Result<RawDataset<'static>> {
         self.read(path)
     }
 
-    /// [`read_lazy`](Self::read_lazy) under read limits, for backends that read some values
-    /// while opening (the netCDF-4 reader reads strings, compound and variable-length
-    /// variables then): those reads are held to [`ReadLimits::max_read_bytes`]. Opening
-    /// checks the rest of the limits afterwards.
+    /// Run [`read_lazy`](Self::read_lazy) under read limits, for backends that read some values
+    /// while
+    /// opening.
+    /// The netCDF-4 reader reads strings, compound and variable-length variables while opening.
+    /// Those reads are limited to [`ReadLimits::max_read_bytes`].
+    /// Opening checks the other limits afterwards.
     ///
     /// [`ReadLimits::max_read_bytes`]: crate::io::ReadLimits::max_read_bytes
     ///
     /// # Errors
-    /// As for [`read_lazy`](Self::read_lazy); `CoreError::Limit` or a backend error for a read
+    /// As for [`read_lazy`](Self::read_lazy), and `CoreError::Limit` or a backend error for a read
     /// over the limit.
     fn read_lazy_limited(
         &self,
@@ -488,14 +501,14 @@ pub trait Backend {
         self.read_lazy(path)
     }
 
-    /// Write a dataset (and its groups), replacing any existing file.
+    /// Write a dataset and its groups, replacing any existing file.
     ///
     /// # Errors
-    /// [`IoError::Format`] if the dataset needs features the format lacks.
+    /// [`IoError::Format`] if the dataset requires features that the format lacks.
     fn write(&self, ds: &RawDataset<'_>, path: &Path, options: &WriteOptions) -> Result<()>;
 
-    /// As [`write`](Self::write), taking the dataset: backends that stream values may then
-    /// write loaded arrays without a second in-memory copy.
+    /// Write as [`write`](Self::write) does, taking ownership of the dataset.
+    /// Backends that stream values may then write loaded arrays without a second copy in memory.
     ///
     /// # Errors
     /// As for [`write`](Self::write).
@@ -528,9 +541,9 @@ impl From<annoray_hdf5::Error> for IoError {
 
 /// Memory-map a file for reading.
 ///
-/// The file must not be truncated or modified by another process while it is mapped: the
-/// operating system may then deliver `SIGBUS` (or show changed bytes). Use [`read_file`] when
-/// that cannot be ruled out.
+/// The file must not be truncated or modified by another process while it is mapped.
+/// The operating system may then deliver `SIGBUS`, or expose the changed bytes.
+/// Use [`read_file`] when that cannot be ruled out.
 ///
 /// # Errors
 /// [`IoError::Backend`] if the file cannot be opened or mapped.
@@ -538,7 +551,7 @@ pub fn map_file(path: &Path) -> Result<FileBytes> {
     Ok(annoray_hdf5::map_file(path)?)
 }
 
-/// Read a whole file into memory (no mapping).
+/// Read a whole file into memory, without mapping it.
 ///
 /// # Errors
 /// [`IoError::Backend`] if the file cannot be read.

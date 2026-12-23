@@ -1,9 +1,11 @@
-//! IEEE 754 half precision (`float16`): read as `f32` (every half is exactly an `f32`) and
-//! written from `f32`/`f64` by rounding to nearest, ties to even, as numpy's
-//! `astype(np.float16)` does (from `f64` directly, not through `f32`, which would round twice).
-//! Too large values become ±∞; NaN stays NaN (quiet).
+//! IEEE 754 half precision (`float16`).
+//! A half is read as `f32`, which represents every half exactly.
+//! A half is written from `f32` or `f64` by rounding to nearest, ties to even, as NumPy's
+//! `astype(np.float16)` does.
+//! An `f64` is rounded directly rather than through `f32`, which would round twice.
+//! Values too large for a half become ±∞, and NaN stays a quiet NaN.
 
-/// The `f32` a half's bits stand for (exact).
+/// The `f32` that the bits of a half represent, exactly.
 #[must_use]
 pub fn to_f32(h: u16) -> f32 {
     let sign = u32::from(h & 0x8000) << 16;
@@ -28,7 +30,7 @@ pub fn to_f32(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
-/// `m >> shift`, rounded to nearest, ties to even.
+/// Compute `m >> shift`, rounded to nearest, ties to even.
 fn round_shift(m: u64, shift: u32) -> u64 {
     if shift == 0 {
         return m;
@@ -46,7 +48,7 @@ fn round_shift(m: u64, shift: u32) -> u64 {
     }
 }
 
-/// The half nearest to `x` (ties to even).
+/// The half nearest to `x`, with ties to even.
 #[must_use]
 pub fn from_f64(x: f64) -> u16 {
     let b = x.to_bits();
@@ -90,7 +92,7 @@ pub fn from_f64(x: f64) -> u16 {
     sign | h
 }
 
-/// The half nearest to `x` (ties to even), from `f64` so that it rounds once.
+/// The half nearest to `x`, with ties to even, rounded once from `f64`.
 #[must_use]
 pub fn from_f32(x: f32) -> u16 {
     from_f64(f64::from(x))

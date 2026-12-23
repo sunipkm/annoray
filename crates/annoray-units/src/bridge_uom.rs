@@ -1,16 +1,19 @@
-//! [`StaticUnit`] for `uom` quantities of the SI system (feature `uom`).
+//! The implementation of [`StaticUnit`] for `uom` quantities of the SI system (feature `uom`).
 //!
-//! uom stores every value in coherent SI base units (m, kg, s, A, K, mol, cd) and treats angle
-//! as dimensionless, separating angular quantities by a `Kind` marker. Accordingly:
+//! The `uom` crate stores every value in coherent SI base units (m, kg, s, A, K, mol, cd).
+//! It treats angle as dimensionless and separates angular quantities by a `Kind` marker.
+//! The bridge therefore follows these rules:
 //!
-//! - the unit is the coherent SI unit of the quantity's dimension exponents;
-//! - quantities of angle kind without a mass exponent (angle, angular velocity and
-//!   acceleration, curvature) carry the angle dimension (radians), solid angles carry it
-//!   squared (steradians); torque and angular momentum, also of angle kind in uom, do not;
-//! - conversions ignore the angle dimension on both sides (degrees scale to radians);
-//! - `ThermodynamicTemperature` is absolute (°C converts with its offset); every other
-//!   temperature-bearing quantity, `TemperatureInterval` included, is a difference;
-//! - information quantities (bits, bytes) have no counterpart and are an error.
+//! - The unit is the coherent SI unit of the dimension exponents of the quantity.
+//! - Quantities of angle kind without a mass exponent (angle, angular velocity and angular
+//!   acceleration, curvature) carry the angle dimension (radians).
+//!   Solid angles carry it squared (steradians).
+//!   Torque and angular momentum, also of angle kind in `uom`, do not carry it.
+//! - Conversions ignore the angle dimension on both sides, and degrees scale to radians.
+//! - `ThermodynamicTemperature` is absolute, and °C converts with its offset.
+//!   Every other quantity with a temperature exponent, `TemperatureInterval` included, is a
+//!   difference.
+//! - Information quantities (bits, bytes) have no counterpart and are rejected with an error.
 
 use std::any::TypeId;
 

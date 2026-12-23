@@ -1,5 +1,6 @@
-//! `squeeze`, `expand_dims`, `swap_dims`, `drop_sel`, `sortby`, `assign_coords`, `diff`,
-//! `shift`, `roll`, `cumsum`, `cumprod` for data arrays and datasets.
+//! Implements `squeeze`, `expand_dims`, `swap_dims`, `drop_sel`, `sortby` and `assign_coords`.
+//! It also implements `diff`, `shift`, `roll`, `cumsum` and `cumprod`.
+//! Each applies to data arrays and datasets.
 
 use annoray::{DataArray, Dataset, Label, Name};
 use pyo3::exceptions::PyValueError;
@@ -9,7 +10,7 @@ use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use crate::convert::{OrPy, label_from_py};
 use crate::native::{PyDataArray, PyDataset, merge_kwargs, new_da, new_ds, spec_from_py};
 
-/// The operations, for both container types.
+/// Declares the operations, for both container types.
 trait Ops: Sized + Send + Sync {
     fn squeeze_(&self, dims: &[&str]) -> annoray::Result<Self>;
     fn swap_dims_(&self, old: &str, new: &str) -> annoray::Result<Self>;
@@ -43,7 +44,7 @@ macro_rules! ops {
 ops!(DataArray);
 ops!(Dataset);
 
-/// Dimension names: `None` for all, a name, or a list of names.
+/// Read dimension names: `None` for all dimensions, a name, or a list of names.
 fn names(dim: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String>> {
     match dim {
         None => Ok(Vec::new()),
@@ -53,7 +54,7 @@ fn names(dim: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String>> {
     }
 }
 
-/// Labels: one, or a list/tuple of them.
+/// Read labels: one label, or a list or tuple of labels.
 fn labels(v: &Bound<'_, PyAny>) -> PyResult<Vec<Label>> {
     if v.is_instance_of::<PyList>() || v.is_instance_of::<PyTuple>() {
         return v.try_iter()?.map(|x| label_from_py(&x?)).collect();
@@ -149,15 +150,17 @@ fn shifts<'py>(
 
 #[pymethods]
 impl PyDataArray {
-    /// Drop length-1 dimensions (all, or `dim`: a name or names), keeping their coordinates
-    /// as scalars.
+    /// Drop dimensions of length 1, keeping their coordinates as scalars.
+    /// `dim` is a name or several names, and defaults to all dimensions of length 1.
     #[pyo3(signature = (dim=None))]
     fn squeeze(&self, py: Python<'_>, dim: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyDataArray>> {
         new_da(py, do_squeeze(py, &self.inner, dim)?)
     }
 
-    /// New dimensions: a name, names, or `{name: size or labels}` (also as keywords), at
-    /// `axis` (0 by default); a scalar coordinate of a new name becomes its coordinate.
+    /// Add new dimensions at `axis`, which defaults to 0.
+    /// `dim` is a name, several names, or `{name: size or labels}`.
+    /// The mapping may also be given as keywords.
+    /// A scalar coordinate with the name of a new dimension becomes its coordinate.
     #[pyo3(signature = (dim=None, axis=None, **dim_kwargs))]
     fn expand_dims(
         &self,
@@ -194,8 +197,8 @@ impl PyDataArray {
         new_da(py, do_drop_sel(py, &self.inner, labels, kwargs)?)
     }
 
-    /// Sort along the dimension of a 1-D coordinate (or several, the last one primary);
-    /// NaN/NaT last.
+    /// Sort along the dimension of a 1-D coordinate, or of several, the last one primary.
+    /// NaN and NaT sort last.
     #[pyo3(signature = (variables, ascending=true))]
     fn sortby(
         &self,
@@ -206,7 +209,7 @@ impl PyDataArray {
         new_da(py, do_sortby(py, &self.inner, variables, ascending)?)
     }
 
-    /// Add or replace coordinates: `da.assign_coords(x=[...], lat=("y", values))`.
+    /// Add or replaces coordinates: `da.assign_coords(x=[...], lat=("y", values))`.
     #[pyo3(signature = (coords=None, **kwargs))]
     fn assign_coords(
         &self,
@@ -223,14 +226,14 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// The `n`-th difference along `dim`, labelled `"upper"` or `"lower"`.
+    /// Compute the `n`-th difference along `dim`, labelled `"upper"` or `"lower"`.
     #[pyo3(signature = (dim, n=1, label="upper"))]
     fn diff(&self, py: Python<'_>, dim: &str, n: usize, label: &str) -> PyResult<Py<PyDataArray>> {
         let up = upper(label)?;
         new_da(py, py.detach(|| self.inner.diff(dim, n, up)).py_err()?)
     }
 
-    /// Shift values (not coordinates), filling with NaN: `da.shift(time=1)`.
+    /// Shift the values, but not the coordinates, filling with NaN: `da.shift(time=1)`.
     #[pyo3(signature = (shifts=None, **kwargs))]
     fn shift(
         &self,
@@ -245,7 +248,8 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// Rotate values (coordinates too with `roll_coords=True`): `da.roll(lon=10)`.
+    /// Rotate the values: `da.roll(lon=10)`.
+    /// The coordinates rotate too when `roll_coords=True`.
     #[pyo3(signature = (shifts=None, roll_coords=false, **kwargs))]
     fn roll(
         &self,
@@ -261,12 +265,13 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// Running sum along `dim`, skipping NaN.
+    /// Compute the running sum along `dim`, skipping NaN.
     fn cumsum(&self, py: Python<'_>, dim: &str) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.cumsum(dim)).py_err()?)
     }
 
-    /// Running product along `dim`, skipping NaN (dimensionless data only).
+    /// Compute the running product along `dim`, skipping NaN.
+    /// The data must be dimensionless.
     fn cumprod(&self, py: Python<'_>, dim: &str) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.cumprod(dim)).py_err()?)
     }
@@ -274,7 +279,8 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Drop length-1 dimensions (all, or `dim`), keeping their coordinates as scalars.
+    /// Drop dimensions of length 1, keeping their coordinates as scalars.
+    /// `dim` defaults to all dimensions of length 1.
     #[pyo3(signature = (dim=None))]
     fn squeeze(&self, py: Python<'_>, dim: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyDataset>> {
         new_ds(py, do_squeeze(py, &self.inner, dim)?)
@@ -302,7 +308,8 @@ impl PyDataset {
         new_ds(py, do_drop_sel(py, &self.inner, labels, kwargs)?)
     }
 
-    /// Sort along the dimension of a 1-D coordinate; NaN/NaT last.
+    /// Sort along the dimension of a 1-D coordinate.
+    /// NaN and NaT sort last.
     #[pyo3(signature = (variables, ascending=true))]
     fn sortby(
         &self,
@@ -313,9 +320,9 @@ impl PyDataset {
         new_ds(py, do_sortby(py, &self.inner, variables, ascending)?)
     }
 
-    /// Add or replace coordinates: `ds.assign_coords(x=[...])`. A new coordinate cannot change
-    /// the length of a dimension other variables have; a data variable of that name becomes
-    /// the coordinate.
+    /// Add or replaces coordinates: `ds.assign_coords(x=[...])`.
+    /// A new coordinate cannot change the length of a dimension that other variables have.
+    /// A data variable with the name of a new coordinate becomes that coordinate.
     #[pyo3(signature = (coords=None, **kwargs))]
     fn assign_coords(
         &self,
@@ -334,14 +341,14 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// The `n`-th difference of every variable along `dim`.
+    /// Compute the `n`-th difference of every variable along `dim`.
     #[pyo3(signature = (dim, n=1, label="upper"))]
     fn diff(&self, py: Python<'_>, dim: &str, n: usize, label: &str) -> PyResult<Py<PyDataset>> {
         let up = upper(label)?;
         new_ds(py, py.detach(|| self.inner.diff(dim, n, up)).py_err()?)
     }
 
-    /// Shift every variable's values, filling with NaN.
+    /// Shift the values of every variable, filling with NaN.
     #[pyo3(signature = (shifts=None, **kwargs))]
     fn shift(
         &self,
@@ -356,7 +363,8 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// Rotate every variable's values (coordinates too with `roll_coords=True`).
+    /// Rotate the values of every variable.
+    /// The coordinates rotate too when `roll_coords=True`.
     #[pyo3(signature = (shifts=None, roll_coords=false, **kwargs))]
     fn roll(
         &self,
@@ -372,12 +380,12 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// Running sums along `dim`, skipping NaN.
+    /// Compute the running sums along `dim`, skipping NaN.
     fn cumsum(&self, py: Python<'_>, dim: &str) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.cumsum(dim)).py_err()?)
     }
 
-    /// Running products along `dim`, skipping NaN.
+    /// Compute the running products along `dim`, skipping NaN.
     fn cumprod(&self, py: Python<'_>, dim: &str) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.cumprod(dim)).py_err()?)
     }

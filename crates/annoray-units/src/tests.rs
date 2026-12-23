@@ -335,7 +335,7 @@ mod properties {
             prop_assert!((back - x).abs() <= 1e-9 * x.abs().max(1.0), "{} -> {} -> {}", x, ab.apply(x), back);
         }
 
-        /// Prefixes are exact: (prefix p)(unit) equals p's factor times the unit, with no tolerance.
+        /// Prefix are exact: (prefix p)(unit) equals p's factor times the unit, with no tolerance.
         #[test]
         fn prefixes_are_exact(p in proptest::sample::select(PREFIXES), q in proptest::sample::select(PREFIXES)) {
             let a: Unit = format!("{p}m").parse().unwrap();

@@ -1,17 +1,21 @@
-//! Moving windows (xarray's `rolling`).
+//! Moving windows (`rolling` of xarray).
 //!
-//! `da.rolling("time", 7, &RollingOptions::default())?.mean()?` gives, at every position, the
-//! mean over the window ending there (or centred on it, with `center`; an even window of `w`
-//! then covers `i - w/2 ..= i + w/2 - 1`, as in xarray). Positions whose window has fewer than
-//! `min_periods` non-NaN values (by default, the whole window) are NaN. The result keeps the
-//! input's shape and coordinates; integers become `f64`, `f32` stays `f32`.
+//! `da.rolling("time", 7, &RollingOptions::default())?.mean()?` gives, at every position, the mean
+//! over the window ending there, or centred on it with `center`.
+//! A centred even window of `w` covers `i - w/2 ..= i + w/2 - 1`, as in xarray.
+//! Positions whose window has fewer than `min_periods` non-NaN values (by default, the whole
+//! window)
+//! are NaN.
+//! The result keeps the shape and coordinates of the input.
+//! Integers become `f64`, and `f32` stays `f32`.
 //!
-//! Reductions work one window at a time, so memory stays that of the input and output: sums,
-//! means, counts and the spread (`var`, `std`) slide (one value in, one out per position,
-//! Welford's updates for the spread), in parallel over blocks of lanes and in the data's
-//! own type; the others reduce each window.
-//! [`construct`](DataArrayRolling::construct) exposes the windows themselves as a new
-//! trailing dimension, NaN-padded at the edges (which does take window-size times the memory).
+//! Reductions work one window at a time, so the memory used stays that of the input and output.
+//! Sums, means, counts and the spread (`var`, `std`) slide: one value enters and one leaves per
+//! position, with the updates of Welford for the spread.
+//! They run in parallel over blocks of lanes, in the element type of the data.
+//! The other reductions reduce each window.
+//! [`construct`](DataArrayRolling::construct) exposes the windows themselves as a new trailing
+//! dimension, padded with NaN at the edges; it takes the window size times the memory.
 
 use ndarray::{ArrayD, ArrayView1, ArrayViewD, ArrayViewMut1, Axis, IxDyn, Slice};
 
@@ -22,25 +26,25 @@ use crate::{
     Result, TypedArray, Variable, VariableBase,
 };
 
-/// Options for `rolling`.
+/// The options of `rolling`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct RollingOptions {
-    /// Centre the window on each position instead of ending it there.
+    /// Whether to centre the window on each position instead of ending it there.
     pub center: bool,
-    /// The fewest non-NaN values that give a result (default: the window size).
+    /// The minimum number of non-NaN values that gives a result; the default is the window size.
     pub min_periods: Option<usize>,
 }
 
 impl RollingOptions {
-    /// Centre the window.
+    /// Set whether to centre the window.
     #[must_use]
     pub const fn center(mut self, center: bool) -> Self {
         self.center = center;
         self
     }
 
-    /// The fewest non-NaN values that give a result.
+    /// Set the minimum number of non-NaN values that gives a result.
     #[must_use]
     pub const fn min_periods(mut self, n: usize) -> Self {
         self.min_periods = Some(n);
@@ -52,7 +56,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(reason.into())
 }
 
-/// A float element with a NaN to pad windows with.
+/// A float element with a NaN with which to pad windows.
 trait Fl: Copy + PartialEq {
     const NAN: Self;
 }
@@ -65,7 +69,7 @@ impl Fl for f64 {
     const NAN: Self = f64::NAN;
 }
 
-/// `a` with a trailing window axis: `out[.., i, j] = a[.., i - back + j]`, NaN outside.
+/// Return `a` with a trailing window axis: `out[.., i, j] = a[.., i - back + j]`, and NaN outside.
 fn windows<F: Fl>(a: &ArrayViewD<'_, F>, axis: usize, w: usize, back: usize) -> Result<ArrayD<F>> {
     let overflow = || CoreError::ArithmeticOverflow("rolling");
     let n = a.len_of(Axis(axis));
@@ -97,8 +101,8 @@ fn windows<F: Fl>(a: &ArrayViewD<'_, F>, axis: usize, w: usize, back: usize) -> 
     Ok(out)
 }
 
-/// A data array with a moving window along one dimension. Made by
-/// [`DataArrayBase::rolling`].
+/// A data array with a moving window along one dimension.
+/// It is created by [`DataArrayBase::rolling`].
 pub struct DataArrayRolling<'a, S: Repr> {
     obj: &'a DataArrayBase<S>,
     dim: Name,
@@ -106,7 +110,8 @@ pub struct DataArrayRolling<'a, S: Repr> {
     opts: RollingOptions,
 }
 
-/// The window positions before (and including) each position: `back` of them come before it.
+/// Return the number of window positions that come before each position (`back`); the window also
+/// includes the position itself.
 fn back(window: usize, center: bool) -> usize {
     if center {
         window / 2
@@ -115,7 +120,7 @@ fn back(window: usize, center: bool) -> usize {
     }
 }
 
-/// The windowed data (as floats) of a variable.
+/// Return the windowed data of a variable, as floats.
 fn windowed<S: Repr>(
     v: &VariableBase<S>,
     dim: &Name,
@@ -149,8 +154,8 @@ fn windowed<S: Repr>(
     Ok(out)
 }
 
-/// One lane of a rolling reduction: each window is a slice of the lane (no copying of the
-/// lane, no per-window seeking).
+/// Reduce one lane of a rolling reduction.
+/// Each window is a slice of the lane, without a copy of the lane or a seek per window.
 fn roll_lane(
     lane: ArrayView1<'_, f64>,
     mut dst: ArrayViewMut1<'_, f64>,
@@ -207,7 +212,7 @@ fn roll_lane(
     }
 }
 
-/// Columns per parallel task of the sliding kernel.
+/// The number of columns per parallel task of the sliding kernel.
 const BLOCK: usize = 512;
 
 /// A sliding statistic of [`running`].
@@ -233,9 +238,10 @@ impl Running {
     }
 }
 
-/// One block of columns (every row) of [`running`]: each window is the previous one with one
-/// value added and one removed (sums and counts; Welford's updates for the spread), O(1) per
-/// position whatever the window. Rows are contiguous slices.
+/// Compute one block of columns (every row) of [`running`].
+/// Each window is the previous one with one value added and one removed (sums and counts, and the
+/// updates of Welford for the spread), at O(1) per position whatever the window size.
+/// Rows are contiguous slices.
 #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
 fn running_block<T: Copy, O: Copy>(
     input: ndarray::ArrayView2<'_, T>,
@@ -369,8 +375,8 @@ fn running_block<T: Copy, O: Copy>(
     }
 }
 
-/// [`running_block`] over a whole array along `axis`, in parallel blocks of columns (the
-/// axis moved first, so each step reads one contiguous row).
+/// Run [`running_block`] over a whole array along `axis`, in parallel blocks of columns.
+/// The axis is moved first, so that each step reads one contiguous row.
 #[allow(clippy::too_many_arguments)]
 fn running<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     x: &ArrayViewD<'_, T>,
@@ -436,8 +442,9 @@ fn running<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     })
 }
 
-/// The O(1)-per-position kernel for sums, means, counts and the spread, in the data's own
-/// type (no `f64` copy); `None` for other reductions and types.
+/// Run the O(1)-per-position kernel for sums, means, counts and the spread, in the element type of
+/// the data without an `f64` copy.
+/// The result is `None` for other reductions and types.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn rolling_fast(
     typed: &TypedArray<crate::View<'_>>,
@@ -496,8 +503,9 @@ fn rolling_fast(
     }
 }
 
-/// Reduce a variable over moving windows, one window at a time (memory stays that of the
-/// input and output; [`windowed`] is only for `construct`).
+/// Reduce a variable over moving windows, one window at a time, so that the memory used stays that
+/// of the input and output.
+/// [`windowed`] is used only for `construct`.
 fn rolling_reduce<S: Repr>(
     v: &VariableBase<S>,
     dim: &Name,
@@ -576,10 +584,10 @@ macro_rules! rolling_shortcuts {
 }
 
 impl<S: Repr> DataArrayRolling<'_, S> {
-    /// The windows as a new trailing dimension `window_dim` (NaN-padded, as floats).
+    /// Return the windows as a new trailing dimension `window_dim`, padded with NaN, as floats.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for non-numeric data; read errors for lazy data.
+    /// [`CoreError::UnsupportedDType`] for non-numeric data, and read errors for lazy data.
     pub fn construct(&self, window_dim: &str) -> Result<DataArray> {
         let v = windowed(
             self.obj.variable(),
@@ -601,11 +609,13 @@ impl<S: Repr> DataArrayRolling<'_, S> {
         ))
     }
 
-    /// Reduce every window. Argmin and argmax give positions within the window.
+    /// Reduce every window.
+    /// `argmin` and `argmax` give positions within the window.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for non-numeric data (or `any`/`all`); unit errors as
-    /// for the reduction.
+    /// [`CoreError::UnsupportedDType`] for non-numeric data (or `any` and `all`), and unit errors
+    /// as for
+    /// the reduction.
     pub fn reduce(&self, op: Reduction) -> Result<DataArray> {
         if matches!(op, Reduction::Any | Reduction::All) {
             return Err(CoreError::UnsupportedDType {
@@ -643,7 +653,8 @@ impl<S: Repr> DataArrayRolling<'_, S> {
     );
 }
 
-/// A dataset with a moving window along one dimension. Made by [`DatasetBase::rolling`].
+/// A dataset with a moving window along one dimension.
+/// It is created by [`DatasetBase::rolling`].
 pub struct DatasetRolling<'a, S: Repr> {
     obj: &'a DatasetBase<S>,
     dim: Name,
@@ -652,8 +663,8 @@ pub struct DatasetRolling<'a, S: Repr> {
 }
 
 impl<S: Repr> DatasetRolling<'_, S> {
-    /// Reduce every window of every numeric data variable with the dimension; other
-    /// variables are kept as they are.
+    /// Reduce every window of every numeric data variable with the dimension.
+    /// Other variables are kept unchanged.
     ///
     /// # Errors
     /// As for [`DataArrayRolling::reduce`].
@@ -697,10 +708,10 @@ impl<S: Repr> DatasetRolling<'_, S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// A moving window of `window` positions along `dim`.
+    /// Create a moving window of `window` positions along `dim`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] for a zero window or
+    /// [`CoreError::NoSuchDim`], and [`CoreError::InvalidReduction`] for a zero window or a
     /// `min_periods` outside `1..=window`.
     pub fn rolling(
         &self,
@@ -721,7 +732,7 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// A moving window of `window` positions along `dim`.
+    /// Create a moving window of `window` positions along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::rolling`].

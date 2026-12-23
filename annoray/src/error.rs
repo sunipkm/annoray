@@ -1,53 +1,53 @@
-//! Error types of the data model.
+//! The error types of the data model.
 
 use crate::{DType, Name};
 
-/// Result type of the data model.
+/// The result type of the data model.
 pub type Result<T, E = CoreError> = core::result::Result<T, E>;
 
-/// Errors raised while turning indexers into concrete axis selections.
+/// Errors raised while converting indexers into concrete axis selections.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum IndexError {
-    /// A scalar index fell outside its dimension.
+    /// A scalar index lies outside its dimension.
     #[error("index {index} is out of bounds for dimension {dim:?} of length {len}")]
     OutOfBounds {
-        /// Dimension being indexed.
+        /// The dimension being indexed.
         dim: Name,
-        /// The index as given (before negative wrapping).
+        /// The index as given, before negative indices are wrapped.
         index: isize,
-        /// Length of the dimension.
+        /// The length of the dimension.
         len: usize,
     },
-    /// A slice had `step == 0`.
+    /// A slice has `step == 0`.
     #[error("slice step cannot be zero")]
     ZeroStep,
-    /// An index or slice bound did not fit in `isize`, or arithmetic on it overflowed.
+    /// An index or slice bound does not fit in `isize`, or arithmetic on it overflowed.
     #[error("index value does not fit in isize")]
     Overflow,
-    /// More positional indexers than dimensions.
+    /// More positional indexers were given than there are dimensions.
     #[error("too many indexers: {given} given for {ndim} dimension(s)")]
     TooManyIndexers {
-        /// Number of non-ellipsis indexers given.
+        /// The number of indexers given, excluding the ellipsis.
         given: usize,
-        /// Number of dimensions of the indexed object.
+        /// The number of dimensions of the indexed object.
         ndim: usize,
     },
-    /// More than one `..` in a positional indexer list.
+    /// A positional indexer list contains more than one `..`.
     #[error("an ellipsis (`..`) may appear at most once")]
     MultipleEllipsis,
-    /// `..` used as the indexer of a named dimension.
+    /// A `..` is used as the indexer of a named dimension.
     #[error("an ellipsis (`..`) is only valid in positional indexing")]
     EllipsisInNamed,
-    /// The same dimension was indexed twice in one call.
+    /// The same dimension is indexed twice in one call.
     #[error("dimension {0:?} is indexed more than once")]
     DuplicateDim(Name),
-    /// A string could not be parsed as an indexer.
+    /// A string cannot be parsed as an indexer.
     #[error("cannot parse {input:?} as an indexer: {reason}")]
     Parse {
         /// The rejected input.
         input: String,
-        /// Why it was rejected.
+        /// The reason for the rejection.
         reason: &'static str,
     },
 }
@@ -56,21 +56,21 @@ pub enum IndexError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CoreError {
-    /// The number of dimension names does not match the array's dimensionality.
+    /// The number of dimension names does not match the dimensionality of the array.
     #[error("{ndim}-dimensional data was given {names} dimension name(s)")]
     DimCountMismatch {
-        /// Dimensionality of the data.
+        /// The dimensionality of the data.
         ndim: usize,
-        /// Number of names given.
+        /// The number of names given.
         names: usize,
     },
     /// The same dimension name appears twice on one variable.
     #[error("duplicate dimension name {0:?}")]
     DuplicateDim(Name),
-    /// No dimension with this name exists.
+    /// No dimension has this name.
     #[error("no dimension named {0:?}")]
     NoSuchDim(Name),
-    /// Typed access requested a different element type than the data holds.
+    /// Typed access requested a different element type from the one the data holds.
     #[error("dtype mismatch: expected {expected}, found {found}")]
     DTypeMismatch {
         /// The requested element type.
@@ -81,10 +81,10 @@ pub enum CoreError {
     /// An indexing error.
     #[error(transparent)]
     Index(#[from] IndexError),
-    /// A unit error (incompatible units in arithmetic or lookup, bad unit strings, …).
+    /// A unit error, such as incompatible units in arithmetic or lookup, or an invalid unit string.
     #[error(transparent)]
     Unit(#[from] annoray_units::UnitError),
-    /// No variable or coordinate with this name.
+    /// No variable or coordinate has this name.
     #[error("no variable or coordinate named {0:?}")]
     NoSuchVariable(Name),
     /// A name is already used by another variable or coordinate.
@@ -93,41 +93,42 @@ pub enum CoreError {
     /// A dimension would have two different lengths.
     #[error("dimension {dim:?} has length {expected} but a new variable gives it length {found}")]
     DimLengthMismatch {
-        /// The dimension.
+        /// The name of the dimension.
         dim: Name,
-        /// Its existing length.
+        /// The existing length of the dimension.
         expected: usize,
         /// The conflicting length.
         found: usize,
     },
-    /// A coordinate uses a dimension its data array does not have.
+    /// A coordinate uses a dimension that its data array does not have.
     #[error("coordinate {coord:?} has dimension {dim:?}, which the data does not")]
     CoordDimNotInData {
-        /// The coordinate.
+        /// The name of the coordinate.
         coord: Name,
         /// The extra dimension.
         dim: Name,
     },
-    /// Label-based selection needs a dimension coordinate (a 1-D coordinate named after the dimension).
+    /// Label-based selection requires a dimension coordinate, a 1-D coordinate named after the
+    /// dimension.
     #[error("dimension {0:?} has no coordinate to select labels from")]
     NoIndex(Name),
     /// A label was not found along a dimension.
     #[error("label {label} not found along dimension {dim:?}")]
     LabelNotFound {
-        /// The dimension.
+        /// The name of the dimension.
         dim: Name,
-        /// The label, formatted.
+        /// The label, formatted as text.
         label: String,
     },
-    /// The operation needs a sorted (monotonic) coordinate.
+    /// The operation requires a sorted (monotonic) coordinate.
     #[error("the coordinate of dimension {0:?} is not monotonic")]
     NotMonotonic(Name),
     /// A label cannot be used with this coordinate.
     #[error("invalid label for dimension {dim:?}: {reason}")]
     InvalidLabel {
-        /// The dimension.
+        /// The name of the dimension.
         dim: Name,
-        /// Why.
+        /// The reason why the label cannot be used.
         reason: String,
     },
     /// Two operands disagree on the coordinate labels of a shared dimension.
@@ -136,17 +137,17 @@ pub enum CoreError {
     /// Objects cannot be aligned along a dimension.
     #[error("cannot align along dimension {dim:?}: {reason}")]
     CannotAlign {
-        /// The dimension.
+        /// The name of the dimension.
         dim: Name,
-        /// Why.
+        /// The reason why the objects cannot be aligned.
         reason: String,
     },
-    /// Variables cannot be combined (concatenated or merged).
+    /// Variables cannot be combined by concatenation or merging.
     #[error("cannot combine {name:?}: {reason}")]
     CannotCombine {
-        /// The variable.
+        /// The name of the variable.
         name: Name,
-        /// Why.
+        /// The reason why the variables cannot be combined.
         reason: String,
     },
     /// An operation is not defined for this element type.
@@ -160,39 +161,42 @@ pub enum CoreError {
     /// Reading lazily loaded data failed.
     #[error("reading data failed: {0}")]
     Read(String),
-    /// A file breaches a read limit ([`ReadLimits`](crate::io::ReadLimits)).
+    /// A file exceeds a read limit ([`ReadLimits`](crate::io::ReadLimits)).
     #[error("{what}: {found} exceeds the read limit of {limit}")]
     Limit {
-        /// What was counted (`"values of /group/var"`, `"bytes of one read"`, …).
+        /// The quantity that was counted, such as `"values of /group/var"` or
+        /// `"bytes of one read"`.
         what: String,
-        /// How many there are.
+        /// The count that was found.
         found: u64,
         /// The limit.
         limit: u64,
     },
-    /// Mutation needs the data in memory: call `load()` first.
+    /// A modification requires the data in memory, so `load()` must be called first.
     #[error("variable data is not loaded; call load() before modifying it")]
     NotLoaded,
-    /// A reduction had no valid values (the minimum of nothing, `argmin` of all-NaN, …).
+    /// A reduction has no valid values, such as the minimum of nothing or the `argmin` of values
+    /// that are all NaN.
     #[error("{0} of an empty or all-NaN slice")]
     EmptyReduction(&'static str),
-    /// A reduction was asked for something it cannot do.
+    /// A reduction was requested that it cannot perform.
     #[error("{0}")]
     InvalidReduction(String),
-    /// Values cannot be viewed in place as a compile-time quantity type; convert instead.
+    /// Values cannot be viewed in place as a compile-time quantity type, and must be converted
+    /// instead.
     #[error("cannot view in place: {0}")]
     NotViewable(String),
-    /// A value has no counterpart in the requested element type (`astype`, `full_like`).
+    /// A value has no counterpart in the requested element type, in `astype` or `full_like`.
     #[error("cannot convert {value} to {dtype}: {reason}")]
     Cast {
-        /// The value.
+        /// The value, formatted as text.
         value: String,
         /// The requested element type.
         dtype: DType,
-        /// Why.
+        /// The reason why the value has no counterpart.
         reason: &'static str,
     },
-    /// `put` positions or a value that do not fit the selection.
+    /// The positions or the value given to `put` do not fit the selection.
     #[error("put: {0}")]
     Put(String),
     /// Integer arithmetic overflowed.

@@ -1,5 +1,6 @@
-//! HDF5's scale-offset filter (6): values stored as `minbits`-bit offsets from a minimum,
-//! for integers, and for floats scaled by `10^D` (the "D-scale" method).
+//! The scale-offset filter of HDF5 (6).
+//! Integers are stored as `minbits`-bit offsets from a minimum, and floating-point values are first
+//! scaled by `10^D` (the D-scale method).
 
 use crate::Error;
 
@@ -12,7 +13,7 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// The filter's client values.
+/// The client values of the filter.
 struct Params {
     scale_type: u32,
     scale: i32,
@@ -66,7 +67,7 @@ impl Params {
             .map_or(u64::MAX, |v| v.wrapping_sub(1))
     }
 
-    /// A value of `size` bytes, sign-extended if signed.
+    /// Read a value of `size` bytes, sign-extended if the type is signed.
     fn signed_value(&self, v: u64) -> i64 {
         let bits = u32::try_from(self.size.saturating_mul(8)).unwrap_or(64);
         if self.signed && bits < 64 && v.checked_shr(bits.saturating_sub(1)).unwrap_or(0) & 1 == 1 {

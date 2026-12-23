@@ -1,15 +1,20 @@
-//! Writing HDF5 files.
+//! The writer of HDF5 files.
 //!
-//! Emits a conservative subset every HDF5 reader accepts, close to what netCDF-C writes:
-//! superblock v2, version-2 object headers with link and attribute creation order tracked,
-//! compact links and attributes, contiguous or chunked datasets (version-1 B-tree chunk index,
-//! deflate and shuffle), variable-length strings in global heap collections, and object
-//! references (for dimension scales).
+//! The writer emits a conservative subset of the format that every HDF5 reader accepts, close to
+//! what netCDF-C writes.
+//! The subset consists of superblock v2, version 2 object headers that track the creation order of
+//! links and attributes, compact links, and attributes stored compactly or, when one attribute
+//! message exceeds 64 KiB, densely.
+//! Datasets are contiguous or chunked, with a version 1 B-tree chunk index and the deflate,
+//! shuffle, Fletcher-32, Zstandard, LZ4 and Blosc filters.
+//! Variable-length strings are stored in global heap collections, and object references serve
+//! dimension scales.
 //!
-//! Writing takes a whole tree and lays it out in two passes: first every block (heap
-//! collections, data, chunks, B-tree nodes, object headers) is built with placeholders for
-//! addresses, then addresses are assigned, placeholders patched, and checksums computed. This
-//! lets objects reference each other in any direction.
+//! The writer takes a whole tree and lays it out in two passes.
+//! The first pass builds every block (heap collections, data, chunks, B-tree nodes and object
+//! headers) with placeholders for addresses.
+//! The second pass assigns the addresses, patches the placeholders and computes the checksums.
+//! Objects may therefore reference each other in any direction.
 
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
@@ -17,19 +22,20 @@ use std::sync::Arc;
 
 use crate::{Array, BloscCodec, BloscShuffle, Compression, Datatype, ValueType};
 
-/// Values read slice by slice as they are written, so a dataset need never be in memory at
-/// once.
+/// A source of values that are read slice by slice as they are written, so that a dataset is never
+/// held in memory whole.
 pub trait Source: std::fmt::Debug + Send + Sync {
-    /// The element type.
+    /// The element type of the values.
     fn dtype(&self) -> ValueType;
 
-    /// The shape.
+    /// The shape of the values.
     fn shape(&self) -> &[usize];
 
-    /// The values in the box `[start, start + count)`, of [`dtype`](Self::dtype).
+    /// The values in the box `[start, start + count)`, of the element type [`dtype`](Self::dtype).
     ///
     /// # Errors
-    /// Whatever stops the values being produced; writing then fails with it.
+    /// Any error that prevents the values from being produced.
+    /// Writing then fails with an [`Error::Invalid`] that carries the message of this error.
     fn read_slice(
         &self,
         start: &[usize],
@@ -43,22 +49,23 @@ use crate::checksum::lookup3;
 use crate::filters::shuffle;
 
 const UNDEF: u64 = u64::MAX;
-/// Entries per v1 B-tree node: 2K with the library default K = 32 for chunk indexes.
+/// The number of entries per v1 B-tree node: 2K, with the library default K = 32 for chunk indexes.
 const BTREE_ENTRIES: usize = 64;
-/// Global heap objects per collection (indices are 16-bit) and the minimum collection size.
+/// The number of global heap objects per collection (indices are 16-bit), which also sets the
+/// minimum size of a collection.
 const HEAP_OBJECTS: usize = 60_000;
 const HEAP_MIN: usize = 4096;
 
 /// A group to write.
 #[derive(Debug, Clone, Default)]
 pub struct WGroup<'a> {
-    /// Attributes, in order.
+    /// The attributes of the group, in order.
     pub attrs: Vec<(String, AttrData)>,
-    /// Members, in creation order.
+    /// The members of the group, in creation order.
     pub members: Vec<(String, WNode<'a>)>,
 }
 
-/// A group member.
+/// A member of a group to write.
 #[derive(Debug, Clone)]
 // Built once per dataset, never in bulk: boxing the dataset would only complicate building
 // trees.
@@ -68,67 +75,74 @@ pub enum WNode<'a> {
     Group(WGroup<'a>),
     /// A dataset.
     Dataset(WDataset<'a>),
-    /// A committed (named) datatype, as netCDF-4 stores its user-defined types. Datasets of
-    /// an equal type need not refer to it: readers match types by structure.
+    /// A committed (named) datatype, as netCDF-4 stores its user-defined types.
+    /// Datasets of an equal type are not required to refer to it, because readers match types by
+    /// structure.
     Datatype(Datatype),
 }
 
-/// A dataset to write; `'a` is how long its [`source`](Self::source) may borrow from.
+/// A dataset to write, where `'a` is the lifetime of the borrow of its [`source`](Self::source).
 #[derive(Debug, Clone)]
 pub struct WDataset<'a> {
-    /// Values. Strings become variable-length UTF-8 unless `char_data` is set on `U8` data.
-    /// With a [`source`](Self::source), only its element type matters (an empty array will
-    /// do).
+    /// The values of the dataset.
+    /// Strings become variable-length UTF-8 strings, unless `char_data` is set on `U8` data.
+    /// With a [`source`](Self::source), only the element type of this array matters, and an empty
+    /// array suffices.
     pub data: Array,
-    /// Read the values from here instead, slice by slice, as they are written (so a dataset
-    /// need never be in memory at once). Not for strings.
+    /// The source from which the values are read instead, slice by slice as they are written, so
+    /// that the dataset is never held in memory whole.
+    /// A source is not supported for strings.
     pub source: Option<Arc<dyn Source + 'a>>,
-    /// Write `U8` data as 1-byte strings (netCDF's `NC_CHAR`).
+    /// Whether `U8` data is written as 1-byte strings (the `NC_CHAR` type of netCDF).
     pub char_data: bool,
-    /// Per dimension: unlimited (forces chunking).
+    /// Whether each dimension is unlimited; an unlimited dimension forces chunking.
     pub unlimited: Vec<bool>,
-    /// Chunk shape; `None` for contiguous storage (unless a dimension is unlimited).
+    /// The chunk shape, or `None` for contiguous storage unless a dimension is unlimited.
     pub chunks: Option<Vec<usize>>,
-    /// Deflate level.
+    /// The deflate level.
     pub deflate: Option<u8>,
-    /// Shuffle filter.
+    /// Whether the shuffle filter is applied.
     pub shuffle: bool,
-    /// Fletcher-32 checksum filter (forces chunking): a checksum after each chunk, verified
-    /// when it is read.
+    /// Whether the Fletcher-32 checksum filter is applied, which forces chunking.
+    /// The filter stores a checksum after each chunk, which is verified when the chunk is read.
     pub fletcher32: bool,
-    /// Store numbers big-endian (the values are swapped as they are written).
+    /// Whether numbers are stored big-endian; the values are byte-swapped as they are written.
     pub big_endian: bool,
-    /// A compound (record) dataset: the record type and one array per field (as
-    /// [`Dataset::read_compound`](crate::Dataset::read_compound) gives them); `data` is then
-    /// unused.
+    /// A compound (record) dataset: the record type and one array per field, as
+    /// [`Dataset::read_compound`](crate::Dataset::read_compound) returns them.
+    /// When it is set, `data` is unused.
     pub compound: Option<WCompound>,
-    /// Store integers as this enumeration (its base type the integers' own, in the dataset's
-    /// byte order); written inline: a group may also hold it as a committed
+    /// An enumeration as which integers are stored; its base type is the type of the integers, in
+    /// the byte order of the dataset.
+    /// The enumeration is written inline, and a group may also hold it as a committed
     /// [`WNode::Datatype`], which readers match by structure.
     pub enumeration: Option<Datatype>,
-    /// A variable-length (ragged) dataset: each element's length, in the dataset's shape.
-    /// [`data`](Self::data) then holds every element's values concatenated in C order, and
-    /// the dataset is a variable-length sequence of their type (netCDF `vlen`).
+    /// The length of each element of a variable-length (ragged) dataset, in the shape of the
+    /// dataset.
+    /// [`data`](Self::data) then holds the values of every element, concatenated in C order, and
+    /// the dataset is a variable-length sequence of their type (a netCDF `vlen` type).
     pub ragged: Option<ndarray::ArrayD<u64>>,
-    /// Store floats as IEEE half precision (`float16`), rounded to nearest, ties to even.
-    /// netCDF has no such type: netCDF-C cannot read these datasets (h5py and h5netcdf can).
+    /// Whether floating-point values are stored as IEEE 754 half precision (`float16`), rounded to
+    /// nearest, ties to even.
+    /// NetCDF has no such type, so netCDF-C cannot read these datasets; h5py and h5netcdf can.
     pub half: bool,
-    /// A compression codec other than deflate (Blosc brings its own shuffle).
+    /// A compression codec other than deflate; Blosc applies its own shuffle.
     pub compression: Option<Compression>,
-    /// Fill value as raw little-endian element bytes.
+    /// The fill value as the raw little-endian bytes of one element.
     pub fill: Option<Vec<u8>>,
-    /// Allocate no storage and write no values (readers see fill values). netCDF-C writes
-    /// dimension-only scales this way.
+    /// Whether the writer allocates no storage and writes no values, so that readers see fill
+    /// values.
+    /// NetCDF-C writes dimension scales without data in this way.
     pub skip_data: bool,
-    /// Attributes, in order.
+    /// The attributes of the dataset, in order.
     pub attrs: Vec<(String, AttrData)>,
 }
 
 impl<'a> WDataset<'a> {
-    /// A dataset whose values are read from `source` as they are written.
+    /// Create a dataset whose values are read from `source` as they are written.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for string sources.
+    /// [`Error::Unsupported`] for sources of strings.
     pub fn from_source(source: Arc<dyn Source + 'a>) -> Result<Self, Error> {
         if source.dtype() == ValueType::Str {
             return Err(Error::Unsupported(
@@ -155,7 +169,7 @@ impl<'a> WDataset<'a> {
             .map_or_else(|| self.data.shape().to_vec(), |s| s.shape().to_vec())
     }
 
-    /// A contiguous dataset with no attributes.
+    /// Create a contiguous dataset without attributes.
     #[must_use]
     pub fn new(data: Array) -> Self {
         let rank = data.ndim();
@@ -181,15 +195,16 @@ impl<'a> WDataset<'a> {
     }
 }
 
-/// A compound dataset to write: the record type and the values of each leaf field (dotted
-/// paths for nested members; array members with their dimensions after the dataset's).
+/// A compound dataset to write: the record type and the values of each leaf field.
+/// Nested members are named by dotted paths, and array members place their dimensions after those
+/// of the dataset.
 #[derive(Debug, Clone)]
 pub struct WCompound {
     /// The record type ([`Datatype::Compound`]).
     pub dtype: Datatype,
-    /// The dataset's shape.
+    /// The shape of the dataset.
     pub shape: Vec<usize>,
-    /// `(path, values)` for every leaf field, the values in the member's type.
+    /// The `(path, values)` pair of every leaf field, with the values in the type of the member.
     pub fields: Vec<(String, Array)>,
 }
 
@@ -197,26 +212,27 @@ pub struct WCompound {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum AttrData {
-    /// Values with the array's shape (1-D for netCDF; with no elements, the null dataspace).
+    /// Values with the shape of the array (1-D for netCDF), or the null dataspace when the array
+    /// has no elements.
     /// Strings are variable-length.
     Array(Array),
-    /// A scalar fixed-length string exactly as long as the text (netCDF text attributes).
+    /// A scalar fixed-length string exactly as long as the text, as netCDF writes text attributes.
     Text(String),
     /// A scalar variable-length UTF-8 string.
     VarString(String),
-    /// A scalar fixed-length string including its NUL terminator (HDF5 dimension-scale `CLASS`
-    /// and `NAME`).
+    /// A scalar fixed-length string that includes its NUL terminator, as the `CLASS` and `NAME`
+    /// attributes of HDF5 dimension scales require.
     CString(String),
     /// A scalar 32-bit integer.
     ScalarI32(i32),
-    /// Floats stored as IEEE half precision (rounded to nearest, ties to even): the
-    /// `_FillValue` of a half-precision dataset.
+    /// Floating-point values stored as IEEE 754 half precision, rounded to nearest, ties to even.
+    /// This variant writes the `_FillValue` of a half-precision dataset.
     Half(Vec<f32>),
     /// Object references to the objects at these absolute paths.
     References(Vec<String>),
-    /// Variable-length sequences of object references (`DIMENSION_LIST`).
+    /// Variable-length sequences of object references, as in `DIMENSION_LIST`.
     ReferenceLists(Vec<Vec<String>>),
-    /// `(reference, index)` pairs as a compound `{dataset, dimension}` (`REFERENCE_LIST`).
+    /// `(reference, index)` pairs as a compound `{dataset, dimension}`, as in `REFERENCE_LIST`.
     ReferenceIndexPairs(Vec<(String, i32)>),
 }
 
@@ -227,7 +243,7 @@ enum Target {
     Object(usize),
     Block(usize),
     Heap(usize),
-    /// An address already in the file (data written as it was produced).
+    /// An address already in the file, of data written as it was produced.
     Abs(u64),
 }
 
@@ -272,31 +288,32 @@ impl Bytes {
 #[derive(Debug)]
 struct Block {
     bytes: Bytes,
-    /// Object headers get a trailing lookup3 checksum.
+    /// Whether the block is an object header that ends with a lookup3 checksum.
     checksum: bool,
-    /// Or one at this offset, over the bytes before it (a B-tree node, padded after it).
+    /// The offset of a checksum over the bytes before it, for a B-tree node that is padded after
+    /// the checksum.
     checksum_at: Option<usize>,
 }
 
-/// A global heap object: plain bytes, or references (patched to object addresses).
+/// A global heap object: plain bytes, or references that are patched to object addresses.
 #[derive(Debug)]
 enum HeapObj {
     Bytes(Vec<u8>),
     Refs(Vec<usize>),
 }
 
-/// Where data goes as it is produced.
+/// The destination of data as it is produced.
 trait Sink: Write + Seek {}
 impl<T: Write + Seek> Sink for T {}
 
 struct Plan<'a> {
     paths: HashMap<String, usize>,
     blocks: Vec<Block>,
-    /// Block index of each object's header.
+    /// The block index of the header of each object.
     headers: Vec<usize>,
     heap: Vec<HeapObj>,
-    /// Data is written here as it is produced, from the superblock's end on; every other
-    /// block is laid out after it.
+    /// The destination of data as it is produced, from the end of the superblock onwards.
+    /// Every other block is laid out after the data.
     out: &'a mut dyn Sink,
     /// The next free address.
     pos: u64,
@@ -306,7 +323,7 @@ fn io(e: &std::io::Error) -> Error {
     bad(format!("writing: {e}"))
 }
 
-/// Bytes the data of a source take per write, at most (rows are never split).
+/// The maximum number of bytes of source data per write; rows are never split.
 const SLAB_BYTES: usize = 32 << 20;
 
 fn too_big(what: &str) -> Error {
@@ -359,14 +376,15 @@ fn float_type(size: u8, big_endian: bool) -> Vec<u8> {
     m
 }
 
-/// Fixed-length, null-terminated string.
+/// The datatype message of a fixed-length, null-terminated string.
 fn fixed_string_type(size: usize, utf8: bool) -> Result<Vec<u8>, Error> {
     let mut m = vec![0x13, if utf8 { 0x10 } else { 0 }, 0, 0];
     m.extend_from_slice(&u32_of(size, "string")?.to_le_bytes());
     Ok(m)
 }
 
-/// Variable-length UTF-8 string (base type: 1-byte unsigned integer, as HDF5 writes it).
+/// The datatype message of a variable-length UTF-8 string, whose base type is a 1-byte unsigned
+/// integer, as HDF5 writes it.
 fn var_string_type() -> Vec<u8> {
     let mut m = vec![0x19, 0x01, 0x01, 0];
     m.extend_from_slice(&16u32.to_le_bytes());
@@ -374,8 +392,9 @@ fn var_string_type() -> Vec<u8> {
     m
 }
 
-/// A datatype message for `dt` (numbers, strings, enumerations, compounds and arrays of
-/// them; version 3 messages for the composite classes).
+/// The datatype message for `dt`, which is a number, a string, an enumeration, a compound type or
+/// an array of them.
+/// The composite classes use version 3 messages.
 fn datatype_message(dt: &Datatype) -> Result<Vec<u8>, Error> {
     let header = |class_version: u8, bits: u16, size: usize| -> Result<Vec<u8>, Error> {
         let mut m = vec![class_version];
@@ -448,7 +467,7 @@ fn datatype_message(dt: &Datatype) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// A variable-length sequence of `base` (class 9, type sequence).
+/// The datatype of a variable-length sequence of `base` (class 9, type sequence).
 fn sequence_type(base: Vec<u8>) -> Vec<u8> {
     let mut m = vec![0x19, 0, 0, 0];
     m.extend_from_slice(&16u32.to_le_bytes());
@@ -469,7 +488,7 @@ fn reference_list_type() -> Vec<u8> {
     m
 }
 
-/// `{ dataset: object reference, dimension: int32 }`, compound version 3.
+/// The compound datatype `{ dataset: object reference, dimension: int32 }`, in version 3.
 fn reference_pair_type() -> Vec<u8> {
     let mut m = vec![0x36, 2, 0, 0];
     m.extend_from_slice(&12u32.to_le_bytes());
@@ -500,7 +519,8 @@ fn element_type(d: &Array, char_data: bool, be: bool, half: bool) -> Result<Vec<
     })
 }
 
-/// Dataspace v2: `None` dims for the null dataspace, `Some([])` for scalars.
+/// A version 2 dataspace message, with `None` dimensions for the null dataspace and `Some([])` for
+/// a scalar.
 fn dataspace(dims: Option<&[usize]>, unlimited: &[bool]) -> Vec<u8> {
     let Some(dims) = dims else {
         return vec![2, 0, 0, 2];
@@ -527,8 +547,8 @@ fn dataspace(dims: Option<&[usize]>, unlimited: &[bool]) -> Vec<u8> {
     m
 }
 
-/// The file bytes of numbers: little-endian, or big-endian when `big_endian`; floats as
-/// halves when `half`.
+/// The file bytes of numbers, little-endian, or big-endian when `big_endian` is set.
+/// Floating-point values are stored as halves when `half` is set.
 pub(crate) fn file_bytes(d: &Array, big_endian: bool, half: bool) -> Option<Vec<u8>> {
     let halves = |it: &mut dyn Iterator<Item = u16>| -> Vec<u8> {
         it.flat_map(|h| {
@@ -585,7 +605,7 @@ fn le_bytes(d: &Array) -> Option<Vec<u8>> {
 }
 
 impl Plan<'_> {
-    /// Write `bytes` at the next 8-byte-aligned address; that address.
+    /// Write `bytes` at the next 8-byte-aligned address and returns that address.
     fn put_data(&mut self, bytes: &[u8]) -> Result<u64, Error> {
         let at = self
             .pos
@@ -606,7 +626,7 @@ impl Plan<'_> {
         Ok(at)
     }
 
-    /// Write `bytes` right after the previous data (continuing one contiguous region).
+    /// Write `bytes` directly after the previous data, continuing one contiguous region.
     fn put_more(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.out
             .seek(SeekFrom::Start(self.pos))
@@ -628,7 +648,7 @@ impl Plan<'_> {
         self.blocks.len().saturating_sub(1)
     }
 
-    /// A variable-length element pointing at a new heap object.
+    /// Write a variable-length element that points at a new heap object.
     fn vlen(&mut self, out: &mut Bytes, len: usize, obj: HeapObj) -> Result<(), Error> {
         self.heap.push(obj);
         let k = self.heap.len().saturating_sub(1);
@@ -645,8 +665,8 @@ impl Plan<'_> {
             .ok_or_else(|| bad(format!("reference to unknown object {path:?}")))
     }
 
-    /// The records of a compound dataset, packed from its fields (variable-length strings go
-    /// to the global heap).
+    /// The records of a compound dataset, packed from its fields.
+    /// Variable-length strings are stored in the global heap.
     fn compound_bytes(&mut self, c: &WCompound) -> Result<Bytes, Error> {
         let Datatype::Compound { size, members } = &c.dtype else {
             return Err(bad("a compound dataset needs a compound type"));
@@ -805,8 +825,8 @@ impl Plan<'_> {
         Ok(out)
     }
 
-    /// Element bytes of a dataset: its values, or for a ragged dataset one heap object per
-    /// element.
+    /// The element bytes of a dataset: its values, or one heap object per element for a ragged
+    /// dataset.
     fn dataset_bytes(&mut self, ds: &WDataset) -> Result<Bytes, Error> {
         if let Some(c) = &ds.compound {
             return self.compound_bytes(c);
@@ -846,7 +866,8 @@ impl Plan<'_> {
         Ok(out)
     }
 
-    /// Element bytes of a dataset (strings go to the global heap), big-endian if asked.
+    /// The element bytes of a dataset, big-endian if requested; strings are stored in the global
+    /// heap.
     fn element_bytes(
         &mut self,
         data: &Array,
@@ -985,7 +1006,8 @@ impl Plan<'_> {
         Ok(m)
     }
 
-    /// Chunk data blocks and the B-tree over them; returns the root node's block.
+    /// Build the chunk data blocks and the B-tree over them, and returns the block of the root
+    /// node.
     fn chunked(
         &mut self,
         ds: &WDataset,
@@ -1429,7 +1451,8 @@ impl Plan<'_> {
         self.finish_object(id, msgs, &ds.attrs)
     }
 
-    /// Write a source's values contiguously, a slab of whole rows at a time; the address.
+    /// Write the values of a source contiguously, a slab of whole rows at a time, and returns the
+    /// address.
     fn contiguous_from(
         &mut self,
         src: &dyn Source,
@@ -1513,7 +1536,7 @@ impl Plan<'_> {
         self.finish_object(id, msgs, &g.attrs)
     }
 
-    /// Add attributes, assemble the object header, and record it.
+    /// Add the attributes, assembles the object header and records it.
     fn finish_object(
         &mut self,
         id: usize,
@@ -1573,11 +1596,14 @@ impl Plan<'_> {
         Ok(())
     }
 
-    /// Dense attribute storage: a fractal heap with HDF5's parameters for attributes, the
-    /// messages in it as huge objects (each in a block of its own, found through a v2 B-tree
-    /// of type 1 by heap ID), and a v2 B-tree (type 8) indexing them by name hash. The heap has
-    /// no managed blocks yet, so a library adding attributes later starts them as it would.
-    /// Returns the blocks of the heap header and the name index header.
+    /// Build dense attribute storage.
+    /// The storage is a fractal heap with the parameters that HDF5 uses for attributes, which holds
+    /// the messages as huge objects.
+    /// Each huge object is in a block of its own, found through a v2 B-tree of type 1 by heap ID.
+    /// A v2 B-tree of type 8 indexes the messages by name hash.
+    /// The heap has no managed blocks, so a library that adds attributes later starts them as it
+    /// would in a new heap.
+    /// Returns the blocks of the heap header and of the name index header.
     fn dense_attributes(
         &mut self,
         attrs: Vec<(u16, &str, Bytes)>,
@@ -1651,9 +1677,11 @@ impl Plan<'_> {
         Ok((heap, index))
     }
 
-    /// A v2 B-tree of one leaf (`leaf`: its signature, version, type and records, without the
-    /// checksum), its node size the larger of HDF5's 512 bytes and what the leaf needs (a
-    /// reader takes the size from the header). Returns the block of the header.
+    /// Build a v2 B-tree of one leaf, where `leaf` holds its signature, version, type and records,
+    /// without the checksum.
+    /// The node size is the larger of 512 bytes, the HDF5 default, and the size that the leaf
+    /// requires; a reader takes the size from the header.
+    /// Returns the block of the header.
     fn btree2(
         &mut self,
         mut leaf: Bytes,
@@ -1723,7 +1751,7 @@ fn is_float(d: &Array) -> bool {
     matches!(d, Array::F32(_) | Array::F64(_))
 }
 
-/// Whether chunks go through a filter pipeline.
+/// Whether the chunks pass through a filter pipeline.
 fn filtered(ds: &WDataset) -> bool {
     ds.deflate.is_some() || ds.shuffle || ds.compression.is_some() || ds.fletcher32
 }
@@ -1738,7 +1766,7 @@ fn esize_of(d: &Array) -> usize {
     }
 }
 
-/// Serialise a tree as an HDF5 file in memory.
+/// Serialize a tree as an HDF5 file in memory.
 ///
 /// # Errors
 /// As for [`write_to`].
@@ -1748,15 +1776,15 @@ pub fn write_file(root: &WGroup) -> Result<Vec<u8>, Error> {
     Ok(out.into_inner())
 }
 
-/// Write a tree as an HDF5 file to `out` (a file, typically). Values are written as they
-/// are produced, read from [`WDataset::source`]s slice by slice, so datasets larger than
-/// memory can be written; object headers, B-trees and heaps follow the data, and the
-/// superblock is written last.
+/// Write a tree as an HDF5 file to `out`, which is typically a file.
+/// Values are written as they are produced, read slice by slice from the [`WDataset::source`] of
+/// each dataset, so datasets larger than memory can be written.
+/// Object headers, B-trees and heaps follow the data, and the superblock is written last.
 ///
 /// # Errors
-/// [`Error::Unsupported`] for element types or features the writer does not handle;
-/// [`Error::Invalid`] for sizes beyond the format's limits, dangling references, source
-/// read errors, or write errors.
+/// [`Error::Unsupported`] for element types or features that the writer does not handle, and
+/// [`Error::Invalid`] for sizes beyond the limits of the format, dangling references, errors of
+/// reading a source, or errors of writing.
 pub fn write_to(root: &WGroup, out: &mut (impl Write + Seek)) -> Result<(), Error> {
     let mut plan = Plan {
         paths: HashMap::new(),
@@ -1915,8 +1943,8 @@ pub fn write_to(root: &WGroup, out: &mut (impl Write + Seek)) -> Result<(), Erro
     Ok(())
 }
 
-/// Copy a box of extent `count` starting at `src_start` in `src` (row-major, shape
-/// `src_shape`) to the start of `dst` (row-major, shape `dst_shape`), a row at a time.
+/// Copy a box of extent `count`, starting at `src_start` in `src` (row-major, shape `src_shape`),
+/// to the start of `dst` (row-major, shape `dst_shape`), one row at a time.
 fn copy_rows(
     src: &[u8],
     src_shape: &[usize],
@@ -1981,7 +2009,6 @@ fn blosc(ds: &WDataset) -> bool {
     matches!(ds.compression, Some(Compression::Blosc { .. }))
 }
 
-/// Blosc's code for a codec inside its frames.
 /// Encode one chunk with a plugin codec.
 fn compress(c: Compression, data: &[u8], esize: usize) -> Result<Vec<u8>, Error> {
     match c {
@@ -2002,7 +2029,7 @@ fn compress(c: Compression, data: &[u8], esize: usize) -> Result<Vec<u8>, Error>
     }
 }
 
-/// The filter id and client values that describe a codec, as the HDF5 plugins write them.
+/// The filter ID and client values that describe a codec, as the HDF5 plugins write them.
 fn filter_params(
     c: Compression,
     esize: usize,

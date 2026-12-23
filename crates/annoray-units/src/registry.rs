@@ -1,5 +1,5 @@
-//! The unit and prefix registry, built once from the generated UDUNITS table, and the units an
-//! application adds at run time ([`define_unit`]).
+//! The unit and prefix registry, built once from the generated UDUNITS table, and the units
+//! that an application adds at run time ([`define_unit`]).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +15,7 @@ use crate::{BaseDim, Scale, Unit, UnitError};
 pub(crate) enum Def {
     /// A base unit.
     Base(BaseDim),
-    /// Exactly π.
+    /// The constant π, exactly.
     Pi,
     /// A UDUNITS expression in terms of other units.
     Expr(&'static str),
@@ -24,9 +24,9 @@ pub(crate) enum Def {
 /// A unit from the UDUNITS database.
 pub(crate) struct UnitEntry {
     pub(crate) def: Def,
-    /// Singular and plural names (case-insensitive).
+    /// The singular and plural names, which are case-insensitive.
     pub(crate) names: &'static [&'static str],
-    /// Symbols (case-sensitive).
+    /// The symbols, which are case-sensitive.
     pub(crate) symbols: &'static [&'static str],
 }
 
@@ -43,20 +43,21 @@ pub(crate) struct Registry {
     names: HashMap<String, Unit>,
     symbol_prefixes: Vec<(&'static str, Scale)>,
     name_prefixes: Vec<(&'static str, Scale)>,
-    /// Entries whose definitions could not be evaluated (kept for diagnostics and tests).
+    /// The entries whose definitions could not be evaluated, kept for diagnostics and tests.
     pub(crate) failures: Vec<(&'static str, UnitError)>,
 }
 
-/// Units defined at run time, by the exact spelling (they behave as symbols).
+/// The units defined at run time, keyed by their exact spelling, so that they behave as symbols.
 type Custom = HashMap<String, Unit>;
 
 static CUSTOM: RwLock<Option<Custom>> = RwLock::new(None);
-/// Whether [`CUSTOM`] has entries: most programs never define a unit, and do not take the lock.
+/// Whether [`CUSTOM`] has entries.
+/// Most programs never define a unit, and then do not take the lock.
 static ANY_CUSTOM: AtomicBool = AtomicBool::new(false);
 
 impl Registry {
-    /// Resolve an identifier: exact symbol, then name (case-insensitive), then a unit defined
-    /// at run time, then prefix + unit.
+    /// Resolve an identifier as an exact symbol, then as a case-insensitive name, then as a
+    /// unit defined at run time, and then as a prefix followed by a unit.
     pub(crate) fn lookup(&self, id: &str) -> Option<Unit> {
         if ANY_CUSTOM.load(Ordering::Acquire) {
             let custom = CUSTOM.read().unwrap_or_else(PoisonError::into_inner);
@@ -181,8 +182,9 @@ pub(crate) struct Entry {
     pub(crate) symbols: Vec<&'static str>,
 }
 
-/// The UDUNITS units with [`AMENDMENTS`] applied, then [`EXTRA_UNITS`]. A symbol or name an
-/// amendment or extra unit gives is taken from whichever other unit had it.
+/// Return the UDUNITS units with [`AMENDMENTS`] applied, followed by [`EXTRA_UNITS`].
+/// A symbol or name that an amendment or an extra unit gives is taken from whichever other unit
+/// had it.
 pub(crate) fn entries() -> Vec<Entry> {
     let lower = |s: &str| s.to_lowercase();
     let claimed_symbols: Vec<&str> = AMENDMENTS
@@ -238,19 +240,22 @@ pub(crate) fn entries() -> Vec<Entry> {
     out
 }
 
-/// The process-wide registry.
+/// Return the process-wide registry.
 pub(crate) fn registry() -> &'static Registry {
     static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(Registry::build)
 }
 
-/// Add a unit to this process's registry: `define_unit("SFU", "1e-22 W m-2 Hz-1")`. It parses from
-/// then on, by that exact spelling and with SI prefix symbols (`kSFU`), and files that name it
-/// read and write it as written. Returns the unit.
+/// Add a unit to the registry of this process, such as
+/// `define_unit("SFU", "1e-22 W m-2 Hz-1")`.
+/// The unit parses from then on, by that exact spelling and with SI prefix symbols (`kSFU`).
+/// Files that name the unit read and write it as written.
+/// The function returns the unit.
 ///
-/// Definitions are never removed, so a unit once parsed keeps its meaning; defining a name
-/// again with an equal unit does nothing. Each compiled copy of this crate has its own registry
-/// (two Python extension modules that both link it define their units separately).
+/// Definitions are never removed, so a unit once parsed keeps its meaning.
+/// Defining a name again with an equal unit has no effect.
+/// Each compiled copy of this crate has its own registry, so two Python extension modules that
+/// both link it define their units separately.
 ///
 /// ```
 /// use annoray_units::{Unit, define_unit};
@@ -263,9 +268,10 @@ pub(crate) fn registry() -> &'static Registry {
 /// ```
 ///
 /// # Errors
-/// [`UnitError::Parse`] for a `name` that would not read back as one unit name (`m2` is `m`
-/// squared), or a `definition` that does not parse; [`UnitError::Redefined`] for a name that
-/// already means another unit, with or without a prefix.
+/// Returns [`UnitError::Parse`] for a `name` that would not read back as one unit name (`m2`
+/// is `m` squared), or for a `definition` that does not parse.
+/// Returns [`UnitError::Redefined`] for a name that already means another unit, with or
+/// without a prefix.
 pub fn define_unit(name: &str, definition: &str) -> Result<Unit, UnitError> {
     if !crate::parse::is_unit_name(name) {
         return Err(UnitError::Parse {

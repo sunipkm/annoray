@@ -1,11 +1,11 @@
-//! Dimensions as types, for [`Quantity`](crate::Quantity): checked by the compiler.
+//! Dimensions as types for [`Quantity`](crate::Quantity), checked by the compiler.
 //!
 //! A dimension is the exponents of the eight base quantities (the seven SI ones and angle),
-//! held at the type level: [`Dim<M, L, T, I, Θ, N, J, A>`](Dim). Multiplying, dividing and
-//! raising quantities computes the result's dimension as a type, so `Length / Time` *is*
-//! [`Velocity`], whoever writes it and whatever they call it. Named dimensions are type
-//! aliases, declared with [`dimension!`](crate::dimension): compose your own from the ones
-//! here (or from each other), in any crate.
+//! held at the type level: [`Dim<M, L, T, I, Θ, N, J, A>`](Dim).
+//! Multiplying, dividing and raising quantities computes the dimension of the result as a
+//! type, so `Length / Time` *is* [`Velocity`], whoever writes it and whatever name it is given.
+//! Named dimensions are type aliases, declared with [`dimension!`](crate::dimension).
+//! Any crate can compose its own named dimensions from the ones here, or from each other.
 //!
 //! ```
 //! use annoray_units::Quantity;
@@ -28,9 +28,9 @@
 //! # Ok::<(), annoray_units::UnitError>(())
 //! ```
 //!
-//! Units still matter at run time: `Quantity<Length>` holds `km` or `m`, and mixing
-//! scales or using absolute temperatures where they make no sense is a [`UnitError`]
-//! (as for arrays).
+//! Units still matter at run time: `Quantity<Length>` holds `km` or `m`.
+//! Mixing scales, or using absolute temperatures where they have no meaning, is a
+//! [`UnitError`], as it is for arrays.
 //!
 //! [`UnitError`]: crate::UnitError
 
@@ -45,13 +45,13 @@ use crate::Dimension;
 pub use typenum as __typenum;
 
 /// A dimension as a type: the exponents of mass, length, time, current, temperature, amount
-/// of substance, luminous intensity and angle (type-level integers). Use the aliases
-/// ([`Length`], [`Velocity`], …) or [`dimension!`](crate::dimension) rather than writing
-/// these out.
+/// of substance, luminous intensity and angle, as type-level integers.
+/// The aliases ([`Length`], [`Velocity`], …) and [`dimension!`](crate::dimension) are
+/// preferred to writing these types out.
 pub struct Dim<M, L, T, I, Th, N, J, A>(Exponents<M, L, T, I, Th, N, J, A>);
 
-/// The phantom of [`Dim`]: a function pointer, so `Dim` is `Copy`, `Send` and `Sync` whatever
-/// the exponent types.
+/// The phantom of [`Dim`], a function pointer, so that `Dim` is `Copy`, `Send` and `Sync`
+/// whatever the exponent types are.
 type Exponents<M, L, T, I, Th, N, J, A> = PhantomData<fn() -> (M, L, T, I, Th, N, J, A)>;
 
 impl<M, L, T, I, Th, N, J, A> Clone for Dim<M, L, T, I, Th, N, J, A> {
@@ -126,7 +126,7 @@ macro_rules! dim_op {
 dim_op!(Mul mul Add);
 dim_op!(Div div Sub);
 
-/// A dimension to an integer power `P` (a type-level integer).
+/// A dimension to an integer power `P`, which is a type-level integer.
 pub trait DimPow<P> {
     /// The resulting dimension.
     type Output;
@@ -159,13 +159,14 @@ where
 pub type Prod<A, B> = <A as Mul<B>>::Output;
 /// The dimension of a quotient.
 pub type Quot<A, B> = <A as Div<B>>::Output;
-/// A dimension to the power `P` (a type-level integer such as `typenum::P3`).
+/// A dimension to the power `P`, a type-level integer such as `typenum::P3`.
 pub type Pow<A, P> = <A as DimPow<P>>::Output;
 
-/// Declare named dimensions composed of others: `pub Velocity = Length / Time;`,
-/// `pub Jerk = Length / Time^3;`, `pub Momentum = Mass * Velocity;`. Each becomes a type
-/// alias of the computed [`Dim`], so names that describe the same exponents are the same
-/// type (`Speed` and `Velocity` interchange). Powers are integers from -9 to 9.
+/// Declares named dimensions composed of others, such as `pub Velocity = Length / Time;`,
+/// `pub Jerk = Length / Time^3;` and `pub Momentum = Mass * Velocity;`.
+/// Each becomes a type alias of the computed [`Dim`], so names that describe the same exponents
+/// are the same type, and `Speed` and `Velocity` interchange.
+/// Powers are integers from -9 to 9.
 #[macro_export]
 macro_rules! dimension {
     () => {};
@@ -231,7 +232,7 @@ macro_rules! dimension {
 
 // ----- the base quantities -----
 
-/// No dimension (pure numbers, ratios).
+/// The dimension of pure numbers and ratios.
 pub type Dimensionless = Dim<Z0, Z0, Z0, Z0, Z0, Z0, Z0, Z0>;
 /// Mass (kg).
 pub type Mass = Dim<P1, Z0, Z0, Z0, Z0, Z0, Z0, Z0>;
@@ -247,7 +248,7 @@ pub type Temperature = Dim<Z0, Z0, Z0, Z0, P1, Z0, Z0, Z0>;
 pub type Amount = Dim<Z0, Z0, Z0, Z0, Z0, P1, Z0, Z0>;
 /// Luminous intensity (cd).
 pub type Luminosity = Dim<Z0, Z0, Z0, Z0, Z0, Z0, P1, Z0>;
-/// Plane angle (rad): a dimension of its own here, as in whippyunits.
+/// Plane angle (rad), a dimension of its own, as in whippyunits.
 pub type Angle = Dim<Z0, Z0, Z0, Z0, Z0, Z0, Z0, P1>;
 
 /// Frequency (s-1).
@@ -268,7 +269,7 @@ crate::dimension! {
     pub Force = Mass * Acceleration;
     /// Momentum (kg m s-1).
     pub Momentum = Mass * Velocity;
-    /// Energy, work and heat (J = N m). Torque has the same dimension.
+    /// Energy, work and heat (J = N m), which torque shares as a dimension.
     pub Energy = Force * Length;
     /// Power (W = J s-1).
     pub Power = Energy / Time;

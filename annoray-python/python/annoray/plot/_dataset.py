@@ -1,6 +1,8 @@
-"""Plots of a Dataset's variables against each other: ``scatter``, ``quiver``,
-``streamplot`` (as ``xarray.Dataset.plot``). Variables and coordinates are broadcast against
-each other by dimension name; ``row``/``col`` facet into a :class:`FacetGrid`."""
+"""Plots of the variables of a Dataset against each other, as ``xarray.Dataset.plot`` draws.
+
+The plots are ``scatter``, ``quiver`` and ``streamplot``.
+Variables and coordinates are broadcast against each other by dimension name.
+``row`` and ``col`` facet into a :class:`FacetGrid`."""
 
 from __future__ import annotations
 
@@ -19,8 +21,9 @@ if TYPE_CHECKING:
 
 
 def _arrays(ds: Dataset, names: Sequence[str], dims: Sequence[str] | None = None) -> list:
-    """The named variables/coordinates broadcast to their union of dimensions (in order of
-    first appearance, or ``dims``)."""
+    """Return the named variables and coordinates broadcast to their union of dimensions.
+
+    The dimensions are in order of first appearance, or in the order of ``dims``."""
     arrays: list[DataArray] = [u.coord(ds, n) for n in names]
     if dims is None:
         dims = list(dict.fromkeys(d for a in arrays for d in a.dims))
@@ -82,8 +85,10 @@ def scatter(
     ylim: Any = None,
     **kwargs: Any,
 ) -> Any:
-    """Scatter of variable ``y`` against ``x``, coloured by ``hue`` and sized by
-    ``markersize`` (variables or coordinates)."""
+    """Draw a scatter plot of the variable ``y`` against ``x``.
+
+    The points are coloured by ``hue`` and sized by ``markersize``, which are variables or
+    coordinates."""
     _check(ds, x=x, y=y, hue=hue, markersize=markersize)
     if row or col:
         kw = dict(kwargs, figsize=figsize, size=size, aspect=aspect, ax=ax)
@@ -279,8 +284,9 @@ def quiver(
     cbar_ax: Axes | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Arrows ``(u, v)`` at ``(x, y)`` (:meth:`matplotlib.axes.Axes.quiver`), coloured by
-    ``hue``, with a quiver key in the units of ``u``."""
+    """Draw arrows ``(u, v)`` at ``(x, y)`` (:meth:`matplotlib.axes.Axes.quiver`).
+
+    The arrows are coloured by ``hue``, and a quiver key is drawn in the units of ``u``."""
     return _vector_plot(
         "quiver",
         ds,
@@ -323,8 +329,10 @@ def streamplot(
     cbar_ax: Axes | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Streamlines of ``(u, v)`` over the ``(x, y)`` grid
-    (:meth:`matplotlib.axes.Axes.streamplot`), coloured by ``hue``."""
+    """Draw streamlines of ``(u, v)`` over the ``(x, y)`` grid.
+
+    The plot uses :meth:`matplotlib.axes.Axes.streamplot`, and the lines are coloured by
+    ``hue``."""
     return _vector_plot(
         "streamplot",
         ds,

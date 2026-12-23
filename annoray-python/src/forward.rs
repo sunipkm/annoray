@@ -1,5 +1,6 @@
-//! Methods implemented in Python and exposed here: pandas and dict conversions
-//! (`annoray._pandas`) and compositions of native operations (`annoray._methods`).
+//! Exposes methods implemented in Python on the native classes.
+//! The pandas and dict conversions are in `annoray._pandas`.
+//! The compositions of native operations are in `annoray._methods`.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple, PyType};
@@ -7,7 +8,7 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 use crate::native::{PyDataArray, PyDataset, PyGroupBy};
 use crate::tree::PyDataTree;
 
-/// `<module>.<func>(*first, *args, **kwargs)`.
+/// Call `<module>.<func>(*first, *args, **kwargs)`.
 fn forward<'py>(
     py: Python<'py>,
     module: &str,
@@ -64,42 +65,48 @@ macro_rules! constructors {
 }
 
 forwarders!(PyDataArray, "annoray._pandas":
-    /// A pandas object: a scalar array for 0-d, a Series for 1-D, a DataFrame for 2-D
-    /// (units in `.attrs["units"]`).
+    /// Converts the array into a pandas object.
+    /// A 0-D array becomes a scalar array, a 1-D array a Series, and a 2-D array a DataFrame.
+    /// The unit is stored in `.attrs["units"]`.
     to_pandas => "da_to_pandas",
-    /// A Series indexed by the dimensions (a MultiIndex for several).
+    /// Converts the array into a Series indexed by the dimensions, with a MultiIndex for several.
     to_series => "da_to_series",
-    /// A DataFrame indexed by the dimensions, with the data and non-index coordinates as
-    /// columns (`name=` for an unnamed array, `dim_order=`).
+    /// Converts the array into a DataFrame indexed by the dimensions.
+    /// The data and the non-index coordinates are the columns.
+    /// `name=` names an unnamed array, and `dim_order=` orders the dimensions.
     to_dataframe => "da_to_dataframe",
-    /// A dict of plain Python data (`data="list"`, `"array"`, or `False` for dtype and
-    /// shape only); the unit is the `"units"` attribute.
+    /// Converts the array into a dict of plain Python data.
+    /// `data` is `"list"`, `"array"`, or `False` for the dtype and shape only.
+    /// The unit is the `"units"` attribute.
     to_dict => "da_to_dict",
 );
 
 forwarders!(PyDataset, "annoray._pandas":
-    /// A DataFrame indexed by the dimensions, with every variable broadcast to them as a
-    /// column (non-index coordinates included; units in `.attrs["units"]`).
+    /// Converts the dataset into a DataFrame indexed by the dimensions.
+    /// Every variable, non-index coordinates included, is broadcast to them as a column.
+    /// Units are stored in `.attrs["units"]`.
     to_dataframe => "ds_to_dataframe",
-    /// A DataFrame for a one-dimensional dataset (a Series for a 0-d one).
+    /// Converts a one-dimensional dataset into a DataFrame, or a 0-D dataset into a Series.
     to_pandas => "ds_to_pandas",
-    /// A dict of plain Python data; see `DataArray.to_dict`.
+    /// Converts the dataset into a dict of plain Python data; see `DataArray.to_dict`.
     to_dict => "ds_to_dict",
 );
 
 constructors!(PyDataArray:
-    /// A DataArray from a pandas Series (a MultiIndex becomes several dimensions, filled
-    /// with NaN where combinations are missing); units from `.attrs["units"]`.
+    /// Creates a `DataArray` from a pandas Series.
+    /// A MultiIndex becomes several dimensions, filled with NaN where combinations are missing.
+    /// Units are taken from `.attrs["units"]`.
     from_series => "da_from_series",
-    /// A DataArray from a dict as `to_dict` makes (or xarray's).
+    /// Creates a `DataArray` from a dict as `to_dict` or xarray makes it.
     from_dict => "da_from_dict",
 );
 
 constructors!(PyDataset:
-    /// A Dataset from a pandas DataFrame: the index becomes the dimensions, columns the
-    /// variables; units from `.attrs["units"]`.
+    /// Creates a `Dataset` from a pandas DataFrame.
+    /// The index becomes the dimensions, and the columns become the variables.
+    /// Units are taken from `.attrs["units"]`.
     from_dataframe => "ds_from_dataframe",
-    /// A Dataset from a dict as `to_dict` makes (or xarray's).
+    /// Creates a `Dataset` from a dict as `to_dict` or xarray makes it.
     from_dict => "ds_from_dict",
 );
 
@@ -123,119 +130,133 @@ macro_rules! getters {
 }
 
 forwarders!(PyDataArray, "annoray._methods":
-    /// A copy with the values at positions replaced: `da.put(value, time=3)`,
-    /// `da.put(q, {"x": [0, 2], "y": slice(1, None)})` (keys as for `isel`). The original
-    /// is unchanged (annoray's values are immutable). `value` is a DataArray (broadcast by
-    /// dimension name; its dimension coordinates must match the selection's), a number or
-    /// quantity, or an array shaped like the selection. It is converted into the array's
-    /// unit (a bare number only as 0 or NaN beside a unit); the element type never changes
-    /// (an integer array takes only exact integers that fit). A position may not repeat.
+    /// Returns a copy with the values at positions replaced: `da.put(value, time=3)`.
+    /// Another example is `da.put(q, {"x": [0, 2], "y": slice(1, None)})`; keys are as for `isel`.
+    /// The original is unchanged, because the values of annoray are immutable.
+    /// `value` is a `DataArray`, a number, a quantity, or an array shaped like the selection.
+    /// A `DataArray` is broadcast by dimension name.
+    /// Its dimension coordinates must match those of the selection.
+    /// The value is converted into the unit of the array.
+    /// Beside a unit, a bare number is accepted only as NaN.
+    /// A bare 0 is also accepted in a ratio-scale or logarithmic unit.
+    /// The element type never changes, so an integer array accepts only exact integers that fit.
+    /// A position may not repeat.
     put => "da_put",
-    /// `put` with labels (keys as for `sel`, with `method=` and `tolerance=`):
-    /// `da.put_sel(Quantity(0, "degC"), time="2001-07-01")`.
+    /// Applies `put` with labels: `da.put_sel(Quantity(0, "degC"), time="2001-07-01")`.
+    /// Keys are as for `sel`, with `method=` and `tolerance=`.
     put_sel => "da_put_sel",
-    /// The first `n` positions along each dimension (5 by default): `da.head(x=2)`.
+    /// Returns the first `n` positions along each dimension, 5 by default: `da.head(x=2)`.
     head => "head",
-    /// The last `n` positions along each dimension (5 by default).
+    /// Returns the last `n` positions along each dimension, 5 by default.
     tail => "tail",
-    /// Every `n`-th position along each dimension.
+    /// Returns every `n`-th position along each dimension.
     thin => "thin",
-    /// Drop positions: `da.drop_isel(x=[0, 2])`.
+    /// Drops positions: `da.drop_isel(x=[0, 2])`.
     drop_isel => "drop_isel",
-    /// Non-index coordinates as data variables of a dataset (or dropped, `drop=True`).
+    /// Turns non-index coordinates into data variables of a dataset.
+    /// With `drop=True`, they are dropped instead.
     reset_coords => "reset_coords",
-    /// A one-variable dataset (`name=`), or one variable per label of `dim`.
+    /// Converts the array into a dataset of one variable (`name=`), or of one per label of `dim`.
     to_dataset => "da_to_dataset",
-    /// Interpolated onto another object's dimension coordinates.
+    /// Interpolates onto the dimension coordinates of another object.
     interp_like => "interp_like",
-    /// Reindexed onto another object's dimension coordinates.
+    /// Reindexes onto the dimension coordinates of another object.
     reindex_like => "reindex_like",
-    /// Gaps (and missing labels) filled from `other` (outer join; units converted).
+    /// Fills gaps and missing labels from `other`, with an outer join.
+    /// Units are converted.
     combine_first => "combine_first",
-    /// Missing values replaced: a number (only 0 beside a unit), a quantity, or an array.
+    /// Replaces missing values with a number, a quantity or an array.
+    /// Beside a unit, only the number 0 is accepted.
     fillna => "fillna",
-    /// Pad along dimensions with numpy's modes: `da.pad(x=(1, 2), mode="edge")`.
+    /// Pads along dimensions with the modes of NumPy: `da.pad(x=(1, 2), mode="edge")`.
     pad => "pad",
-    /// Ranks along a dimension (ties averaged, NaN kept); unitless.
+    /// Ranks the values along a dimension, with ties averaged and NaN kept.
+    /// The result has no unit.
     rank => "rank",
-    /// Cumulative reductions: `da.cumulative("t").mean()`.
+    /// Creates cumulative reductions: `da.cumulative("t").mean()`.
     cumulative => "cumulative",
-    /// `func(values, axis=…)` over dimensions; the unit is kept unless `output_units=`.
+    /// Applies `func(values, axis=…)` over dimensions.
+    /// The unit is kept unless `output_units=` is given.
     reduce => "reduce",
-    /// The pandas index of a dimension.
+    /// Returns the pandas index of a dimension.
     get_index => "get_index",
-    /// No-op without dask: returns the array (files are read lazily anyway).
+    /// Has no effect without dask, and returns the array.
+    /// Files are read lazily regardless.
     chunk => "chunk",
-    /// No-op without dask.
+    /// Has no effect without dask, and returns the object.
     persist => "persist",
-    /// Write as a one-variable netCDF file.
+    /// Writes the array as a one-variable netCDF file.
     to_netcdf => "da_to_netcdf",
-    /// Write as a one-variable Zarr store.
+    /// Writes the array as a one-variable Zarr store.
     to_zarr => "da_to_zarr",
-    /// `func(self, *args, **kwargs)`: one block without dask.
+    /// Calls `func(self, *args, **kwargs)` on one block, as there is no dask.
     map_blocks => "map_blocks",
 );
 
 forwarders!(PyDataset, "annoray._methods":
-    /// The first `n` positions along each dimension (5 by default).
+    /// Returns the first `n` positions along each dimension, 5 by default.
     head => "head",
-    /// The last `n` positions along each dimension (5 by default).
+    /// Returns the last `n` positions along each dimension, 5 by default.
     tail => "tail",
-    /// Every `n`-th position along each dimension.
+    /// Returns every `n`-th position along each dimension.
     thin => "thin",
-    /// Drop positions: `ds.drop_isel(x=[0, 2])`.
+    /// Drops positions: `ds.drop_isel(x=[0, 2])`.
     drop_isel => "drop_isel",
-    /// Drop every variable along the named dimensions.
+    /// Drops every variable along the named dimensions.
     drop_dims => "drop_dims",
-    /// Non-index coordinates as data variables (or dropped, `drop=True`).
+    /// Turns non-index coordinates into data variables.
+    /// With `drop=True`, they are dropped instead.
     reset_coords => "reset_coords",
-    /// The data variables whose attributes match: `ds.filter_by_attrs(units="m")`.
+    /// Selects the data variables whose attributes match: `ds.filter_by_attrs(units="m")`.
     filter_by_attrs => "filter_by_attrs",
-    /// The data variables stacked along a new dimension `"variable"`.
+    /// Stacks the data variables along a new dimension `"variable"`.
     to_dataarray => "to_dataarray",
-    /// Same as `to_dataarray`.
+    /// Behaves as `to_dataarray`.
     to_array => "to_dataarray",
-    /// Interpolated onto another object's dimension coordinates.
+    /// Interpolates onto the dimension coordinates of another object.
     interp_like => "interp_like",
-    /// Reindexed onto another object's dimension coordinates.
+    /// Reindexes onto the dimension coordinates of another object.
     reindex_like => "reindex_like",
-    /// Gaps filled from `other` variable by variable (outer join).
+    /// Fills gaps from `other` variable by variable, with an outer join.
     combine_first => "combine_first",
-    /// Missing values replaced: a number, a quantity, or per variable (a Dataset or dict).
+    /// Replaces missing values with a number, a quantity, or values per variable.
+    /// Values per variable are given as a `Dataset` or a dict.
     fillna => "fillna",
-    /// Pad along dimensions (every variable and coordinate).
+    /// Pads along dimensions, in every variable and coordinate.
     pad => "pad",
-    /// Ranks along a dimension, for the variables that have it.
+    /// Ranks the values along a dimension, in the variables that have it.
     rank => "rank",
-    /// `func(values, axis=…)` over dimensions, variable by variable.
+    /// Applies `func(values, axis=…)` over dimensions, variable by variable.
     reduce => "reduce",
-    /// The pandas index of a dimension.
+    /// Returns the pandas index of a dimension.
     get_index => "get_index",
-    /// No-op without dask.
+    /// Has no effect without dask, and returns the object.
     chunk => "chunk",
-    /// No-op without dask.
+    /// Has no effect without dask, and returns the object.
     persist => "persist",
-    /// `func(self, *args, **kwargs)`: one block without dask.
+    /// Calls `func(self, *args, **kwargs)` on one block, as there is no dask.
     map_blocks => "map_blocks",
 );
 
 getters!(PyDataArray:
-    /// Bytes of the data (not read for lazy data).
+    /// Returns the size of the data in bytes.
+    /// Lazy data is not read.
     nbytes => "nbytes",
-    /// Dimension → pandas index, for dimensions with a coordinate.
+    /// Maps each dimension with a coordinate to its pandas index.
     indexes => "indexes",
 );
 
 getters!(PyDataset:
-    /// Bytes of all variables (not read for lazy data).
+    /// Returns the size of all variables in bytes.
+    /// Lazy data is not read.
     nbytes => "nbytes",
-    /// Dimension → pandas index, for dimensions with a coordinate.
+    /// Maps each dimension with a coordinate to its pandas index.
     indexes => "indexes",
 );
 
 #[pymethods]
 impl PyDataArray {
-    /// `None`: annoray does not use dask.
+    /// `None`, because annoray does not use dask.
     #[getter]
     fn chunks(&self) -> Option<()> {
         None
@@ -244,7 +265,7 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// `{}`: annoray does not use dask.
+    /// `{}`, because annoray does not use dask.
     #[getter]
     fn chunks<'py>(&self, py: Python<'py>) -> Bound<'py, PyDict> {
         PyDict::new(py)
@@ -253,7 +274,7 @@ impl PyDataset {
 
 #[pymethods]
 impl PyDataArray {
-    /// Vectorised string methods on text data: `da.str.upper()`, `da.str.contains("x")`, ….
+    /// The vectorized string methods of text data: `da.str.upper()`, `da.str.contains("x")`.
     #[getter]
     fn str<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         slf.py()
@@ -264,51 +285,55 @@ impl PyDataArray {
 }
 
 forwarders!(PyDataArray, "annoray._query":
-    /// Positions along dimensions where boolean expressions hold:
-    /// `da.query(x="x > 2")` (units-aware; `Q(value, unit)` for quantities).
+    /// Selects the positions along dimensions where boolean expressions hold.
+    /// An example is `da.query(x="x > 2")`.
+    /// The expressions are unit-aware, and `Q(value, unit)` writes a quantity.
     query => "query",
 );
 
 forwarders!(PyDataset, "annoray._query":
-    /// Positions along dimensions where boolean expressions over variables hold:
-    /// `ds.query(x="a > 2 & lab == 'q'")` (units-aware; `Q(value, unit)` for quantities).
+    /// Selects the positions along dimensions where boolean expressions over variables hold.
+    /// An example is `ds.query(x="a > 2 & lab == 'q'")`.
+    /// The expressions are unit-aware, and `Q(value, unit)` writes a quantity.
     query => "query",
 );
 
 forwarders!(PyDataArray, "annoray._methods":
-    /// Positions that sort the values along a numpy axis (NaN last); no unit.
+    /// Returns the positions that sort the values along a NumPy axis, with NaN last.
+    /// The result has no unit.
     argsort => "argsort",
 );
 
 macro_rules! common_extras {
     ($ty:ident) => {
         forwarders!($ty, "annoray._methods":
-            /// Pickled as a plain-data state (values, units, attributes, encoding); lazy
-            /// data is read.
+            /// Pickles the object as a plain-data state: values, units, attributes and encoding.
+            /// Lazy data is read.
             __reduce__ => "reduce_pickle",
-            /// A copy sharing the data, with attributes of its own.
+            /// Returns a copy that shares the data, with attributes of its own.
             __copy__ => "shallow_copy",
-            /// A copy with data of its own.
+            /// Returns a copy with data of its own.
             __deepcopy__ => "deepcopy",
-            /// No-op: a file is released when the data read from it is dropped.
+            /// Has no effect.
+            /// A file is released when the data read from it is dropped.
             close => "close",
             __enter__ => "enter",
             __exit__ => "exit_",
-            /// The text repr, for notebooks.
+            /// Returns the text representation, for notebooks.
             _repr_html_ => "repr_html",
         );
         getters!($ty:
-            /// The real part (of real data: the data itself).
+            /// Returns the real part, which for real data is the data itself.
             real => "real",
-            /// The imaginary part (of real data: zeros).
+            /// Returns the imaginary part, which for real data is zeros.
             imag => "imag",
-            /// Dimension → pandas index, as `indexes`.
+            /// Maps each dimension to its pandas index, as `indexes` does.
             xindexes => "indexes",
         );
         forwarders!($ty, "annoray._methods":
-            /// The complex conjugate (of real data: the data itself).
+            /// Returns the complex conjugate, which for real data is the data itself.
             conj => "conj",
-            /// The complex conjugate (of real data: the data itself).
+            /// Returns the complex conjugate, which for real data is the data itself.
             conjugate => "conj",
         );
     };
@@ -318,40 +343,45 @@ common_extras!(PyDataArray);
 common_extras!(PyDataset);
 
 forwarders!(PyDataset, "annoray._methods":
-    /// A netCDF CDL-like summary, written to `buf` (standard output by default).
+    /// Writes a summary like netCDF CDL to `buf`, which defaults to standard output.
     info => "info",
 );
 
 getters!(PyDataset:
-    /// Every variable (data variables and coordinates), by name.
+    /// Maps the name of every variable, data variables and coordinates, to the variable.
     variables => "variables",
 );
 
 forwarders!(PyGroupBy, "annoray._methods":
-    /// `func(values, axis=…)` over each group (the grouped dimension by default).
+    /// Applies `func(values, axis=…)` over each group.
+    /// The reduction runs over the grouped dimension by default.
     reduce => "groupby_reduce",
-    /// Quantiles of each group (over the grouped dimension by default).
+    /// Computes the quantiles of each group.
+    /// The quantiles run over the grouped dimension by default.
     quantile => "groupby_quantile",
 );
 
 forwarders!(PyDataArray, "annoray._methods":
-    /// Drop positions whose label repeats (`keep="first"`, `"last"` or `False`).
+    /// Drops positions whose label repeats.
+    /// `keep` is `"first"`, `"last"` or `False`.
     drop_duplicates => "drop_duplicates",
 );
 
 forwarders!(PyDataset, "annoray._methods":
-    /// Drop positions whose label repeats (`keep="first"`, `"last"` or `False`).
+    /// Drops positions whose label repeats.
+    /// `keep` is `"first"`, `"last"` or `False`.
     drop_duplicates => "drop_duplicates",
 );
 
 macro_rules! index_methods {
     ($ty:ident) => {
         forwarders!($ty, "annoray._methods":
-            /// Make a coordinate the index of a dimension: `ds.set_index(x="lab")`.
+            /// Makes a coordinate the index of a dimension: `ds.set_index(x="lab")`.
             set_index => "set_index",
-            /// Remove dimension indexes (`drop=True`).
+            /// Removes dimension indexes, or drops them with `drop=True`.
             reset_index => "reset_index",
-            /// Not supported (selection is by dimension coordinates); see `set_index`.
+            /// Is not supported, because selection is by dimension coordinates.
+            /// See `set_index`.
             set_xindex => "set_xindex",
         );
     };
@@ -361,189 +391,190 @@ index_methods!(PyDataArray);
 index_methods!(PyDataset);
 
 forwarders!(PyDataset, "annoray._methods":
-    /// Not supported (the result needs a MultiIndex).
+    /// Is not supported, because the result requires a MultiIndex.
     to_stacked_array => "to_stacked_array",
 );
 
 getters!(PyDataTree, "annoray._tree":
-    /// Child name → node.
+    /// Maps each child name to its node.
     children => "children",
-    /// This node's dataset with the coordinates it inherits (a copy).
+    /// Returns a copy of the dataset of this node, with the coordinates it inherits.
     ds => "ds",
-    /// Same as `ds`.
+    /// Behaves as `ds`.
     dataset => "ds",
-    /// The data variables (with inherited coordinates).
+    /// Returns the data variables, with inherited coordinates.
     data_vars => "data_vars",
-    /// The coordinates, inherited ones included.
+    /// Returns the coordinates, inherited ones included.
     coords => "coords",
-    /// The dimensions, inherited ones included.
+    /// Returns the dimensions, inherited ones included.
     dims => "dims",
-    /// Dimension → length.
+    /// Maps each dimension to its length.
     sizes => "sizes",
-    /// This node's attributes, as a dict whose changes apply to the node.
+    /// Returns the attributes of this node, as a dict whose changes apply to the node.
     attrs => "attrs",
-    /// This node's dataset encoding (`unlimited_dims`), as a live dict.
+    /// Returns the dataset encoding of this node (`unlimited_dims`), as a live dict.
     encoding => "encoding",
-    /// This node and every node below it, breadth first.
+    /// Returns this node and every node below it, breadth first.
     subtree => "subtree",
-    /// Every node below this one, breadth first.
+    /// Returns every node below this one, breadth first.
     descendants => "descendants",
-    /// The nodes without children below (or at) this one.
+    /// Returns the nodes without children at or below this one.
     leaves => "leaves",
-    /// The ancestors, nearest first.
+    /// Returns the ancestors, nearest first.
     parents => "parents",
-    /// This node and its ancestors, nearest first.
+    /// Returns this node and its ancestors, nearest first.
     lineage => "lineage",
-    /// The root first, this node last.
+    /// Returns the ancestors and this node, with the root first and this node last.
     ancestors => "ancestors",
-    /// The paths of `subtree`.
+    /// Returns the paths of `subtree`.
     groups => "groups",
-    /// The deepest level in the tree.
+    /// Returns the deepest level in the whole tree.
     depth => "depth",
-    /// The number of ancestors.
+    /// Returns the number of ancestors.
     level => "level",
-    /// The number of nodes at this level of the tree.
+    /// Returns the number of nodes at the level of this node, across the whole tree.
     width => "width",
-    /// Whether this node has no children.
+    /// Tests whether this node has no children.
     is_leaf => "is_leaf",
-    /// Whether this node has variables of its own.
+    /// Tests whether this node has variables of its own.
     has_data => "has_data",
-    /// Whether this node has attributes.
+    /// Tests whether this node has attributes.
     has_attrs => "has_attrs",
-    /// No variables and no children.
+    /// Tests whether this node has neither variables nor children.
     is_empty => "is_empty",
 );
 
 forwarders!(PyDataTree, "annoray._tree":
-    /// This node's path relative to another node of the tree.
+    /// Returns the path of this node relative to another node of the tree.
     relative_to => "relative_to",
-    /// Whether another node is in the same tree.
+    /// Tests whether another node is in the same tree.
     same_tree => "same_tree",
-    /// The deepest node both are below.
+    /// Returns the deepest node that both nodes lie below.
     find_common_ancestor => "find_common_ancestor",
-    /// The same structure (child names at every level).
+    /// Tests whether another tree has the same structure, with the same child names at every level.
     isomorphic => "isomorphic",
-    /// Isomorphic, with equal datasets at every node.
+    /// Tests whether another tree is isomorphic, with equal datasets at every node.
     equals => "equals",
-    /// Isomorphic, with identical datasets at every node, and the same name.
+    /// Tests whether another tree is isomorphic, with identical datasets at every node.
+    /// The names must also be the same.
     identical => "identical",
-    /// The nodes whose relative path matches a glob pattern, as a new tree.
+    /// Returns the nodes whose relative path matches a glob pattern, as a new tree.
     r#match => "match",
-    /// The nodes for which a function holds, as a new tree.
+    /// Returns the nodes for which a function holds, as a new tree.
     filter => "filter",
-    /// The nodes whose relative paths exist in another tree.
+    /// Returns the nodes whose relative paths exist in another tree.
     filter_like => "filter_like",
-    /// A copy without the named children.
+    /// Returns a copy without the named children.
     drop_nodes => "drop_nodes",
-    /// A copy without the nodes whose subtree holds no data.
+    /// Returns a copy without the nodes whose subtree holds no data.
     prune => "prune",
-    /// `func(self, *args, **kwargs)`.
+    /// Calls `func(self, *args, **kwargs)`.
     pipe => "pipe",
-    /// A copy with variables or children set on this node.
+    /// Returns a copy with variables or children set on this node.
     assign => "assign",
-    /// Read every lazily loaded value, in place; returns this node.
+    /// Reads every lazily loaded value in place, and returns this node.
     load => "load",
-    /// A copy with every value read into memory.
+    /// Returns a copy with every value read into memory.
     compute => "compute",
-    /// No-op without dask.
+    /// Has no effect without dask, and returns the object.
     chunk => "chunk",
-    /// No-op without dask.
+    /// Has no effect without dask, and returns the object.
     persist => "chunk",
-    /// This node's subtree as a new tree.
+    /// Returns the subtree of this node as a new tree.
     copy => "copy",
-    /// A copy.
+    /// Returns a copy.
     __copy__ => "copy",
-    /// A copy.
+    /// Returns a copy.
     __deepcopy__ => "copy",
-    /// Path → each node's own dataset.
+    /// Maps each path to the own dataset of its node.
     to_dict => "to_dict",
-    /// `func(dataset)` for every node, as a tree of the results.
+    /// Applies `func(dataset)` to every node, and returns a tree of the results.
     map_over_datasets => "map_over_datasets",
-    /// The text repr, for notebooks.
+    /// Returns the text representation, for notebooks.
     _repr_html_ => "repr_html",
-    /// Pickled as its datasets by path.
+    /// Pickles the tree as its datasets by path.
     __reduce__ => "reduce_pickle",
-    /// Data variable names, then child names.
+    /// Returns the data variable names, then the child names.
     keys => "keys",
-    /// The values of `keys()`.
+    /// Returns the values of `keys()`.
     values => "values",
-    /// `(key, value)` pairs of `keys()`.
+    /// Returns the `(key, value)` pairs of `keys()`.
     items => "items",
-    /// The node or variable at a key, or a default.
+    /// Returns the node or variable at a key, or a default.
     get => "get",
     _plain_attrs => "_plain_attrs",
     _edit_attrs => "_edit_attrs",
     _plain_encoding => "_plain_encoding",
     _edit_encoding => "_edit_encoding",
-    /// `Dataset.mean` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.mean` to the dataset of every node, giving a tree of the same shape.
     mean => "node_mean",
-    /// `Dataset.sum` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.sum` to the dataset of every node, giving a tree of the same shape.
     sum => "node_sum",
-    /// `Dataset.prod` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.prod` to the dataset of every node, giving a tree of the same shape.
     prod => "node_prod",
-    /// `Dataset.std` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.std` to the dataset of every node, giving a tree of the same shape.
     std => "node_std",
-    /// `Dataset.var` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.var` to the dataset of every node, giving a tree of the same shape.
     var => "node_var",
-    /// `Dataset.min` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.min` to the dataset of every node, giving a tree of the same shape.
     min => "node_min",
-    /// `Dataset.max` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.max` to the dataset of every node, giving a tree of the same shape.
     max => "node_max",
-    /// `Dataset.median` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.median` to the dataset of every node, giving a tree of the same shape.
     median => "node_median",
-    /// `Dataset.count` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.count` to the dataset of every node, giving a tree of the same shape.
     count => "node_count",
-    /// `Dataset.any` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.any` to the dataset of every node, giving a tree of the same shape.
     any => "node_any",
-    /// `Dataset.all` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.all` to the dataset of every node, giving a tree of the same shape.
     all => "node_all",
-    /// `Dataset.isel` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.isel` to the dataset of every node, giving a tree of the same shape.
     isel => "node_isel",
-    /// `Dataset.sel` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.sel` to the dataset of every node, giving a tree of the same shape.
     sel => "node_sel",
-    /// `Dataset.squeeze` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.squeeze` to the dataset of every node, giving a tree of the same shape.
     squeeze => "node_squeeze",
-    /// `Dataset.astype` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.astype` to the dataset of every node, giving a tree of the same shape.
     astype => "node_astype",
-    /// `Dataset.fillna` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.fillna` to the dataset of every node, giving a tree of the same shape.
     fillna => "node_fillna",
-    /// `Dataset.dropna` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.dropna` to the dataset of every node, giving a tree of the same shape.
     dropna => "node_dropna",
-    /// `Dataset.interp` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.interp` to the dataset of every node, giving a tree of the same shape.
     interp => "node_interp",
-    /// `Dataset.reindex` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.reindex` to the dataset of every node, giving a tree of the same shape.
     reindex => "node_reindex",
-    /// `Dataset.round` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.round` to the dataset of every node, giving a tree of the same shape.
     round => "node_round",
-    /// `Dataset.clip` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.clip` to the dataset of every node, giving a tree of the same shape.
     clip => "node_clip",
-    /// `Dataset.quantile` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.quantile` to the dataset of every node, giving a tree of the same shape.
     quantile => "node_quantile",
-    /// `Dataset.diff` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.diff` to the dataset of every node, giving a tree of the same shape.
     diff => "node_diff",
-    /// `Dataset.shift` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.shift` to the dataset of every node, giving a tree of the same shape.
     shift => "node_shift",
-    /// `Dataset.roll` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.roll` to the dataset of every node, giving a tree of the same shape.
     roll => "node_roll",
-    /// `Dataset.cumsum` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.cumsum` to the dataset of every node, giving a tree of the same shape.
     cumsum => "node_cumsum",
-    /// `Dataset.cumprod` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.cumprod` to the dataset of every node, giving a tree of the same shape.
     cumprod => "node_cumprod",
-    /// `Dataset.isnull` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.isnull` to the dataset of every node, giving a tree of the same shape.
     isnull => "node_isnull",
-    /// `Dataset.notnull` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.notnull` to the dataset of every node, giving a tree of the same shape.
     notnull => "node_notnull",
-    /// `Dataset.where` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.where` to the dataset of every node, giving a tree of the same shape.
     r#where => "node_where",
-    /// `Dataset.drop_vars` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.drop_vars` to the dataset of every node, giving a tree of the same shape.
     drop_vars => "node_drop_vars",
-    /// `Dataset.rename_vars` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.rename_vars` to the dataset of every node, giving a tree of the same shape.
     rename_vars => "node_rename_vars",
-    /// `Dataset.head` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.head` to the dataset of every node, giving a tree of the same shape.
     head => "node_head",
-    /// `Dataset.tail` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.tail` to the dataset of every node, giving a tree of the same shape.
     tail => "node_tail",
-    /// `Dataset.thin` applied to every node's dataset, as a new tree of the same shape.
+    /// Applies `Dataset.thin` to the dataset of every node, giving a tree of the same shape.
     thin => "node_thin",
 );
 

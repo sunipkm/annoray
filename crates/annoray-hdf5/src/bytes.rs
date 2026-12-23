@@ -1,14 +1,14 @@
-//! A file's bytes, memory-mapped or in memory.
+//! The bytes of a file, memory-mapped or held in memory.
 
 use std::ops::Deref;
 use std::path::Path;
 
 use crate::{Error, Result};
 
-/// A file's bytes: memory-mapped (the default for reading) or held in memory.
+/// The bytes of a file, memory-mapped (the default for reading) or held in memory.
 ///
-/// Mapping makes opening large files cheap: only the pages actually touched (headers, and the
-/// datasets or slices that are read) are paged in by the operating system.
+/// Memory mapping makes opening a large file cheap: the operating system pages in only the pages
+/// actually touched, which are the headers and the datasets or slices that are read.
 #[derive(Debug)]
 pub enum FileBytes {
     /// Bytes held in memory.
@@ -29,9 +29,11 @@ impl Deref for FileBytes {
 }
 
 impl FileBytes {
-    /// Ask the operating system to page in `[offset, offset + len)` of a mapped file ahead of
-    /// a large read, in one call rather than a fault per page (Linux: `MADV_POPULATE_READ`;
-    /// other Unix: `MADV_WILLNEED`). Best effort: errors are ignored.
+    /// Ask the operating system to page in `[offset, offset + len)` of a memory-mapped file ahead
+    /// of a large read, in one call rather than one fault per page.
+    /// On Linux the advice is `MADV_POPULATE_READ`, and on other Unix systems it is
+    /// `MADV_WILLNEED`.
+    /// The call is best effort, and errors are ignored.
     pub(crate) fn prefetch(&self, offset: usize, len: usize) {
         #[cfg(unix)]
         if let Self::Mapped(m) = self {
@@ -58,9 +60,9 @@ fn io_err(path: &Path, e: &std::io::Error) -> Error {
 
 /// Memory-map a file for reading.
 ///
-/// The file must not be truncated or modified by another process while it is mapped: the
-/// operating system may then deliver `SIGBUS` (or show changed bytes). Use [`read_file`] when
-/// that cannot be ruled out.
+/// The file must not be truncated or modified by another process while it is mapped, because the
+/// operating system may then deliver `SIGBUS` or expose the changed bytes.
+/// [`read_file`] avoids this requirement.
 ///
 /// # Errors
 /// [`Error::Io`] if the file cannot be opened or mapped.
@@ -79,7 +81,7 @@ pub fn map_file(path: &Path) -> Result<FileBytes> {
     Ok(FileBytes::Mapped(map))
 }
 
-/// Read a whole file into memory (no mapping).
+/// Read a whole file into memory, without memory mapping.
 ///
 /// # Errors
 /// [`Error::Io`] if the file cannot be read.

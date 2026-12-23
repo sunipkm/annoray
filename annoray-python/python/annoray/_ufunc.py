@@ -1,17 +1,21 @@
-"""`apply_ufunc`: apply a function on plain arrays to labelled data, as xarray's.
+"""The `apply_ufunc` function: apply a function on plain arrays to labelled data, as in xarray.
 
-Arguments that are DataArrays are aligned (`join`, "exact" by default as xarray; ignoring
-`exclude_dims`), and their non-core dimensions broadcast by name: each array reaches `func`
-with the broadcast dimensions first (length 1 where it lacks one, so numpy broadcasting
-applies) and its core dimensions last, in `input_core_dims` order. Datasets apply `func` per
-data variable (`dataset_join`). Other arguments (numbers, numpy arrays) are passed as they are.
+Arguments that are DataArrays are aligned with `join`, which is "exact" by default as in
+xarray, ignoring `exclude_dims`.
+Their non-core dimensions are broadcast by name.
+Each array reaches `func` with the broadcast dimensions first, and its core dimensions last
+in the order of `input_core_dims`.
+A broadcast dimension that an array lacks has length 1, so NumPy broadcasting applies.
+Datasets apply `func` to each data variable (`dataset_join`).
+Other arguments, such as numbers and NumPy arrays, are passed as they are.
 
 The result has the broadcast dimensions followed by `output_core_dims`, the coordinates of
-the inputs that fit, and the name the inputs share. `func` sees plain numbers (units are not
-passed); `output_units` sets each output's unit (annoray's extension). With `keep_attrs`, the
-first argument's attributes, and its unit unless `output_units` says otherwise, are kept, as
-xarray keeps a `units` attribute. Computation is eager: the `dask` options are accepted and
-ignored.
+the inputs that fit, and the name that the inputs share.
+`func` receives plain numbers, without units.
+`output_units`, an annoray extension, sets the unit of each output.
+With `keep_attrs`, the attributes of the first argument are kept, and so is its unit unless
+`output_units` gives another, as xarray keeps a `units` attribute.
+Computation is eager: the `dask` options are accepted and ignored.
 """
 
 from __future__ import annotations
@@ -160,8 +164,10 @@ def apply_ufunc(
     on_missing_core_dim: str = "raise",
     output_units: Sequence[Unit | str | None] | None = None,
 ) -> Any:
-    """Apply `func` (which works on plain arrays) to DataArrays and Datasets; see the module
-    notes. `output_units` (annoray) gives each output's unit."""
+    """Apply `func`, which works on plain arrays, to DataArrays and Datasets.
+
+    The module documentation describes the rules.
+    `output_units`, an annoray extension, gives the unit of each output."""
     del dask, output_dtypes, output_sizes, meta, dask_gufunc_kwargs, dataset_fill_value
     core = _names(input_core_dims, len(args), "input_core_dims")
     out_core = _names(output_core_dims, len(output_core_dims or ((),)), "output_core_dims")

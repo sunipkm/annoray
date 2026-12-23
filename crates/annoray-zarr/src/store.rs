@@ -1,4 +1,4 @@
-//! A local directory store: keys are `/`-separated paths below the root.
+//! A local directory store, whose keys are `/`-separated paths below the root.
 
 use std::path::{Path, PathBuf};
 
@@ -15,19 +15,19 @@ fn io(e: &std::io::Error, path: &Path) -> Error {
 }
 
 impl Store {
-    /// The store rooted at `root` (which need not exist yet).
+    /// The store rooted at `root`, which is not required to exist.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
 
-    /// The root directory.
+    /// The root directory of the store.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The file for `key`, refusing keys that would leave the store (`..`, absolute parts).
+    /// The file for `key`, rejecting keys that would leave the store (`..` or absolute parts).
     fn path(&self, key: &str) -> Result<PathBuf, Error> {
         let mut p = self.root.clone();
         for part in key.split('/').filter(|s| !s.is_empty()) {
@@ -52,10 +52,10 @@ impl Store {
         }
     }
 
-    /// Store `bytes` under `key`, creating directories as needed.
+    /// Store `bytes` under `key`, creating directories as required.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] if the file cannot be written.
     pub fn set(&self, key: &str, bytes: &[u8]) -> Result<(), Error> {
         let p = self.path(key)?;
         if let Some(dir) = p.parent() {
@@ -64,7 +64,7 @@ impl Store {
         std::fs::write(&p, bytes).map_err(|e| io(&e, &p))
     }
 
-    /// Remove `key` if present.
+    /// Remove `key` if it is present.
     ///
     /// # Errors
     /// [`Error::Io`] for failures other than a missing file.
@@ -77,10 +77,10 @@ impl Store {
         }
     }
 
-    /// Remove everything below `prefix` (a group or array), if present.
+    /// Remove everything below `prefix` (a group or an array), if it is present.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] for failures other than a missing directory.
     pub fn delete_dir(&self, prefix: &str) -> Result<(), Error> {
         let p = self.path(prefix)?;
         match std::fs::remove_dir_all(&p) {
@@ -90,10 +90,10 @@ impl Store {
         }
     }
 
-    /// The names directly below `prefix` that are directories, sorted.
+    /// The names of the directories directly below `prefix`, sorted.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] if the directory cannot be listed.
     pub fn children(&self, prefix: &str) -> Result<Vec<String>, Error> {
         let p = self.path(prefix)?;
         let entries = match std::fs::read_dir(&p) {
@@ -115,7 +115,7 @@ impl Store {
     }
 }
 
-/// `prefix/name`, or `name` at the root.
+/// Join `prefix/name`, or returns `name` at the root.
 pub(crate) fn join(prefix: &str, name: &str) -> String {
     if prefix.is_empty() {
         name.to_owned()

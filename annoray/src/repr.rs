@@ -1,8 +1,9 @@
-//! Storage representations: the `S` in `VariableBase<S>` / `DatasetBase<S>`.
+//! Storage representations: the `S` in `VariableBase<S>` and `DatasetBase<S>`.
 //!
-//! Like ndarray's `OwnedRepr` / `ViewRepr`, a [`Repr`] decides whether a container owns its
-//! buffers, borrows them, or borrows them mutably. It does this for every element type at once
-//! through the generic associated type [`Repr::Data`].
+//! As `OwnedRepr` and `ViewRepr` do in ndarray, a [`Repr`] decides whether a container owns its
+//! buffers, borrows them, or borrows them mutably.
+//! It decides this for every element type at once, through the generic associated type
+//! [`Repr::Data`].
 
 use std::borrow::Borrow;
 use std::fmt::Debug;
@@ -17,17 +18,20 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A storage representation for named-dimension containers. Sealed.
+/// A storage representation for containers with named dimensions.
+/// The trait is sealed.
 pub trait Repr: sealed::Sealed + Sized {
     /// The ndarray storage used for elements of type `T`.
     type Data<T: Element>: ndarray::Data<Elem = T>;
-    /// How attributes are held: owned, or borrowed from the owner.
+    /// The form in which attributes are held: owned, or borrowed from the owner.
     type Attrs: Borrow<Attrs> + Debug;
-    /// How coordinates are held. Mutable views hold coordinates as shared views: only data
-    /// variables can be written through them.
+    /// The form in which coordinates are held.
+    /// Mutable views hold coordinates as shared views, so that only data variables can be written
+    /// through them.
     type Coord: Repr<Attrs = Self::Attrs>;
-    /// How a variable holds its loaded values: shared and copied on write when owned, the
-    /// array itself otherwise.
+    /// The form in which a variable holds its loaded values: shared and copied on write when owned,
+    /// and
+    /// the array itself otherwise.
     #[doc(hidden)]
     type Held: Debug;
     #[doc(hidden)]
@@ -37,7 +41,7 @@ pub trait Repr: sealed::Sealed + Sized {
     /// The values, as a view.
     #[doc(hidden)]
     fn held_typed(h: &Self::Held) -> TypedArray<View<'_>>;
-    /// The values, as a view that remembers the buffer it shows all of.
+    /// The values, as a view that records the buffer of which it shows the whole.
     #[doc(hidden)]
     fn held_view(h: &Self::Held) -> HeldView<'_>;
     /// The values, as owned data: a new reference to the buffer if there is one to share.
@@ -48,38 +52,41 @@ pub trait Repr: sealed::Sealed + Sized {
     fn held_select(h: Self::Held, steps: &[Step]) -> Self::Held;
 }
 
-/// A representation that allows mutating element data.
+/// A representation that permits mutating element data.
 pub trait ReprMut: Repr {
-    /// Mutably view an array stored in this representation.
+    /// Mutably views an array stored in this representation.
     fn view_mut<T: Element>(a: &mut ArrayBase<Self::Data<T>, IxDyn>) -> ArrayViewMutD<'_, T>;
-    /// The array to write: owned data still shared with others is copied first.
+    /// The array to write; owned data still shared with others is copied first.
     #[doc(hidden)]
     fn held_mut(h: &mut Self::Held) -> &mut TypedArray<Self>;
 }
 
-/// A read-only array in memory that annoray does not own (a buffer of another library, kept
-/// alive by whoever implements this).
+/// A read-only array in memory that annoray does not own: a buffer of another library, kept alive
+/// by the implementor of this trait.
 ///
-/// Variables made with [`Variable::from_external`](crate::Variable::from_external) read it in
-/// place. Writing to such a variable first copies the values into annoray's own memory.
+/// Variables created with [`Variable::from_external`](crate::Variable::from_external) read it in
+/// place.
+/// Writing to such a variable first copies the values into the memory of annoray.
 ///
-/// The trait is safe to implement; an implementation that borrows foreign memory has to
-/// uphold, itself, that the memory stays valid and unwritten for as long as the implementor
-/// lives.
+/// The trait is safe to implement.
+/// An implementation that borrows foreign memory must itself ensure that the memory stays valid and
+/// unwritten for as long as the implementor lives.
 pub trait ExternalBuffer: Send + Sync + 'static {
-    /// The values. Every call shows the same memory.
+    /// The values.
+    /// Every call shows the same memory.
     fn typed(&self) -> TypedArray<View<'_>>;
 }
 
-/// What a selection does to an array's axes. Callers have validated axes and positions.
+/// The effect of a selection on the axes of an array.
+/// Callers have validated the axes and positions.
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub enum Step {
-    /// Slice an axis, keeping it.
+    /// Slices an axis, keeping it.
     Slice(usize, ndarray::Slice),
-    /// Take one position of an axis, removing it.
+    /// Takes one position of an axis, removing it.
     At(usize, usize),
-    /// Reorder the axes.
+    /// Reorders the axes.
     Permute(Vec<usize>),
 }
 
@@ -104,7 +111,7 @@ enum Base {
         buffer: Arc<dyn ExternalBuffer>,
         shape: Arc<[usize]>,
         dtype: DType,
-        /// The values once written to: `buffer` is never written, and is not read after this.
+        /// The values once written to; `buffer` is never written, and is not read afterwards.
         written: Option<Arc<TypedArray<Owned>>>,
     },
 }
@@ -115,9 +122,11 @@ struct Window {
     shape: Box<[usize]>,
 }
 
-/// Loaded values of an owned variable, reference counted: cloning a variable or selecting from
-/// it shares them (a selection keeps the whole buffer alive), and writing through it copies them
-/// first if anything else still holds them (copy on write).
+/// The loaded values of an owned variable, reference counted.
+/// Cloning a variable or selecting from it shares them, and a selection keeps the whole buffer
+/// alive.
+/// Writing through the variable first copies the values if anything else still holds them (copy on
+/// write).
 #[derive(Clone)]
 pub struct SharedBuffer {
     base: Base,
@@ -196,7 +205,7 @@ impl SharedBuffer {
         }
     }
 
-    /// The array, moved out if nothing else holds all of it and copied otherwise.
+    /// The array, moved out if nothing else holds all of it, and copied otherwise.
     pub(crate) fn into_typed(self) -> TypedArray<Owned> {
         if self.window.is_some() {
             return self.typed().to_owned();
@@ -210,7 +219,7 @@ impl SharedBuffer {
         }
     }
 
-    /// The array to write: annoray's own, holding these values alone and shared with nothing.
+    /// The array to write: owned by annoray, holding these values alone, and shared with nothing.
     pub(crate) fn make_mut(&mut self) -> &mut TypedArray<Owned> {
         if self.window.is_some() {
             *self = Self::new(self.typed().to_owned());
@@ -223,12 +232,12 @@ impl SharedBuffer {
         })
     }
 
-    /// An independent copy in annoray's own memory, of these values alone.
+    /// An independent copy of these values alone, in the memory of annoray.
     pub(crate) fn deep_copy(&self) -> Self {
         Self::new(self.typed().to_owned())
     }
 
-    /// An owner of the memory [`typed`](Self::typed) shows.
+    /// An owner of the memory that [`typed`](Self::typed) shows.
     pub(crate) fn keep_alive(&self) -> KeepAlive {
         match &self.base {
             Base::Mem(a)
@@ -240,8 +249,10 @@ impl SharedBuffer {
     }
 }
 
-/// Keeps a variable's memory valid and unmoved for as long as it lives, whatever happens to
-/// the variable. See [`Variable::keep_alive`](crate::Variable::keep_alive).
+/// Keeps the memory of a variable valid and unmoved for as long as it lives, whatever happens to
+/// the
+/// variable.
+/// See [`Variable::keep_alive`](crate::Variable::keep_alive).
 pub type KeepAlive = Arc<dyn std::any::Any + Send + Sync>;
 
 impl Debug for SharedBuffer {
@@ -250,8 +261,8 @@ impl Debug for SharedBuffer {
     }
 }
 
-/// Loaded values of a shared view: the view, and the buffer it shows, if it knows it. A view
-/// made owned ([`to_owned`](crate::VariableBase::to_owned)) then shares that buffer.
+/// The loaded values of a shared view: the view, and the buffer it shows, if the view records it.
+/// A view made owned ([`to_owned`](crate::VariableBase::to_owned)) then shares that buffer.
 #[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct HeldView<'a> {
@@ -259,17 +270,19 @@ pub struct HeldView<'a> {
     whole: Option<SharedBuffer>,
 }
 
-/// Owned storage: `Variable`, `Dataset`, ….
+/// Owned storage: `Variable`, `Dataset` and the other owned containers.
 #[derive(Debug)]
 pub struct Owned;
 
-/// Shared borrowed storage: `VariableView<'a>`, `DatasetView<'a>`, ….
+/// Shared borrowed storage: `VariableView<'a>`, `DatasetView<'a>` and the other shared views.
 #[derive(Debug)]
 pub struct View<'a>(PhantomData<&'a ()>);
 
-/// Mutably borrowed storage: `VariableViewMut<'a>`, `DatasetViewMut<'a>`, ….
+/// Mutably borrowed storage: `VariableViewMut<'a>`, `DatasetViewMut<'a>` and the other mutable
+/// views.
 ///
-/// Element data can be written through it. Dimensions, coordinates and attributes cannot.
+/// Element data can be written through it.
+/// Dimensions, coordinates and attributes cannot.
 #[derive(Debug)]
 pub struct ViewMut<'a>(PhantomData<&'a mut ()>);
 

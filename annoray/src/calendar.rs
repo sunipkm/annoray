@@ -1,5 +1,5 @@
-//! Converting a time coordinate to another CF calendar (xarray's `convert_calendar`); the
-//! rules are on [`CalendarOptions`].
+//! Converts a time coordinate to another CF calendar, as xarray's `convert_calendar` does.
+//! The rules are described on [`CalendarOptions`].
 
 use annoray_units::{Calendar, CfDate, Instant};
 
@@ -8,47 +8,50 @@ use crate::{
     TypedArray, Variable, VariableBase,
 };
 
-/// How dates move to or from a `360_day` calendar.
+/// The method by which dates are converted to or from a `360_day` calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AlignOn {
-    /// Field by field; dates that do not exist are dropped.
+    /// Converts field by field; dates that do not exist in the target calendar are dropped.
     Date,
-    /// Keep the position within the year (day-of-year scaled).
+    /// Keeps the position within the year, with the day of the year scaled.
     Year,
 }
 
-/// Options of [`DataArrayBase::convert_calendar`] (xarray's `convert_calendar`).
+/// The options of [`DataArrayBase::convert_calendar`], as xarray's `convert_calendar`.
 ///
-/// - Dates keep their fields (year, month, day, time of day); those that do not exist in the
-///   target calendar are dropped with their data (Feb 29 going to `noleap`, the 31st going to
-///   `360_day`), as are missing times (NaT).
-/// - To or from `360_day` (between different calendars), [`AlignOn`] is required: `Date`
-///   converts field by field as above; `Year` keeps the position within the year, mapping
-///   day-of-year `d` of a year of `n` days to `round(d · m / n)` in the target's year of `m`
-///   days (ties to even, as numpy), the first of any dates that coincide kept.
-/// - `missing`: the result is reindexed onto a regular axis from its first to its last date,
-///   with the source's (constant) step, the new positions filled with this value (integers
-///   become `f64`).
-/// - The result's times are `DateTime` for the standard and proleptic Gregorian calendars
-///   when every date is representable (xarray's `datetime64` default), unless `use_cftime`;
-///   `CfDate` otherwise.
+/// - Dates keep their fields: year, month, day and time of day.
+///   Dates that do not exist in the target calendar are dropped with their data, such as February
+///   29 converted to `noleap` or the 31st converted to `360_day`.
+///   Missing times (NaT) are dropped likewise.
+/// - A conversion between different calendars to or from `360_day` requires [`AlignOn`].
+///   `Date` converts field by field, as above.
+///   `Year` keeps the position within the year: day of the year `d` in a year of `n` days maps to
+///   `round(d · m / n)` in a target year of `m` days, with ties rounded to even as in NumPy.
+///   Of any dates that coincide, the first is kept.
+/// - With `missing`, the result is reindexed onto a regular axis from its first to its last date,
+///   with the constant step of the source.
+///   The new positions are filled with the value of `missing`, and integer data becomes `f64`.
+/// - The times of the result are `DateTime` for the standard and proleptic Gregorian calendars when
+///   every date is representable, as xarray's default `datetime64` is, unless `use_cftime` is set.
+///   They are `CfDate` otherwise.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct CalendarOptions {
     /// The target calendar.
     pub calendar: Calendar,
-    /// Required to or from `360_day`.
+    /// The alignment, required for a conversion to or from `360_day`.
     pub align_on: Option<AlignOn>,
-    /// `Some(true)`: `CfDate` times even for the standard calendars; `Some(false)`: plain
-    /// `DateTime` times (the target must be standard or proleptic Gregorian).
+    /// `Some(true)` gives `CfDate` times even for the standard calendars.
+    /// `Some(false)` gives plain `DateTime` times, and requires a standard or proleptic Gregorian
+    /// target.
     pub use_cftime: Option<bool>,
-    /// Fill the gaps of a regular axis with this value.
+    /// The value that fills the gaps of a regular axis.
     pub missing: Option<f64>,
 }
 
 impl CalendarOptions {
-    /// Conversion to `calendar`, field by field, no fill.
+    /// Return options for a conversion to `calendar`, field by field, without a fill value.
     #[must_use]
     pub fn new(calendar: Calendar) -> Self {
         Self {
@@ -81,7 +84,7 @@ impl CalendarOptions {
     }
 }
 
-/// A source time: its fields, in its calendar.
+/// A source time, as its fields in its calendar.
 struct Fields {
     year: i64,
     month: u8,
@@ -112,7 +115,7 @@ fn cf_fields(t: &CfDate) -> Fields {
     }
 }
 
-/// The source times (`None` for NaT) and their calendar.
+/// Return the source times, with `None` for NaT, and their calendar.
 fn source_times<S: Repr>(coord: &VariableBase<S>) -> Result<(Vec<Option<Fields>>, Calendar)> {
     match coord.typed()? {
         TypedArray::DateTime(a) => Ok((
@@ -161,14 +164,14 @@ fn days_in_year(cal: Calendar, year: i64) -> Result<i128> {
 
 const NS_PER_DAY: i128 = 86_400_000_000_000;
 
-/// `f` in `cal`, or `None` if that date does not exist there.
+/// Return `f` in `cal`, or `None` if that date does not exist in `cal`.
 fn field_date(cal: Calendar, f: &Fields) -> Option<CfDate> {
     CfDate::from_ymd(cal, f.year, f.month, f.day)
         .and_then(|d| d.and_hms_nano(f.hour, f.minute, f.second, f.nano))
         .ok()
 }
 
-/// `f` (in `from`) at the same position of its year in `to`.
+/// Return `f`, given in `from`, at the same position of its year in `to`.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // day counts are small
 fn year_date(from: Calendar, to: Calendar, f: &Fields) -> Result<Option<CfDate>> {
     let Some(src) = field_date(from, f) else {
@@ -189,8 +192,9 @@ fn year_date(from: Calendar, to: Calendar, f: &Fields) -> Result<Option<CfDate>>
     )?))
 }
 
-/// The positions kept and their new dates, in order (for `Year` alignment: sorted, the
-/// first of coinciding dates kept, as xarray's `np.unique`).
+/// Return the positions kept and their new dates, in order.
+/// For `Year` alignment they are sorted, and the first of coinciding dates is kept, as xarray's
+/// `np.unique` does.
 fn convert(
     fields: &[Option<Fields>],
     from: Calendar,
@@ -231,8 +235,8 @@ fn convert(
     Ok(kept.into_iter().unzip())
 }
 
-/// The new times as a variable along `dim`: plain datetimes where possible (see the module
-/// notes), else CF dates.
+/// Return the new times as a variable along `dim`: plain datetimes where possible, as the module
+/// documentation describes, and CF dates otherwise.
 fn time_variable(dim: &Name, dates: Vec<CfDate>, opts: &CalendarOptions) -> Result<Variable> {
     let standard = matches!(
         opts.calendar,
@@ -264,8 +268,8 @@ fn time_variable(dim: &Name, dates: Vec<CfDate>, opts: &CalendarOptions) -> Resu
     )
 }
 
-/// A regular axis in the target calendar from the first to the last of `dates`, with the
-/// source's step.
+/// Return a regular axis in the target calendar from the first to the last of `dates`, with the
+/// step of the source.
 fn full_axis(fields: &[Option<Fields>], from: Calendar, dates: &[CfDate]) -> Result<Vec<CfDate>> {
     let src: Vec<CfDate> = fields
         .iter()
@@ -299,13 +303,13 @@ fn full_axis(fields: &[Option<Fields>], from: Calendar, dates: &[CfDate]) -> Res
     Ok(out)
 }
 
-/// What [`convert_calendar`](DataArrayBase::convert_calendar) needs of an object.
+/// The operations that [`convert_calendar`](DataArrayBase::convert_calendar) requires of an object.
 trait Calendared: Sized {
     fn time_coord(&self, dim: &str) -> Result<Variable>;
     fn taken(&self, dim: &str, keep: &[isize]) -> Result<Self>;
     fn with_time(self, dim: &Name, times: Variable) -> Result<Self>;
     fn reindexed(&self, dim: &str, labels: &Variable) -> Result<Self>;
-    /// `self` where `present` (along `dim`), `fill` elsewhere.
+    /// Return `self` where `present` holds along `dim`, and `fill` elsewhere.
     fn filled(&self, present: &DataArray, fill: f64) -> Result<Self>;
 }
 
@@ -399,24 +403,24 @@ impl Calendared for Dataset {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The data with its time coordinate `dim` in another calendar; see the
-    /// rules of [`CalendarOptions`].
+    /// Return the data with its time coordinate `dim` converted to another calendar.
+    /// The rules are described on [`CalendarOptions`].
     ///
     /// # Errors
-    /// [`CoreError::NoIndex`] if `dim` has no time coordinate;
-    /// [`CoreError::InvalidReduction`] when `align_on` is needed but missing, or `missing` is
-    /// given for irregular times.
+    /// [`CoreError::NoIndex`] if `dim` has no time coordinate.
+    /// [`CoreError::InvalidReduction`] when `align_on` is required but missing, or when `missing`
+    /// is given for irregular times.
     pub fn convert_calendar(&self, dim: &str, opts: &CalendarOptions) -> Result<DataArray> {
         converted(&self.to_owned(), dim, opts)
     }
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Every variable along `dim` in another calendar; see
+    /// Convert every variable along `dim` to another calendar; see
     /// [`DataArrayBase::convert_calendar`].
     ///
     /// # Errors
-    /// As for [`DataArrayBase::convert_calendar`].
+    /// The same errors as [`DataArrayBase::convert_calendar`].
     pub fn convert_calendar(&self, dim: &str, opts: &CalendarOptions) -> Result<Dataset> {
         converted(&self.to_owned(), dim, opts)
     }

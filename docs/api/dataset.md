@@ -7,7 +7,8 @@ kernelspec:
 
 # Dataset
 
-A dict-like collection of data arrays sharing dimensions and coordinates.
+This page is intended for Python users who work with collections of variables.
+A `Dataset` is a dict-like collection of data arrays that share dimensions and coordinates.
 
 ```{eval-rst}
 .. currentmodule:: annoray
@@ -18,7 +19,7 @@ A dict-like collection of data arrays sharing dimensions and coordinates.
    Dataset
 ```
 
-Each section has a short example; the examples share this setup:
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import numpy as np
@@ -85,7 +86,7 @@ print(list(ds.assign(wind=wind).data_vars))  # a new dataset; ds is unchanged
    Dataset.set_coords
 ```
 
-## Memory and copying
+## Memory and Copying
 
 ```{code-cell} python
 print(ds.astype("float32")["temperature"].dtype)
@@ -138,7 +139,7 @@ print(ds.sortby("station", ascending=False)["station"].values)
    Dataset.swap_dims
 ```
 
-## Missing values
+## Missing Values
 
 ```{code-cell} python
 low = ds.where(ds["pressure"] < ar.Quantity(1010.0, "hPa"))
@@ -250,7 +251,7 @@ print(ds.map(lambda v: v.max())["pressure"].item())
    Dataset.map_blocks
 ```
 
-## Grouped and windowed
+## Grouped and Windowed
 
 ```{code-cell} python
 print(ds.resample(time="2D").mean()["pressure"].values)
@@ -270,7 +271,7 @@ print(ds.rolling(time=2).mean()["pressure"].values)
    Dataset.weighted
 ```
 
-## Reshaping and renaming
+## Reshaping and Renaming
 
 ```{code-cell} python
 print(ds.rename_vars(pressure="p").data_vars.keys())
@@ -302,7 +303,7 @@ print(ds.expand_dims("run").sizes)
    Dataset.info
 ```
 
-## Time and text
+## Time and Text
 
 ```{code-cell} python
 noleap = ds.convert_calendar("noleap")
@@ -329,7 +330,7 @@ ds.isel(station=0).plot.scatter(x="pressure", y="temperature");
    Dataset.plot
 ```
 
-## Input and output
+## Input and Output
 
 ```{code-cell} python
 import os, tempfile

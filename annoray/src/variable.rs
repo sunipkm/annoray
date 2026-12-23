@@ -22,11 +22,13 @@ use crate::{
 pub struct VariableBase<S: Repr> {
     data: Data<S>,
     dims: Dims,
-    /// Physical unit, if known. Views carry a copy; it is read-only through a `ViewMut`.
+    /// The physical unit, if known.
+    /// Views carry a copy, which is read-only through a `ViewMut`.
     unit: Option<Unit>,
-    /// For date-times, the zone their wall-clock times are in (UTC when `None`).
+    /// For date-times, the time zone that their wall-clock times are in; UTC when `None`.
     time_zone: Option<TimeZone>,
-    /// How the variable is (or will be) stored on disk. Shared cheaply by views.
+    /// The storage of the variable on disk, current or intended.
+    /// Views share it at little cost.
     encoding: Arc<Encoding>,
     attrs: S::Attrs,
 }
@@ -35,10 +37,11 @@ pub struct VariableBase<S: Repr> {
 pub type Variable = VariableBase<Owned>;
 /// A shared view of a variable.
 pub type VariableView<'a> = VariableBase<View<'a>>;
-/// A view of a variable whose element data can be modified. Dimensions and attributes are read-only.
+/// A view of a variable whose element data can be modified.
+/// Dimensions and attributes are read-only.
 pub type VariableViewMut<'a> = VariableBase<ViewMut<'a>>;
 
-/// A variable's values: in memory (in representation `S`) or read lazily from a file.
+/// The values of a variable: in memory (in representation `S`), or read lazily from a file.
 pub(crate) enum Data<S: Repr> {
     Loaded(S::Held),
     Lazy(LazyArray),
@@ -71,7 +74,7 @@ impl Clone for Data<View<'_>> {
     }
 }
 
-/// What an indexing operation does to one axis.
+/// The effect of an indexing operation on one axis.
 #[derive(Debug, Clone, Copy)]
 enum AxisOp {
     At(usize),
@@ -93,7 +96,7 @@ fn check_dims(dims: &Dims, ndim: usize) -> Result<()> {
     Ok(())
 }
 
-/// Assign positional indexers (with at most one `..`) to dimension names.
+/// Assign positional indexers, with at most one `..`, to dimension names.
 ///
 /// # Errors
 /// [`IndexError::MultipleEllipsis`], [`IndexError::TooManyIndexers`], or a conversion error.
@@ -138,7 +141,7 @@ impl Variable {
     /// Create a variable from dimension names and an array.
     ///
     /// # Errors
-    /// [`CoreError::DimCountMismatch`] if the number of names differs from `data.ndim()`;
+    /// [`CoreError::DimCountMismatch`] if the number of names differs from `data.ndim()`, and
     /// [`CoreError::DuplicateDim`] if a name repeats.
     pub fn new<T, D>(dims: D, data: ArrayD<T>) -> Result<Self>
     where
@@ -194,12 +197,12 @@ impl Variable {
         std::mem::replace(&mut self.unit, unit)
     }
 
-    /// Set the time zone of date-time data: the zone its wall-clock times (components,
-    /// resampling bins, display) are in. The instants are unchanged.
+    /// Set the time zone of date-time data: the time zone that its wall-clock times (components,
+    /// resampling bins, display) are in.
+    /// The instants are unchanged.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for data that are not date-times
-    /// ([`DType::DateTime`]).
+    /// [`CoreError::UnsupportedDType`] for data that are not date-times ([`DType::DateTime`]).
     pub fn with_time_zone(mut self, tz: TimeZone) -> Result<Self> {
         self.set_time_zone(Some(tz))?;
         Ok(self)
@@ -219,8 +222,9 @@ impl Variable {
         Ok(std::mem::replace(&mut self.time_zone, tz))
     }
 
-    /// Take `src`'s time zone when both hold date-times: a result computed from date-times
-    /// keeps their zone.
+    /// Take the time zone of `src` when both variables hold date-times, so that a result computed
+    /// from
+    /// date-times keeps their time zone.
     pub(crate) fn take_zone_from<S2: Repr>(&mut self, src: &VariableBase<S2>) {
         if src.dtype() == DType::DateTime && self.dtype() == DType::DateTime {
             self.time_zone.clone_from(&src.time_zone);
@@ -239,8 +243,9 @@ impl Variable {
         self
     }
 
-    /// A variable that reads its values in place from `buffer`, memory annoray does not own.
-    /// Writing to it copies them first.
+    /// Create a variable that reads its values in place from `buffer`, memory that annoray does
+    /// not own.
+    /// Writing to the variable copies the values first.
     ///
     /// # Errors
     /// As for [`Variable::new`].
@@ -262,8 +267,8 @@ impl Variable {
         })
     }
 
-    /// A variable whose data is read lazily from `data` (only the selected part, on first
-    /// access).
+    /// Create a variable whose data is read lazily from `data`: only the selected part, on first
+    /// access.
     ///
     /// # Errors
     /// As for [`Variable::new`].
@@ -284,7 +289,7 @@ impl Variable {
         })
     }
 
-    /// Read lazily loaded data into memory (a no-op for data already in memory).
+    /// Read lazily loaded data into memory; data already in memory is left as it is.
     ///
     /// # Errors
     /// [`CoreError::Read`] if the source cannot be read.
@@ -295,7 +300,7 @@ impl Variable {
         Ok(())
     }
 
-    /// Take the data out of the variable (reading it if it is lazy).
+    /// Take the data out of the variable, reading it if it is lazy.
     ///
     /// # Errors
     /// [`CoreError::Read`] if lazily loaded data cannot be read.
@@ -306,9 +311,9 @@ impl Variable {
         }
     }
 
-    /// An independent copy of the variable: its values get memory of their own, where a
-    /// [`clone`](Clone::clone) shares them until one of the two is written to. Values not yet
-    /// read stay lazy.
+    /// Return an independent copy of the variable, whose values receive memory of their own.
+    /// A [`clone`](Clone::clone), in contrast, shares them until one of the two is written to.
+    /// Values that have not been read stay lazy.
     #[must_use]
     pub fn deep_copy(&self) -> Self {
         let mut out = self.clone();
@@ -318,9 +323,11 @@ impl Variable {
         out
     }
 
-    /// An owner of the memory [`typed`](VariableBase::typed) shows: while it lives, that memory
-    /// stays valid and unmoved, and writing to this variable (or any other sharing it) copies
-    /// the values rather than touching it. For lending values to other languages.
+    /// Return an owner of the memory that [`typed`](VariableBase::typed) shows.
+    /// While the owner lives, that memory stays valid and unmoved, and writing to this variable (or
+    /// to
+    /// any other variable sharing the memory) copies the values rather than modifying the memory.
+    /// It serves to lend values to other languages.
     #[must_use]
     pub fn keep_alive(&self) -> KeepAlive {
         match &self.data {
@@ -331,25 +338,26 @@ impl Variable {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// Mutable access to the encoding (copied on write: views get their own, the data is
-    /// untouched).
+    /// Mutable access to the encoding, copied on write: views receive their own copy, and the data
+    /// is
+    /// untouched.
     pub fn encoding_mut(&mut self) -> &mut Encoding {
         Arc::make_mut(&mut self.encoding)
     }
 
-    /// Dimension names, in axis order.
+    /// The dimension names, in axis order.
     #[must_use]
     pub fn dims(&self) -> &[Name] {
         &self.dims
     }
 
-    /// Number of dimensions.
+    /// The number of dimensions.
     #[must_use]
     pub fn ndim(&self) -> usize {
         self.dims.len()
     }
 
-    /// Length of each axis, in axis order.
+    /// The length of each axis, in axis order.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         match &self.data {
@@ -358,12 +366,12 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// `(name, length)` for each dimension, in axis order.
+    /// The pair `(name, length)` for each dimension, in axis order.
     pub fn sizes(&self) -> impl Iterator<Item = (&Name, usize)> {
         self.dims.iter().zip(self.shape().iter().copied())
     }
 
-    /// Total number of elements.
+    /// The total number of elements.
     #[must_use]
     pub fn len(&self) -> usize {
         self.shape().iter().product()
@@ -375,7 +383,7 @@ impl<S: Repr> VariableBase<S> {
         self.len() == 0
     }
 
-    /// Element type.
+    /// The element type.
     #[must_use]
     pub fn dtype(&self) -> DType {
         match &self.data {
@@ -384,8 +392,9 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// The data as a [`LazySource`](crate::LazySource): the lazy selection itself (reading
-    /// only what is asked for), or the values in memory.
+    /// Return the data as a [`LazySource`](crate::LazySource): the lazy selection itself, which
+    /// reads
+    /// only what is requested, or the values in memory.
     ///
     /// # Errors
     /// Read errors for lazy data that is cached but cannot be viewed.
@@ -398,7 +407,7 @@ impl<S: Repr> VariableBase<S> {
         })
     }
 
-    /// Whether the data is read lazily (and not yet read).
+    /// Whether the data is read lazily and has not been read.
     #[must_use]
     pub fn is_lazy(&self) -> bool {
         matches!(&self.data, Data::Lazy(l) if !l.is_loaded())
@@ -410,26 +419,25 @@ impl<S: Repr> VariableBase<S> {
         self.unit.as_ref()
     }
 
-    /// The time zone of date-time data, if one is set (otherwise their wall-clock times are in
-    /// UTC).
+    /// The time zone of date-time data, if one is set; otherwise the wall-clock times are in UTC.
     #[must_use]
     pub fn time_zone(&self) -> Option<&TimeZone> {
         self.time_zone.as_ref()
     }
 
-    /// How the variable is stored on disk (fill values, packing, time units, chunking, …).
+    /// The storage of the variable on disk (fill values, packing, time units, chunking and others).
     #[must_use]
     pub fn encoding(&self) -> &Encoding {
         &self.encoding
     }
 
-    /// Attributes.
+    /// The attributes.
     #[must_use]
     pub fn attrs(&self) -> &Attrs {
         self.attrs.borrow()
     }
 
-    /// The dtype-erased data, as a view (lazily loaded data is read on first access).
+    /// Return the dtype-erased data as a view; lazily loaded data is read on first access.
     ///
     /// # Errors
     /// [`CoreError::Read`] if lazily loaded data cannot be read.
@@ -440,7 +448,7 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// Axis number of dimension `dim`.
+    /// Return the axis number of dimension `dim`.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] if the variable has no such dimension.
@@ -451,7 +459,7 @@ impl<S: Repr> VariableBase<S> {
             .ok_or_else(|| CoreError::NoSuchDim(dim.into()))
     }
 
-    /// Length of dimension `dim`.
+    /// Return the length of dimension `dim`.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] if the variable has no such dimension.
@@ -463,7 +471,7 @@ impl<S: Repr> VariableBase<S> {
             .ok_or_else(|| CoreError::NoSuchDim(dim.into()))
     }
 
-    /// The data as a typed ndarray view.
+    /// Return the data as a typed ndarray view.
     ///
     /// # Errors
     /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`.
@@ -478,9 +486,11 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// The values as one slice, in row-major order: borrowed when they are stored that way,
-    /// copied otherwise (after `transpose`, a strided or reversed selection, …). Lazy values
-    /// are read, as for [`data`](Self::data).
+    /// Return the values as one slice, in row-major order.
+    /// They are borrowed when they are stored in that order, and copied otherwise (after
+    /// `transpose`,
+    /// or a strided or reversed selection, for example).
+    /// Lazy values are read, as for [`data`](Self::data).
     ///
     /// ```
     /// use annoray::Variable;
@@ -495,7 +505,7 @@ impl<S: Repr> VariableBase<S> {
     /// ```
     ///
     /// # Errors
-    /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`; read errors of
+    /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`, and the read errors of
     /// lazy values.
     pub fn values_slice<T: Element>(&self) -> Result<std::borrow::Cow<'_, [T]>> {
         let a = self.data::<T>()?;
@@ -505,7 +515,7 @@ impl<S: Repr> VariableBase<S> {
         })
     }
 
-    /// A shared view of the whole variable.
+    /// Return a shared view of the whole variable.
     #[must_use]
     pub fn view(&self) -> VariableView<'_> {
         VariableBase {
@@ -521,8 +531,10 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// As an owned variable. Values shown whole share their buffer, copied only if written
-    /// to; a selection of them is copied now.
+    /// Convert to an owned variable.
+    /// Values shown whole share their buffer and are copied only if written to; a selection of them
+    /// is
+    /// copied immediately.
     #[must_use]
     pub fn to_owned(&self) -> Variable {
         VariableBase {
@@ -538,14 +550,18 @@ impl<S: Repr> VariableBase<S> {
         }
     }
 
-    /// Select by dimension name, returning a view. Dimensions not named are kept whole.
+    /// Select by dimension name, returning a view.
+    /// Dimensions not named are kept whole.
     ///
-    /// Integers drop the dimension; slices keep it. Semantics follow Python: negative values
-    /// count from the end, slice bounds are clamped, negative steps reverse.
+    /// Integers drop the dimension, and slices keep it.
+    /// The semantics follow Python: negative values count from the end, slice bounds are clamped,
+    /// and
+    /// negative steps reverse.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`], or an [`IndexError`] for out-of-bounds integers, zero steps,
-    /// repeated dimensions or `..`.
+    /// repeated
+    /// dimensions or `..`.
     pub fn isel<I, K, X>(&self, indexers: I) -> Result<VariableView<'_>>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -555,11 +571,12 @@ impl<S: Repr> VariableBase<S> {
         self.view().isel_move(indexers)
     }
 
-    /// Select by axis position, returning a view. Trailing axes not given are kept whole;
-    /// one [`Indexer::Ellipsis`] stands for as many whole axes as needed.
+    /// Select by axis position, returning a view.
+    /// Trailing axes not given are kept whole.
+    /// One [`Indexer::Ellipsis`] stands for as many whole axes as required.
     ///
     /// # Errors
-    /// As for [`isel`](Self::isel), plus [`IndexError::TooManyIndexers`] and
+    /// As for [`isel`](Self::isel), and also [`IndexError::TooManyIndexers`] and
     /// [`IndexError::MultipleEllipsis`].
     pub fn isel_pos<I>(&self, indexers: I) -> Result<VariableView<'_>>
     where
@@ -569,7 +586,7 @@ impl<S: Repr> VariableBase<S> {
         self.view().isel_pos_move(indexers)
     }
 
-    /// [`isel`](Self::isel), consuming `self` and keeping its representation.
+    /// Run [`isel`](Self::isel), consuming `self` and keeping its representation.
     ///
     /// # Errors
     /// As for [`isel`](Self::isel).
@@ -590,7 +607,7 @@ impl<S: Repr> VariableBase<S> {
         self.apply(&ops)
     }
 
-    /// [`isel_pos`](Self::isel_pos), consuming `self` and keeping its representation.
+    /// Run [`isel_pos`](Self::isel_pos), consuming `self` and keeping its representation.
     ///
     /// # Errors
     /// As for [`isel_pos`](Self::isel_pos).
@@ -626,7 +643,7 @@ impl<S: Repr> VariableBase<S> {
         Ok(())
     }
 
-    /// Apply validated per-axis operations (composing the selection for lazy data).
+    /// Apply validated per-axis operations, composing the selection for lazy data.
     fn apply(self, ops: &[Option<AxisOp>]) -> Result<Self> {
         let Self {
             data,
@@ -687,8 +704,9 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// Copy the elements at `indices` along `dim` (fancy indexing). Negative indices count
-    /// from the end; repeats and any order are allowed. Returns owned data.
+    /// Copy the elements at `indices` along `dim` (fancy indexing).
+    /// Negative indices count from the end, and repeats and any order are permitted.
+    /// The result owns its data.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] or [`IndexError::OutOfBounds`].
@@ -728,7 +746,7 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: ReprMut> VariableBase<S> {
-    /// A mutable view of the whole variable.
+    /// Return a mutable view of the whole variable.
     #[must_use]
     pub fn view_mut(&mut self) -> VariableViewMut<'_> {
         VariableBase {
@@ -744,7 +762,7 @@ impl<S: ReprMut> VariableBase<S> {
         }
     }
 
-    /// The data as a typed mutable ndarray view.
+    /// Return the data as a typed mutable ndarray view.
     ///
     /// # Errors
     /// [`CoreError::DTypeMismatch`] if the data is not of element type `T`.
@@ -761,8 +779,8 @@ impl<S: ReprMut> VariableBase<S> {
             })
     }
 
-    /// [`isel`](Self::isel) returning a mutable view. Lazily loaded data stays lazy (and
-    /// read-only until loaded).
+    /// Run [`isel`](Self::isel), returning a mutable view.
+    /// Lazily loaded data stays lazy, and read-only until it is loaded.
     ///
     /// # Errors
     /// As for [`isel`](Self::isel).
@@ -775,7 +793,7 @@ impl<S: ReprMut> VariableBase<S> {
         self.view_mut().isel_move(indexers)
     }
 
-    /// [`isel_pos`](Self::isel_pos) returning a mutable view.
+    /// Run [`isel_pos`](Self::isel_pos), returning a mutable view.
     ///
     /// # Errors
     /// As for [`isel_pos`](Self::isel_pos).
@@ -827,7 +845,8 @@ impl<S: Repr> fmt::Debug for VariableBase<S> {
 }
 
 impl Variable {
-    /// The variable with every dimension renamed by `f` at once (so names can be swapped).
+    /// Return the variable with every dimension renamed by `f` at once, so that names can be
+    /// swapped.
     pub(crate) fn map_dims(mut self, f: impl Fn(&Name) -> Name) -> Result<Self> {
         let dims: Vec<Name> = self.dims.iter().map(&f).collect();
         for (i, d) in dims.iter().enumerate() {
@@ -841,7 +860,7 @@ impl Variable {
         Ok(self)
     }
 
-    /// The variable with dimension `from` called `to` (the data untouched).
+    /// Return the variable with dimension `from` renamed to `to`, with the data untouched.
     pub(crate) fn rename_dim(mut self, from: &str, to: &Name) -> Result<Self> {
         if from != to.as_str() && self.dims.iter().any(|d| d == to) {
             return Err(CoreError::DuplicateDim(to.clone()));
@@ -856,12 +875,13 @@ impl Variable {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// The values as `f64` (xarray's `.astype(float)`): numbers and booleans; NaN stays NaN.
+    /// Return the values as `f64` (`.astype(float)` of xarray) for numbers and booleans; NaN stays
+    /// NaN.
     /// Lazy data is read.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for strings and times; [`CoreError::Read`] if lazy
-    /// data cannot be read.
+    /// [`CoreError::UnsupportedDType`] for strings and times, and [`CoreError::Read`] if lazy data
+    /// cannot be read.
     pub fn to_f64(&self) -> Result<ArrayD<f64>> {
         match self.typed()? {
             TypedArray::Bool(a) => Ok(a.mapv(|b| if b { 1.0 } else { 0.0 })),
@@ -870,8 +890,8 @@ impl<S: Repr> VariableBase<S> {
     }
 }
 
-/// Positions in `dims` of each of `order`, which must name every dimension exactly once
-/// (`"..."` stands for the dimensions not named, in their current order).
+/// Return the positions in `dims` of each entry of `order`, which must name every dimension
+/// exactly once; `"..."` stands for the dimensions not named, in their current order.
 pub(crate) fn permutation(dims: &[Name], order: &[&str]) -> Result<Vec<usize>> {
     let named: Vec<&str> = order.iter().copied().filter(|d| *d != "...").collect();
     for d in &named {
@@ -905,14 +925,17 @@ pub(crate) fn permutation(dims: &[Name], order: &[&str]) -> Result<Vec<usize>> {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// The variable with its dimensions in `order`, sharing the data of an owned or a whole
-    /// variable (values read from a file are read and copied in the new layout). `"..."`
-    /// stands for the dimensions not named; an empty `order` reverses them, as in xarray.
+    /// Return the variable with its dimensions in `order`, sharing the data of an owned or a whole
+    /// variable.
+    /// Values read from a file are read and copied in the new layout.
+    /// `"..."` stands for the dimensions not named, and an empty `order` reverses them, as in
+    /// xarray.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`], [`CoreError::DuplicateDim`], or
-    /// [`CoreError::DimCountMismatch`] if `order` leaves dimensions out (without `"..."`);
-    /// [`CoreError::Read`] if lazy data cannot be read.
+    /// [`CoreError::NoSuchDim`], [`CoreError::DuplicateDim`], or [`CoreError::DimCountMismatch`] if
+    /// `order` leaves dimensions out (without `"..."`), and [`CoreError::Read`] if lazy data cannot
+    /// be
+    /// read.
     pub fn transpose(&self, order: &[&str]) -> Result<Variable> {
         let rev: Vec<&str>;
         let order = if order.is_empty() {
@@ -943,7 +966,7 @@ impl<S: Repr> VariableBase<S> {
     }
 }
 
-/// `order` resolved against `dims` (`"..."` expanded, empty reversed), as names.
+/// Resolve `order` against `dims` (with `"..."` expanded and an empty order reversed), as names.
 fn resolved<'a>(dims: &'a [Name], order: &[&str]) -> Result<Vec<&'a str>> {
     if order.is_empty() {
         return Ok(dims.iter().rev().map(Name::as_str).collect());
@@ -954,7 +977,7 @@ fn resolved<'a>(dims: &'a [Name], order: &[&str]) -> Result<Vec<&'a str>> {
         .collect())
 }
 
-/// `variable` transposed into the relative order its dimensions have in `order`.
+/// Transpose `v` into the relative order that its dimensions have in `order`.
 fn transposed_like<S: Repr>(v: &VariableBase<S>, order: &[&str]) -> Result<Variable> {
     let mine: Vec<&str> = order
         .iter()
@@ -968,7 +991,8 @@ fn transposed_like<S: Repr>(v: &VariableBase<S>, order: &[&str]) -> Result<Varia
 }
 
 impl<S: Repr> crate::DataArrayBase<S> {
-    /// The array with its dimensions in `order` (`"..."` for the rest; empty reverses).
+    /// Return the array with its dimensions in `order` (`"..."` for the rest, and an empty `order`
+    /// reverses them).
     /// Multi-dimensional coordinates are transposed to match, as in xarray.
     ///
     /// # Errors
@@ -990,8 +1014,8 @@ impl<S: Repr> crate::DataArrayBase<S> {
 }
 
 impl<S: Repr> crate::DatasetBase<S> {
-    /// Every variable with its dimensions in the relative order they have in `order`
-    /// (`"..."` for the rest; empty reverses the dataset's dimensions).
+    /// Return every variable with its dimensions in the relative order that they have in `order`
+    /// (`"..."` for the rest, and an empty `order` reverses the dimensions of the dataset).
     ///
     /// # Errors
     /// As for [`VariableBase::transpose`].

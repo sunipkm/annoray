@@ -1,5 +1,6 @@
-//! `Ck`: checked integer arithmetic with operator syntax. Overflow (and division by zero)
-//! propagates as `None`; nothing panics. Allow-listed in `clippy.toml` as `ck::Ck`.
+//! The `Ck` type: checked integer arithmetic with operator syntax.
+//! Overflow and division by zero propagate as `None`, and no operation panics.
+//! The type is listed in `clippy.toml` as `ck::Ck`.
 
 use std::ops::{Add, Div, Mul, Rem, Sub};
 
@@ -7,7 +8,7 @@ use std::ops::{Add, Div, Mul, Rem, Sub};
 pub(crate) struct Ck(pub(crate) Option<u128>);
 
 impl Ck {
-    /// The value as `T`, or `None` on overflow.
+    /// Return the value as `T`, or `None` on overflow.
     pub(crate) fn to<T: TryFrom<u128>>(self) -> Option<T> {
         self.0.and_then(|v| T::try_from(v).ok())
     }
@@ -47,7 +48,7 @@ binop!(Mul, mul, checked_mul);
 binop!(Div, div, checked_div);
 binop!(Rem, rem, checked_rem);
 
-/// Bytes needed to pad `n` to a multiple of four.
+/// Return the number of bytes required to pad `n` to a multiple of four.
 pub(crate) fn pad4(n: usize) -> usize {
     (Ck::from(4usize) - Ck::from(n) % 4usize)
         .to::<usize>()

@@ -1,4 +1,4 @@
-//! Raw netCDF → `Dataset` (xarray's `decode_cf`).
+//! Decodes raw netCDF data into a `Dataset`, as xarray's `decode_cf` does.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,28 +17,31 @@ use crate::cf::num::{
 };
 use crate::cf::{CfError, Result};
 
-/// What to decode. Everything is on by default, as in xarray.
+/// The decoding steps to apply.
+/// Every step except `decode_coords_all` is enabled by default, as in xarray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DecodeOptions {
-    /// Turn `_FillValue`/`missing_value` into NaN and apply `scale_factor`/`add_offset`.
+    /// Converts `_FillValue` and `missing_value` to NaN, and applies `scale_factor` and
+    /// `add_offset`.
     pub mask_and_scale: bool,
-    /// Turn `<unit> since <date>` variables into dates.
+    /// Converts `<unit> since <date>` variables to dates.
     pub decode_times: bool,
-    /// Parse `units` attributes into [`Unit`]s.
+    /// Parses `units` attributes into [`Unit`]s.
     pub decode_units: bool,
-    /// Promote variables named in `coordinates` attributes (and dimension variables) to
+    /// Promotes the variables named in `coordinates` attributes, and dimension variables, to
     /// coordinates.
     pub decode_coords: bool,
-    /// With `decode_coords`, also promote the variables named in [`CF_RELATED`] attributes
-    /// (cell bounds, grid mappings, cell measures, formula terms, …), moving those attributes
-    /// to the encoding (xarray's `decode_coords="all"`). An attribute naming a variable the
-    /// file lacks stays an attribute (xarray drops it), with a warning.
+    /// With `decode_coords`, also promotes the variables named in [`CF_RELATED`] attributes, such
+    /// as cell bounds, grid mappings, cell measures and formula terms.
+    /// Those attributes are moved to the encoding, as xarray's `decode_coords="all"` does.
+    /// An attribute that names a variable missing from the file stays an attribute and gives a
+    /// warning, whereas xarray drops it.
     pub decode_coords_all: bool,
-    /// Join `NC_CHAR` arrays into strings along their last dimension.
+    /// Joins `NC_CHAR` arrays into strings along their last dimension.
     pub concat_characters: bool,
-    /// Keep data variables lazy when the backend provides lazy data (read on first access,
-    /// only the selected part).
+    /// Keeps data variables lazy when the backend provides lazy data.
+    /// Lazy data is read on first access, and only the selected part is read.
     pub lazy: bool,
 }
 
@@ -57,7 +60,7 @@ impl Default for DecodeOptions {
 }
 
 impl DecodeOptions {
-    /// Decode nothing: values and attributes exactly as stored.
+    /// Return options that decode nothing, so that values and attributes are exactly as stored.
     #[must_use]
     pub const fn raw() -> Self {
         Self {
@@ -72,7 +75,7 @@ impl DecodeOptions {
     }
 }
 
-/// CF attributes whose values name other variables (xarray's `CF_RELATED_DATA`).
+/// The CF attributes whose values name other variables, as xarray's `CF_RELATED_DATA`.
 pub const CF_RELATED: [&str; 10] = [
     "bounds",
     "grid_mapping",
@@ -86,10 +89,12 @@ pub const CF_RELATED: [&str; 10] = [
     "formula_terms",
 ];
 
-/// The variables a [`CF_RELATED`] attribute names. `grid_mapping` is a name, or
-/// `"mapping: coord …"` pairs (the mappings are the variables); `cell_measures` and
-/// `formula_terms` are `"role: variable"` pairs (the variables are). `Err` for a list that
-/// does not start with a `role:` where one is needed.
+/// Return the variables that a [`CF_RELATED`] attribute names.
+/// `grid_mapping` is a name, or a list of `"mapping: coord …"` pairs whose mappings are the
+/// variables.
+/// `cell_measures` and `formula_terms` are lists of `"role: variable"` pairs whose variables are
+/// the variables named.
+/// Returns `Err` for a list that does not start with a `role:` where one is required.
 fn related_names(attr: &str, value: &str) -> std::result::Result<Vec<String>, String> {
     let value = value.replace(" :", ":");
     let words: Vec<&str> = value.split_whitespace().collect();
@@ -113,12 +118,12 @@ fn related_names(attr: &str, value: &str) -> std::result::Result<Vec<String>, St
     Ok(if attr == "grid_mapping" { keys } else { values })
 }
 
-/// A decoded dataset plus anything that could not be decoded.
+/// A decoded dataset, with the problems that prevented parts of it from being decoded.
 #[derive(Debug)]
 pub struct Decoded {
-    /// The dataset.
+    /// The decoded dataset.
     pub dataset: Dataset,
-    /// Non-fatal problems (unparseable units, undecodable times, skipped variables).
+    /// Non-fatal problems, such as unparseable units, undecodable times and skipped variables.
     pub warnings: Vec<String>,
 }
 
@@ -133,7 +138,7 @@ fn shape_err(var: &str) -> impl Fn(ndarray::ShapeError) -> CfError + '_ {
     move |e| invalid(var, e.to_string())
 }
 
-/// Join the last axis of a char array into strings, dropping trailing NULs.
+/// Join the last axis of a character array into strings, dropping trailing NUL characters.
 fn chars_to_strings(a: &ArrayD<u8>, var: &str) -> Result<ArrayD<String>> {
     if a.ndim() == 0 {
         let s = a
@@ -172,26 +177,29 @@ fn str_attr(a: Option<&AttrValue>) -> Option<&str> {
     }
 }
 
-/// How to turn stored numbers into times. Integer data is masked here, exactly, rather than
-/// through floats (which would round nanosecond timestamps); float data arrives already masked
-/// (NaN).
+/// The conversion of stored numbers to times.
+/// Integer data is masked here, exactly, rather than through floats, which would round nanosecond
+/// timestamps.
+/// Float data arrives already masked with NaN.
 #[derive(Debug, Clone)]
 enum TimeStep {
-    /// `<unit> since <date>` in a calendar.
+    /// Dates given as `<unit> since <date>` in a calendar.
     Dates {
         unit: Unit,
         calendar: Calendar,
         masks: Vec<i128>,
-        /// CF dates even in a real-world calendar: lazy data whose first or last value is
-        /// outside the range of an [`Instant`] (decided when opened, as xarray does).
+        /// Gives CF dates even in a real-world calendar.
+        /// It is set for lazy data whose first or last value lies outside the range of an
+        /// [`Instant`], as decided when the file is opened, as xarray does.
         as_cf: bool,
     },
-    /// Durations (xarray marks them `dtype = "timedelta64[…]"`), `step_ns` nanoseconds per unit.
+    /// Durations, which xarray marks with `dtype = "timedelta64[…]"`, with `step_ns` nanoseconds
+    /// per unit.
     Durations { step_ns: i128, masks: Vec<i128> },
 }
 
 impl TimeStep {
-    /// The element type the step produces (fixed, as lazy data needs).
+    /// Return the element type that the step produces, which is fixed, as lazy data requires.
     fn dtype(&self) -> DType {
         match self {
             Self::Dates {
@@ -203,13 +211,14 @@ impl TimeStep {
     }
 }
 
-/// A stored time value: missing (NaT), an exact integer, or a float.
+/// A stored time value: missing (NaT), an exact integer or a float.
 enum Num {
     I(i128),
     F(f64),
 }
 
-/// The values of `data`, with NaN, `i64::MIN` (xarray's NaT) and `masks` as missing.
+/// Return the values of `data`, with NaN, `i64::MIN` (the NaT of xarray) and `masks` as missing
+/// values.
 fn time_values(data: &TypedArray<Owned>, masks: &[i128], var: &str) -> Result<Vec<Option<Num>>> {
     let int = |v: i128| (v != i128::from(i64::MIN) && !masks.contains(&v)).then_some(Num::I(v));
     let float = |v: f64| (!v.is_nan()).then_some(Num::F(v));
@@ -228,7 +237,7 @@ fn time_values(data: &TypedArray<Owned>, masks: &[i128], var: &str) -> Result<Ve
     })
 }
 
-/// Integer fill values, exactly (an `f64` copy would round 64-bit ones).
+/// Return the integer fill values exactly, because an `f64` copy would round 64-bit values.
 fn int_masks(attrs: &[&AttrValue]) -> Vec<i128> {
     let mut out = Vec::new();
     for a in attrs {
@@ -260,7 +269,8 @@ fn td_from_ns(ns: i128) -> Option<Duration> {
         .filter(|t| !t.is_nat())
 }
 
-/// Nanoseconds per `unit`, for a time unit that is a whole number of nanoseconds.
+/// Return the number of nanoseconds per `unit`, for a time unit that is a whole number of
+/// nanoseconds.
 fn duration_step_ns(unit: &Unit) -> Option<i128> {
     if !matches!(unit.kind(), UnitKind::Linear) {
         return None;
@@ -272,9 +282,10 @@ fn duration_step_ns(unit: &Unit) -> Option<i128> {
     ((r - f).abs() <= 1e-9 * f.abs() && (1.0..1e30).contains(&r)).then_some(r as i128)
 }
 
-/// Whether lazy dates in a real-world calendar should be CF dates: xarray's rule, which
-/// decodes the first and last stored values only and gives CF dates if either is outside the
-/// range of an [`Instant`]. Values in between that are outside it are an error when read.
+/// Return whether lazy dates in a real-world calendar are to be CF dates.
+/// The rule is xarray's: only the first and the last stored values are decoded, and CF dates are
+/// used if either lies outside the range of an [`Instant`].
+/// Values in between that lie outside the range are an error when they are read.
 fn out_of_range_ends(src: &dyn LazySource, steps: &[Step], step: &TimeStep, name: &str) -> bool {
     let TimeStep::Dates { calendar, .. } = step else {
         return false;
@@ -296,9 +307,9 @@ fn out_of_range_ends(src: &dyn LazySource, steps: &[Step], step: &TimeStep, name
     })
 }
 
-/// Decode times. With `strict` (lazy data, whose type is fixed in advance), dates of a
-/// real-world calendar outside the range of an [`Instant`] (1678–2262) are an error rather
-/// than `CfDate`s.
+/// Decode times.
+/// With `strict`, which is set for lazy data, whose type is fixed in advance, dates of a real-world
+/// calendar outside the range of an [`Instant`] (1678–2262) are an error rather than `CfDate`s.
 fn decode_times(
     data: &TypedArray<Owned>,
     step: &TimeStep,
@@ -374,7 +385,7 @@ fn decode_times(
     }
 }
 
-/// The float type xarray picks for masked or unpacked data.
+/// Return the float type that xarray chooses for masked or unpacked data.
 fn float_dtype(data: DType, scale: Option<&AttrValue>, offset: Option<&AttrValue>) -> DType {
     let small_int = matches!(data, DType::I8 | DType::I16 | DType::U8 | DType::U16);
     if scale.is_some() || offset.is_some() {
@@ -394,8 +405,9 @@ fn float_dtype(data: DType, scale: Option<&AttrValue>, offset: Option<&AttrValue
     }
 }
 
-/// One decoding step, applied to raw values in order. Every step works on any slice of the
-/// variable (character joining needs the whole string-length axis, which slices always span).
+/// One decoding step, applied to raw values in order.
+/// Every step works on any slice of the variable.
+/// Character joining requires the whole string-length axis, which slices always span.
 #[derive(Debug, Clone)]
 enum Step {
     Chars,
@@ -409,10 +421,10 @@ enum Step {
     },
 }
 
-/// How to decode a variable, worked out from its attributes and on-disk dtype alone.
+/// The decoding of a variable, determined from its attributes and on-disk data type alone.
 struct Plan {
     steps: Vec<Step>,
-    /// Time decoding, with the `units` and `calendar` strings to keep in the encoding.
+    /// The time decoding, with the `units` and `calendar` strings to keep in the encoding.
     times: Option<(TimeStep, String, Option<String>)>,
     dims: Vec<Name>,
     attrs: crate::Attrs,
@@ -647,10 +659,12 @@ fn apply(steps: &[Step], mut data: TypedArray<Owned>, name: &str) -> Result<Type
     Ok(data)
 }
 
-/// Mask fill values and unpack (`packed * scale + offset`) in one pass, straight into the
-/// target float type. Rounding follows xarray (numpy): the values are first converted to the
-/// target type, then multiplied and added with a rounding after each operation, so results
-/// match xarray's bit for bit. A scale of 1 and an offset of 0 are not applied.
+/// Mask fill values and unpacks the data (`packed * scale + offset`) in one pass, directly into
+/// the target float type.
+/// Rounding follows xarray and NumPy: the values are first converted to the target type, then
+/// multiplied and added with a rounding after each operation, so the results match xarray bit for
+/// bit.
+/// A scale of 1 and an offset of 0 are not applied.
 #[allow(clippy::cast_possible_truncation, clippy::float_cmp)] // rounding to f32 is intended
 fn mask_scale(
     data: &TypedArray<Owned>,
@@ -694,7 +708,7 @@ fn mask_scale(
     crate::cf::num::map_f64(data, f).map(TypedArray::F64)
 }
 
-/// A lazily decoded variable: reads raw slices and decodes them.
+/// A lazily decoded variable, which reads raw slices and decodes them.
 #[derive(Debug)]
 struct CfSource {
     inner: Arc<dyn LazySource>,
@@ -736,7 +750,7 @@ impl LazySource for CfSource {
     }
 }
 
-/// Move the time attributes into the encoding once times are decoded.
+/// Move the time attributes into the encoding once the times are decoded.
 fn times_decoded(p: &mut Plan, units: String, cal_name: Option<String>) {
     p.enc.time_units = Some(units);
     p.enc.calendar = cal_name;
@@ -816,11 +830,12 @@ fn decode_var(
     Ok(var)
 }
 
-/// Decode a raw group (use [`RawDataset::group`] to pick a subgroup) into a dataset.
+/// Decode a raw group into a dataset; [`RawDataset::group`] selects a subgroup.
 ///
 /// # Errors
-/// [`CfError`] for inconsistent files (dimension lengths, malformed packing). Problems that
-/// only affect interpretation (unknown units, undecodable times) become warnings instead.
+/// [`CfError`] for inconsistent files, such as mismatched dimension lengths or malformed packing.
+/// Problems that only affect interpretation, such as unknown units or undecodable times, become
+/// warnings instead.
 pub fn decode(raw: &RawDataset, opts: &DecodeOptions) -> Result<Decoded> {
     let mut warnings: Vec<String> = raw
         .skipped

@@ -1,19 +1,22 @@
-//! Runtime units for annoray, modelled on whippyunits.
+//! This crate provides the runtime units of annoray, modelled on whippyunits.
 //!
-//! - **Exact scales.** A [`Scale`] is `2^a · 3^b · 5^c · π^d · residual`, so prefixes, minutes,
-//!   hours, days and degrees are exact and unit equality needs no tolerance.
-//! - **Values stay in their declared unit.** Mixing scales is an error unless you rescale or opt
-//!   into [`UnitPolicy::AutoRescale`].
+//! - **Exact scales.** A [`Scale`] is `2^a · 3^b · 5^c · π^d · residual`.
+//!   Prefixes, minutes, hours, days and degrees are therefore exact, and unit equality requires
+//!   no tolerance.
+//! - **Values stay in their declared unit.** Mixing scales is an error unless one value is
+//!   rescaled or the policy [`UnitPolicy::AutoRescale`] is selected.
 //! - **Affine, epoch and logarithmic units** (°C, `days since 1970-01-01`, dB) are first-class.
-//! - **Interned units.** [`UnitId`] is a `Copy` handle to a unit kept once per spelling, in a
-//!   capped process-wide table; [`Quantity`] holds one, so quantities are `Copy`.
-//! - **Angle is a dimension**, erasable with [`Unit::erase_angle`].
-//! - **UDUNITS-2 / CF parsing** backed by the full UDUNITS database, plus UCUM-style `kg.m2/s2`.
-//! - **Instants and durations** as 64-bit nanosecond counts ([`Instant`], [`Duration`]), the
-//!   layout of numpy's `datetime64[ns]` and `timedelta64[ns]`.
-//! - **Time zones** ([`TimeZone`]): UTC, fixed offsets and IANA zones, from the system's time
-//!   zone database or a bundled copy (feature `tzdb-bundle`).
-//! - **All CF calendars** via [`CfDate`], with conversion to and from instants.
+//! - **Interned units.** A [`UnitId`] is a `Copy` handle to a unit kept once per spelling, in a
+//!   capped process-wide table.
+//!   A [`Quantity`] holds one, so quantities are `Copy`.
+//! - **Angle is a dimension**, which [`Unit::erase_angle`] removes.
+//! - **UDUNITS-2 and CF parsing** is backed by the full UDUNITS database.
+//!   The UCUM-style spelling `kg.m2/s2` is also accepted.
+//! - **Instants and durations** are 64-bit nanosecond counts ([`Instant`], [`Duration`]), the
+//!   layout of NumPy's `datetime64[ns]` and `timedelta64[ns]`.
+//! - **Time zones** ([`TimeZone`]) are UTC, fixed offsets and IANA zones, read from the
+//!   system's time zone database or from a bundled copy (feature `tzdb-bundle`).
+//! - **All CF calendars** are supported by [`CfDate`], with conversion to and from instants.
 //!
 //! ```
 //! use annoray_units::{Unit, UnitPolicy};
@@ -77,8 +80,9 @@ pub use zone::{Disambiguation, TimeZone};
 impl FromStr for Unit {
     type Err = UnitError;
 
-    /// Parse a UDUNITS-2 / CF unit string. The result is labelled with the trimmed input, so
-    /// it displays (and is written back) exactly as given.
+    /// Parse a UDUNITS-2 or CF unit string.
+    /// The result is labelled with the trimmed input, so it displays, and is written back,
+    /// exactly as given.
     fn from_str(s: &str) -> Result<Self, UnitError> {
         let reg = registry::registry();
         let unit = parse::parse_with(s, &|id| reg.lookup(id))?;
@@ -92,10 +96,10 @@ impl FromStr for Unit {
 }
 
 impl Unit {
-    /// Parse a unit string; same as [`str::parse`].
+    /// Parse a unit string, as [`str::parse`] does.
     ///
     /// # Errors
-    /// [`UnitError::Parse`] or [`UnitError::UnknownUnit`].
+    /// Returns [`UnitError::Parse`] or [`UnitError::UnknownUnit`].
     pub fn parse(s: &str) -> Result<Self, UnitError> {
         s.parse()
     }

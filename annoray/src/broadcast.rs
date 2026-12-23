@@ -1,22 +1,26 @@
-//! Broadcasting data arrays against each other (xarray's `broadcast` and `broadcast_like`).
+//! Broadcasts data arrays against each other, as xarray's `broadcast` and `broadcast_like` do.
 //!
-//! The arrays are aligned (outer join), then each gains the dimensions it lacks, with their
-//! lengths and dimension coordinates from the others. As in xarray, every result has the
-//! dimensions in their order of first appearance across the arrays, followed by the array's
-//! own excluded dimensions. In-memory data is repeated along the new dimensions (a copy;
-//! xarray returns read-only broadcast views); lazy data stays lazy, each box read from the
-//! source and spread when it is read.
+//! The arrays are aligned with an outer join.
+//! Each array then gains the dimensions it lacks, with their lengths and dimension coordinates
+//! taken from the others.
+//! As in xarray, every result has the dimensions in their order of first appearance across the
+//! arrays, followed by the excluded dimensions of that array.
+//! In-memory data is copied along the new dimensions, whereas xarray returns read-only broadcast
+//! views.
+//! Lazy data stays lazy: each box is read from the source and spread when it is read.
 
 use indexmap::IndexMap;
 
 use crate::{CoreError, DataArray, DataArrayBase, Join, Name, Repr, Result, Variable};
 
-/// `arrays` aligned and broadcast against one another; dimensions in `exclude` are neither
-/// added nor aligned-by-broadcast (they are still aligned on labels).
+/// Align `arrays` and broadcasts them against one another.
+/// Dimensions in `exclude` are neither added nor broadcast, but they are still aligned on their
+/// labels.
 ///
 /// # Errors
-/// Alignment errors; [`CoreError::DimLengthMismatch`] if a dimension has different lengths
-/// in different arrays (no labels to align on).
+/// The errors of alignment.
+/// [`CoreError::DimLengthMismatch`] if a dimension without labels to align on has different lengths
+/// in different arrays.
 pub fn broadcast<S: Repr>(
     arrays: &[&DataArrayBase<S>],
     exclude: &[&str],
@@ -87,11 +91,11 @@ pub fn broadcast<S: Repr>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// This array broadcast against `other` (aligned with it, outer join); see
+    /// Broadcast this array against `other`, after aligning it with `other` by an outer join; see
     /// [`broadcast`].
     ///
     /// # Errors
-    /// As for [`broadcast`].
+    /// The same errors as [`broadcast`].
     pub fn broadcast_like<R: Repr>(
         &self,
         other: &DataArrayBase<R>,
@@ -104,7 +108,7 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// `a` broadcast to `sizes` (then its own excluded dimensions) without reading it.
+/// Broadcast `a` to `sizes`, followed by its own excluded dimensions, without reading it.
 fn spread_lazily(
     a: DataArray,
     sizes: &IndexMap<Name, usize>,

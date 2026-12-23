@@ -1,5 +1,5 @@
-//! Blosc (version 1 frames, HDF5 filter 32001) with its BloscLZ, LZ4, zlib and Zstandard
-//! codecs and its byte- and bit-shuffles.
+//! Blosc (version 1 frames, HDF5 filter 32001), with its BloscLZ, LZ4, zlib and Zstandard codecs
+//! and its byte and bit shuffles.
 
 use crate::bits::{corrupt, le32};
 use crate::ck::Ck;
@@ -10,20 +10,21 @@ use crate::{Error, bitshuffle};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BloscCodec {
-    /// BloscLZ (read only).
+    /// BloscLZ, which is read only.
     BloscLz,
-    /// LZ4.
+    /// The LZ4 codec.
     Lz4,
-    /// LZ4HC (LZ4's high-compression mode; read only, written as LZ4).
+    /// LZ4HC, the high-compression mode of LZ4, which is read only and written as LZ4.
     Lz4Hc,
-    /// zlib.
+    /// The zlib codec.
     Zlib,
-    /// Zstandard.
+    /// The Zstandard codec.
     Zstd,
 }
 
 impl BloscCodec {
-    /// The codec by its Blosc name (`"blosclz"`, `"lz4"`, `"lz4hc"`, `"zlib"`, `"zstd"`).
+    /// The codec with the Blosc name `name` (`"blosclz"`, `"lz4"`, `"lz4hc"`, `"zlib"` or
+    /// `"zstd"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -36,7 +37,7 @@ impl BloscCodec {
         })
     }
 
-    /// The codec's Blosc name.
+    /// The Blosc name of the codec.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -49,15 +50,15 @@ impl BloscCodec {
     }
 }
 
-/// The shuffle Blosc applies before compressing.
+/// The shuffle that Blosc applies before compression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BloscShuffle {
-    /// None.
+    /// No shuffle.
     None,
-    /// Bytes grouped by their position in each element.
+    /// Byte shuffle: bytes grouped by their position in each element.
     Byte,
-    /// Bits grouped by their position in each element.
+    /// Bit shuffle: bits grouped by their position in each element.
     Bit,
 }
 
@@ -74,15 +75,15 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// A checked size.
+/// Convert a checked size to `usize`.
 fn z(c: Ck) -> Result<usize, Error> {
     c.usize().ok_or_else(err)
 }
 
-/// BloscLZ (a FastLZ derivative), producing exactly `want` bytes.
+/// Decode BloscLZ, a derivative of FastLZ, producing exactly `want` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed input or another output size.
+/// [`Error::Corrupt`] for malformed input or for an output of another size.
 pub fn blosclz(input: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     let mut out: Vec<u8> = Vec::with_capacity(want);
     let mut ip = 0usize;
@@ -144,7 +145,7 @@ pub fn blosclz(input: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// One compressed stream of `want` bytes with the frame's codec.
+/// Decode one compressed stream of `want` bytes with the codec of the frame.
 pub(crate) fn stream(codec: u8, src: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     let out = match codec {
         0 => blosclz(src, want)?,
@@ -173,11 +174,11 @@ pub(crate) fn stream(codec: u8, src: &[u8], want: usize) -> Result<Vec<u8>, Erro
     Ok(out)
 }
 
-/// Decompress a Blosc (version 1 format) frame into at most `limit` bytes.
+/// Decompress a Blosc frame (version 1 format) into at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed frames or more than `limit` bytes;
-/// [`Error::Unsupported`] for Snappy, or LZ4/Zstandard without their features.
+/// [`Error::Corrupt`] for malformed frames or for more than `limit` bytes, and
+/// [`Error::Unsupported`] for Snappy, or for LZ4 and Zstandard without their features.
 pub fn decompress(src: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let header = src.get(..16).ok_or_else(err)?;
     let version = header.first().copied().ok_or_else(err)?;
@@ -251,13 +252,13 @@ pub fn decompress(src: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// A Blosc frame of `data` (elements of `typesize` bytes) as one block and one stream, with
-/// `codec` (LZ4, zlib or Zstandard) after the given shuffle; stored raw when that does not
-/// shrink it.
+/// Encode `data`, elements of `typesize` bytes, as a Blosc frame of one block and one stream.
+/// The stream applies the given shuffle and then `codec` (LZ4, zlib or Zstandard), and is stored
+/// uncompressed when that does not shrink it.
 ///
 /// # Errors
-/// [`Error::TooLarge`] beyond 4 GiB; [`Error::Unsupported`] for codecs this crate does not
-/// write (BloscLZ, Snappy; LZ4 and Zstandard without their features).
+/// [`Error::TooLarge`] beyond 4 GiB, and [`Error::Unsupported`] for codecs that this crate does not
+/// write (BloscLZ, Snappy, and LZ4 and Zstandard without their features).
 pub fn compress(
     data: &[u8],
     typesize: usize,

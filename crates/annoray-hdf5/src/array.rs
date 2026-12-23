@@ -1,4 +1,5 @@
-//! [`Array`]: the values of a dataset or attribute, with their element type chosen at runtime.
+//! The [`Array`] type, which holds the values of a dataset or attribute with an element type chosen
+//! at runtime.
 
 use std::fmt;
 
@@ -19,12 +20,13 @@ pub enum ValueType {
     U64,
     F32,
     F64,
-    /// UTF-8 text (fixed- or variable-length strings).
+    /// UTF-8 text, from fixed-length or variable-length strings.
     Str,
 }
 
 impl ValueType {
-    /// Bytes per element in memory (a pointer's 8 for strings, as netCDF-C counts them).
+    /// The number of bytes per element in memory, counting 8 bytes (one pointer) for a string, as
+    /// netCDF-C counts them.
     #[must_use]
     pub fn size(self) -> usize {
         match self {
@@ -54,7 +56,7 @@ impl fmt::Display for ValueType {
     }
 }
 
-/// An n-dimensional array of one of the element types HDF5 values are read as.
+/// An n-dimensional array of one of the element types as which HDF5 values are read.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 #[allow(missing_docs)]
@@ -91,7 +93,7 @@ macro_rules! each {
 }
 
 impl Array {
-    /// The element type.
+    /// The element type of the array.
     #[must_use]
     pub fn dtype(&self) -> ValueType {
         match self {
@@ -109,7 +111,7 @@ impl Array {
         }
     }
 
-    /// The shape.
+    /// The shape of the array.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         each!(self, a => a.shape())
@@ -127,13 +129,13 @@ impl Array {
         each!(self, a => a.len())
     }
 
-    /// Whether there are no elements.
+    /// Whether the array has no elements.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// An array of `dtype` with no elements (`None` unless some length in `shape` is 0).
+    /// An array of `dtype` without elements, or `None` unless some length in `shape` is 0.
     #[must_use]
     pub fn empty(dtype: ValueType, shape: &[usize]) -> Option<Self> {
         if shape.iter().product::<usize>() != 0 {

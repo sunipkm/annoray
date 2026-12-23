@@ -1,21 +1,27 @@
-//! `quantile`, `idxmin`/`idxmax` and weighted reductions, as in xarray.
+//! The `quantile`, `idxmin` and `idxmax` operations and weighted reductions, as in xarray.
 //!
-//! - **Quantiles** follow numpy's `quantile` (its interpolation formula exactly, so results
-//!   agree to the bit): methods linear (the default), lower, higher, nearest (ties to even)
-//!   and midpoint. A list of probabilities adds a leading `quantile` dimension; a single one
-//!   gives a scalar `quantile` coordinate. Units are kept (an order statistic of °C is °C).
-//! - **`idxmin`/`idxmax`** give the coordinate label of the extreme along a dimension; an
-//!   all-NaN lane gives NaN/NaT. Without `skipna`, NaN counts as the extreme (numpy's
-//!   `argmin`), so a lane with NaN gives the label of its first NaN, as in xarray.
-//! - **Weighted** sums, means, variances and standard deviations: weights broadcast by
-//!   dimension name, must not be NaN, and count only where the data is not NaN. Units follow
-//!   the arithmetic: a weighted sum has the unit of data × weights, a mean that of the data.
-//!   Weighted quantiles use xarray's algorithm (Kish's effective sample size, linear
-//!   interpolation; zero weights ignored).
+//! - **Quantiles** follow `quantile` of NumPy, with its interpolation formula exactly, so that the
+//!   results agree to the bit.
+//!   The methods are linear (the default), lower, higher, nearest (ties to even) and midpoint.
+//!   A list of probabilities adds a leading `quantile` dimension, and a single probability gives a
+//!   scalar `quantile` coordinate.
+//!   Units are kept, because an order statistic of °C is in °C.
+//! - **`idxmin` and `idxmax`** give the coordinate label of the extreme along a dimension.
+//!   An all-NaN lane gives NaN or NaT.
+//!   Without `skipna`, NaN counts as the extreme (as in `argmin` of NumPy), so a lane with NaN
+//!   gives
+//!   the label of its first NaN, as in xarray.
+//! - **Weighted** sums, means, variances and standard deviations: weights broadcast by dimension
+//!   name, must not be NaN, and count only where the data is not NaN.
+//!   Units follow the arithmetic: a weighted sum has the unit of data × weights, and a mean that of
+//!   the data.
+//!   Weighted quantiles use the algorithm of xarray (the effective sample size of Kish, and linear
+//!   interpolation), with zero weights ignored.
 //!
-//! Lazy data: quantiles and `idxmin`/`idxmax` read it in slabs along a kept dimension within
-//! the streaming budget (a quantile over every dimension needs all values at once and reads
-//! it whole); weighted reductions stay lazy and stream like the plain reductions.
+//! Lazy data: quantiles, `idxmin` and `idxmax` read it in slabs along a kept dimension within the
+//! streaming budget.
+//! A quantile over every dimension requires all values at once, and reads the data whole.
+//! Weighted reductions stay lazy, and stream as the plain reductions do.
 
 use ndarray::{Array2, ArrayD, IxDyn};
 
@@ -24,24 +30,25 @@ use crate::{
     Reduction, Repr, Result, Variable, VariableBase,
 };
 
-/// How to interpolate between order statistics (numpy's `method`).
+/// The interpolation between order statistics (`method` of NumPy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum QuantileMethod {
-    /// Linear between the two neighbouring order statistics (the default).
+    /// Linear interpolation between the two neighbouring order statistics (the default).
     #[default]
     Linear,
     /// The lower neighbour.
     Lower,
     /// The higher neighbour.
     Higher,
-    /// The nearest neighbour (ties to the even index, as numpy).
+    /// The nearest neighbour, with ties to the even index, as in NumPy.
     Nearest,
     /// Halfway between the two neighbours.
     Midpoint,
 }
 
-/// numpy's `_lerp`: `a + (b - a) t`, computed from the nearer end for monotonicity.
+/// Interpolate as `_lerp` of NumPy does: `a + (b - a) t`, computed from the nearer end for
+/// monotonicity.
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     let d = b - a;
     if t >= 0.5 {
@@ -51,7 +58,7 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     }
 }
 
-/// The `q`-quantile of sorted, NaN-free values.
+/// Returns the `q`-quantile of sorted values without NaN.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -80,9 +87,9 @@ fn quantile_sorted(v: &[f64], q: f64, method: QuantileMethod) -> f64 {
     }
 }
 
-/// The `qs`-quantiles of NaN-free `v` (reordered in place): by selection (O(n) per
-/// quantile) for one or two, by sorting for more. The same order statistics as sorting, so
-/// the same results.
+/// Returns the `qs`-quantiles of `v`, which has no NaN and is reordered in place.
+/// One or two quantiles are found by selection (O(n) per quantile), and more by sorting.
+/// Selection finds the same order statistics as sorting, so the results are the same.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -133,8 +140,9 @@ fn row_quantiles(v: &mut [f64], qs: &[f64], method: QuantileMethod) -> Vec<f64> 
         .collect()
 }
 
-/// The `qs`-quantiles of every lane of `v` along `dim` (kept dimensions in order), lanes in
-/// parallel and read where they lie; `None` for non-float data (the row path converts).
+/// Return the `qs`-quantiles of every lane of `v` along `dim`, with the kept dimensions in order.
+/// Lanes run in parallel and are read where they lie.
+/// The result is `None` for non-float data, which the row path converts.
 fn lane_quantiles<S: Repr>(
     v: &VariableBase<S>,
     dim: &Name,
@@ -183,8 +191,8 @@ fn lane_quantiles<S: Repr>(
     })
 }
 
-/// The data as rows: kept dimensions first (their names and shape), the reduced ones
-/// flattened into each row.
+/// The data as rows: the kept dimensions first (their names and shape), with the reduced
+/// dimensions flattened into each row.
 struct Rows {
     kept: Vec<Name>,
     shape: Vec<usize>,
@@ -236,7 +244,8 @@ fn shaped(shape: &[usize], v: Vec<f64>) -> Result<ArrayD<f64>> {
     ArrayD::from_shape_vec(IxDyn(shape), v).map_err(|e| CoreError::InvalidReduction(e.to_string()))
 }
 
-/// Coordinates that survive reducing `reduced` (none of their dimensions reduced).
+/// Return the coordinates that survive reducing `reduced`, which are those with none of their
+/// dimensions reduced.
 fn kept_coords<S: Repr>(
     da: &DataArrayBase<S>,
     reduced: &[Name],
@@ -257,14 +266,14 @@ fn quantile_coord(qs: &[f64], scalar: bool) -> Result<Variable> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The `qs` quantiles over `dims` (`..` for all). With `scalar_q`, `qs` must hold one
-    /// probability and no `quantile` dimension is added. NaNs are skipped with `skipna`
-    /// (otherwise a lane with a NaN gives NaN).
+    /// Compute the `qs` quantiles over `dims` (`..` for all dimensions).
+    /// With `scalar_q`, `qs` must hold one probability, and no `quantile` dimension is added.
+    /// NaNs are skipped with `skipna`; otherwise a lane with a NaN gives NaN.
     ///
     /// # Errors
     /// [`CoreError::InvalidReduction`] for probabilities outside `[0, 1]` (or several with
-    /// `scalar_q`); [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] for
-    /// non-numeric data.
+    /// `scalar_q`); [`CoreError::NoSuchDim`]; and [`CoreError::UnsupportedDType`] for non-numeric
+    /// data.
     pub fn quantile(
         &self,
         qs: &[f64],
@@ -330,8 +339,8 @@ impl<S: Repr> DataArrayBase<S> {
         self.quantile_result(qs, scalar_q, &reduced, (r.kept, r.shape), &per_row)
     }
 
-    /// The quantile array from each kept position's quantiles (in the kept dimensions'
-    /// order), with a leading `quantile` dimension for several.
+    /// Build the quantile array from the quantiles of each kept position (in the order of the kept
+    /// dimensions), with a leading `quantile` dimension for several quantiles.
     fn quantile_result(
         &self,
         qs: &[f64],
@@ -368,15 +377,16 @@ impl<S: Repr> DataArrayBase<S> {
             .with_attrs_from(self.attrs()))
     }
 
-    /// The label (coordinate value) of the minimum along `dim`.
+    /// Return the label (coordinate value) of the minimum along `dim`.
     ///
     /// # Errors
-    /// [`CoreError::NoIndex`] if `dim` has no coordinate; as for [`quantile`](Self::quantile).
+    /// [`CoreError::NoIndex`] if `dim` has no coordinate, and otherwise as for
+    /// [`quantile`](Self::quantile).
     pub fn idxmin(&self, dim: &str, skipna: bool) -> Result<DataArray> {
         self.idx_extreme(dim, skipna, false)
     }
 
-    /// The label (coordinate value) of the maximum along `dim`.
+    /// Return the label (coordinate value) of the maximum along `dim`.
     ///
     /// # Errors
     /// As for [`idxmin`](Self::idxmin).
@@ -447,7 +457,9 @@ impl<S: Repr> DataArrayBase<S> {
         out.where_(&cond)
     }
 
-    /// Reductions weighted by `weights` (broadcast by dimension name; no NaN).
+    /// Return reductions weighted by `weights`, which broadcast by dimension name and must not
+    /// contain
+    /// NaN.
     ///
     /// # Errors
     /// [`CoreError::InvalidReduction`] if the weights contain NaN.
@@ -460,7 +472,7 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// Weights must not be NaN (as xarray).
+/// Check that the weights are not NaN, as xarray requires.
 fn check_weights<R: Repr>(weights: &DataArrayBase<R>) -> Result<()> {
     // The minimum of the validity mask (streamed for lazy weights): below 1 means a NaN.
     let valid = DataArrayBase::from_parts(
@@ -477,7 +489,7 @@ fn check_weights<R: Repr>(weights: &DataArrayBase<R>) -> Result<()> {
     Ok(())
 }
 
-/// Weighted reductions of a data array: from [`DataArrayBase::weighted`].
+/// Weighted reductions of a data array, created by [`DataArrayBase::weighted`].
 #[derive(Debug, Clone)]
 pub struct Weighted {
     data: DataArray,
@@ -499,10 +511,10 @@ impl Weighted {
         x.reduce(Reduction::Sum, dims.to_vec(), &ReduceOptions::default())
     }
 
-    /// The sum of the weights where the data is not NaN (NaN where it is zero).
+    /// The sum of the weights where the data is not NaN, or NaN where that sum is zero.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; errors of the arithmetic.
+    /// [`CoreError::NoSuchDim`], and the errors of the arithmetic.
     pub fn sum_of_weights(&self, dims: impl ReduceDims) -> Result<DataArray> {
         let dims = self.dims(dims)?;
         self.weight_total(&dims)
@@ -525,7 +537,7 @@ impl Weighted {
         ))
     }
 
-    /// `Σ w·x` over `dims` (NaN data skipped), in the unit of data × weights.
+    /// Compute `Σ w·x` over `dims`, skipping NaN data, in the unit of data × weights.
     ///
     /// # Errors
     /// As for [`sum_of_weights`](Self::sum_of_weights).
@@ -537,7 +549,7 @@ impl Weighted {
         out.map(|r| r.with_attrs_from(self.data.attrs()))
     }
 
-    /// `Σ w·x / Σ w` over `dims`, counting weights only where the data is not NaN.
+    /// Compute `Σ w·x / Σ w` over `dims`, counting weights only where the data is not NaN.
     ///
     /// # Errors
     /// As for [`sum_of_weights`](Self::sum_of_weights).
@@ -554,8 +566,8 @@ impl Weighted {
         sum.try_div(&self.weight_total(dims)?)
     }
 
-    /// The weighted variance `Σ w·(x − mean)² / Σ w` (no degrees-of-freedom correction, as
-    /// xarray), in the data's unit squared.
+    /// Compute the weighted variance `Σ w·(x − mean)² / Σ w`, without a correction for degrees of
+    /// freedom (as in xarray), in the unit of the data squared.
     ///
     /// # Errors
     /// As for [`sum_of_weights`](Self::sum_of_weights).
@@ -574,7 +586,7 @@ impl Weighted {
         sum.try_div(&self.weight_total(dims)?)
     }
 
-    /// The square root of [`var`](Self::var), in the data's unit.
+    /// Compute the square root of [`var`](Self::var), in the unit of the data.
     ///
     /// # Errors
     /// As for [`sum_of_weights`](Self::sum_of_weights).
@@ -598,9 +610,10 @@ impl Weighted {
     }
 }
 
-/// xarray's weighted quantile of one lane (adapted there from Akinshin's reference
-/// implementation): zero weights dropped, Kish's effective sample size
-/// `n = (Σw)² / Σw²`, Hyndman–Fan type 7 (linear) positions `h = (n − 1) q + 1`.
+/// Compute the weighted quantile of one lane as xarray does (adapted there from the reference
+/// implementation of Akinshin).
+/// Zero weights are dropped, the effective sample size of Kish is `n = (Σw)² / Σw²`, and the
+/// positions are those of Hyndman–Fan type 7 (linear), `h = (n − 1) q + 1`.
 #[allow(clippy::cast_precision_loss)]
 fn weighted_quantile_1d(data: &[f64], weights: &[f64], qs: &[f64], skipna: bool) -> Vec<f64> {
     let nan = || vec![f64::NAN; qs.len()];
@@ -646,7 +659,7 @@ fn weighted_quantile_1d(data: &[f64], weights: &[f64], qs: &[f64], skipna: bool)
         .collect()
 }
 
-/// `a` broadcast against `b` by dimension name: `a × ones(b)` (units of `a` kept).
+/// Broadcast `a` against `b` by dimension name as `a × ones(b)`, keeping the units of `a`.
 fn broadcast_against(a: &DataArray, b: &DataArray) -> Result<DataArray> {
     let ones = Variable::new(
         b.dims().to_vec(),
@@ -665,9 +678,10 @@ fn broadcast_against(a: &DataArray, b: &DataArray) -> Result<DataArray> {
 }
 
 impl Weighted {
-    /// Weighted quantiles over `dims` (xarray's algorithm: Kish's effective sample size and
-    /// linear interpolation; zero weights ignored). `scalar_q` as for
-    /// [`DataArrayBase::quantile`].
+    /// Compute weighted quantiles over `dims` with the algorithm of xarray (the effective sample
+    /// size
+    /// of Kish, and linear interpolation), ignoring zero weights.
+    /// `scalar_q` is as for [`DataArrayBase::quantile`].
     ///
     /// # Errors
     /// As for [`DataArrayBase::quantile`].
@@ -734,7 +748,7 @@ impl Weighted {
     }
 }
 
-/// Weighted reductions of every numeric data variable: from [`DatasetBase::weighted`].
+/// Weighted reductions of every numeric data variable, created by [`DatasetBase::weighted`].
 #[derive(Debug, Clone)]
 pub struct DatasetWeighted {
     ds: Dataset,
@@ -742,7 +756,7 @@ pub struct DatasetWeighted {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Reductions of every numeric data variable weighted by `weights`.
+    /// Return reductions of every numeric data variable weighted by `weights`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::weighted`].
@@ -795,7 +809,7 @@ impl DatasetWeighted {
         dims.reduce_dims()
     }
 
-    /// [`Weighted::sum_of_weights`] of every variable.
+    /// Apply [`Weighted::sum_of_weights`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::sum_of_weights`].
@@ -807,7 +821,7 @@ impl DatasetWeighted {
         })
     }
 
-    /// [`Weighted::sum`] of every variable.
+    /// Apply [`Weighted::sum`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::sum`].
@@ -819,7 +833,7 @@ impl DatasetWeighted {
         })
     }
 
-    /// [`Weighted::mean`] of every variable.
+    /// Apply [`Weighted::mean`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::mean`].
@@ -831,7 +845,7 @@ impl DatasetWeighted {
         })
     }
 
-    /// [`Weighted::var`] of every variable.
+    /// Apply [`Weighted::var`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::var`].
@@ -843,7 +857,7 @@ impl DatasetWeighted {
         })
     }
 
-    /// [`Weighted::std`] of every variable.
+    /// Apply [`Weighted::std`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::std`].
@@ -855,7 +869,7 @@ impl DatasetWeighted {
         })
     }
 
-    /// [`Weighted::quantile`] of every variable.
+    /// Apply [`Weighted::quantile`] to every variable.
     ///
     /// # Errors
     /// As for [`Weighted::quantile`].
@@ -874,7 +888,7 @@ impl DatasetWeighted {
     }
 }
 
-/// Apply a DataArray operation to every numeric data variable that has any of `dims`.
+/// Apply a `DataArray` operation to every numeric data variable that has any of `dims`.
 fn per_variable<S: Repr>(
     ds: &DatasetBase<S>,
     dims: &[Name],
@@ -916,8 +930,8 @@ fn per_variable<S: Repr>(
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::quantile`] of every numeric data variable with any of `dims`
-    /// (variables without them are kept as they are; non-numeric ones are dropped).
+    /// Apply [`DataArrayBase::quantile`] to every numeric data variable with any of `dims`.
+    /// Variables without them are kept unchanged, and non-numeric variables are dropped.
     ///
     /// # Errors
     /// As for [`DataArrayBase::quantile`].
@@ -942,7 +956,7 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// [`DataArrayBase::idxmin`] of every numeric data variable along `dim`.
+    /// Apply [`DataArrayBase::idxmin`] to every numeric data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::idxmin`].
@@ -950,7 +964,7 @@ impl<S: Repr> DatasetBase<S> {
         per_variable(self, &[Name::from(dim)], |da| da.idxmin(dim, skipna))
     }
 
-    /// [`DataArrayBase::idxmax`] of every numeric data variable along `dim`.
+    /// Apply [`DataArrayBase::idxmax`] to every numeric data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::idxmin`].

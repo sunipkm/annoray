@@ -1,15 +1,18 @@
-//! Combining objects: [`concat`] along a dimension and [`merge`] of datasets.
+//! Combines objects: [`concat`] along a dimension, and [`merge`] of datasets.
 //!
-//! The defaults are xarray's *new* combine defaults (`use_new_combine_kwarg_defaults`): other
-//! dimensions must already be aligned ([`Join::Exact`]), only variables that have the
-//! concatenation dimension are concatenated, and for everything else the first object wins
-//! ([`Compat::Override`]). The older, more permissive behaviour (outer join, `equals` /
-//! `no_conflicts` checks, concatenating every data variable) is available through the options.
+//! The defaults are the new combine defaults of xarray (`use_new_combine_kwarg_defaults`).
+//! Other dimensions must already be aligned ([`Join::Exact`]).
+//! Data variables are concatenated when they have the concatenation dimension, or all of them when
+//! the dimension is new, and coordinates only when they have the dimension.
+//! For every other variable the first object takes precedence ([`Compat::Override`]).
+//! The older, more permissive behaviour, with an outer join, `equals` or `no_conflicts` checks and
+//! concatenation of every data variable, is available through the options.
 //!
-//! - **Units**: values in a compatible but different unit are converted to the first
-//!   object's unit; a unit in one object and none in another is an error.
-//! - **Element types**: mixed numeric types become `f64`; other mixes are an error.
-//! - **Attributes** come from the first object (xarray's `combine_attrs = "override"`).
+//! - **Units**: values in a compatible but different unit are converted to the unit of the first
+//!   object.
+//!   A unit in one object and none in another is an error.
+//! - **Element types**: mixed numeric types become `f64`, and other mixtures are an error.
+//! - **Attributes** come from the first object, as with xarray's `combine_attrs = "override"`.
 
 use indexmap::IndexMap;
 use ndarray::{ArrayD, Axis, IxDyn};
@@ -23,48 +26,49 @@ use crate::{
     TypedArray, Variable, VariableBase, View,
 };
 
-/// Which variables to concatenate besides those that have the concatenation dimension.
+/// The variables to concatenate besides those that have the concatenation dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Concat {
-    /// [`All`](Self::All) when the dimension is new, otherwise [`Minimal`](Self::Minimal)
-    /// (the default for data variables).
+    /// [`All`](Self::All) when the dimension is new, and [`Minimal`](Self::Minimal) otherwise.
+    /// This is the default for data variables.
     Auto,
-    /// Only variables with the dimension (the default for coordinates).
+    /// Only the variables with the dimension; the default for coordinates.
     #[default]
     Minimal,
-    /// Those whose values differ between objects, too.
+    /// Also the variables whose values differ between objects.
     Different,
-    /// All of them (each gains the dimension).
+    /// All variables, each of which gains the dimension.
     All,
 }
 
-/// How to combine variables of the same name that are not concatenated.
+/// The combination of variables of the same name that are not concatenated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Compat {
-    /// Take the first object's variable (the default).
+    /// Takes the variable of the first object; the default.
     #[default]
     Override,
-    /// Values (NaN equal to NaN), dimensions and units must be equal.
+    /// Requires equal values, with NaN equal to NaN, and equal dimensions and units.
     Equals,
-    /// As [`Equals`](Self::Equals), and attributes too.
+    /// Requires what [`Equals`](Self::Equals) requires, and equal attributes.
     Identical,
-    /// Where both have a non-NaN value it must be equal; NaNs are filled from the others.
+    /// Requires equal values where both variables have a value that is not NaN; NaN values are
+    /// filled from the other variables.
     NoConflicts,
 }
 
-/// Options for [`concat()`] and [`concat_datasets`].
+/// The options of [`concat()`] and [`concat_datasets`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ConcatOptions {
-    /// How to align the other dimensions.
+    /// The alignment of the other dimensions.
     pub join: Join,
-    /// Which data variables to concatenate.
+    /// The data variables to concatenate.
     pub data_vars: Concat,
-    /// Which coordinates to concatenate.
+    /// The coordinates to concatenate.
     pub coords: Concat,
-    /// How to combine what is not concatenated.
+    /// The combination of the variables that are not concatenated.
     pub compat: Compat,
 }
 
@@ -80,8 +84,8 @@ impl Default for ConcatOptions {
 }
 
 impl ConcatOptions {
-    /// xarray's current (pre-2026) defaults: outer join, all data variables, coordinates
-    /// that differ, `equals`.
+    /// Return the legacy defaults of xarray, which precede `use_new_combine_kwarg_defaults`.
+    /// They are an outer join, all data variables, the coordinates that differ, and `equals`.
     #[must_use]
     pub const fn legacy() -> Self {
         Self {
@@ -99,14 +103,14 @@ impl ConcatOptions {
         self
     }
 
-    /// Set which data variables to concatenate.
+    /// Set the data variables to concatenate.
     #[must_use]
     pub const fn data_vars(mut self, which: Concat) -> Self {
         self.data_vars = which;
         self
     }
 
-    /// Set which coordinates to concatenate.
+    /// Set the coordinates to concatenate.
     #[must_use]
     pub const fn coords(mut self, which: Concat) -> Self {
         self.coords = which;
@@ -121,13 +125,13 @@ impl ConcatOptions {
     }
 }
 
-/// Options for [`merge`].
+/// The options of [`merge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MergeOptions {
-    /// How to align dimensions.
+    /// The alignment of the dimensions.
     pub join: Join,
-    /// How to combine variables of the same name.
+    /// The combination of variables of the same name.
     pub compat: Compat,
 }
 
@@ -141,7 +145,8 @@ impl Default for MergeOptions {
 }
 
 impl MergeOptions {
-    /// xarray's current (pre-2026) defaults: outer join, `no_conflicts`.
+    /// Return the legacy defaults of xarray, which precede `use_new_combine_kwarg_defaults`: an
+    /// outer join and `no_conflicts`.
     #[must_use]
     pub const fn legacy() -> Self {
         Self {
@@ -181,7 +186,8 @@ fn is_numeric(d: DType) -> bool {
 
 // ----- equality -----
 
-/// xarray's `equals`: same dimensions, unit and values, with NaN equal to NaN.
+/// Test equality as xarray's `equals` does: the same dimensions, unit and values, with NaN equal
+/// to NaN.
 fn equivalent<A: Repr, B: Repr>(a: &VariableBase<A>, b: &VariableBase<B>) -> Result<bool> {
     if a.dims() != b.dims()
         || a.shape() != b.shape()
@@ -228,7 +234,8 @@ fn combine_compat(parts: &[&Variable], compat: Compat, name: &Name) -> Result<Va
     }
 }
 
-/// `a` with its NaNs filled from `b`; an error where both have different non-NaN values.
+/// Return `a` with its NaN values filled from `b`, or an error where the two have different values
+/// that are not NaN.
 fn fill_from(a: &Variable, b: &Variable, name: &Name) -> Result<Variable> {
     if equivalent(a, b)? {
         return Ok(a.clone());
@@ -259,7 +266,8 @@ fn fill_from(a: &Variable, b: &Variable, name: &Name) -> Result<Variable> {
 
 // ----- concatenation -----
 
-/// `a` with an axis of length `len` inserted at `at` (if given) and axes permuted by `order`.
+/// Return `a` with an axis of length `len` inserted at `at`, if given, and its axes permuted by
+/// `order`.
 fn prep_as<T: Element>(
     a: &TypedArray<View<'_>>,
     insert: Option<(usize, usize)>,
@@ -299,7 +307,8 @@ fn concat_as<T: Element>(
     ndarray::concatenate(Axis(axis), &views).ok().map(T::wrap)
 }
 
-/// Concatenate one variable's parts along `dim` (`lens`: each object's length along it).
+/// Concatenate the parts of one variable along `dim`; `lens` holds the length of each object along
+/// it.
 fn concat_vars(parts: &[&Variable], dim: &Name, lens: &[usize], name: &Name) -> Result<Variable> {
     let bad = |why: &str| cannot(name, why);
     let template = parts
@@ -421,7 +430,7 @@ fn names<'a>(maps: impl Iterator<Item = &'a IndexMap<Name, Variable>>) -> Vec<Na
     out
 }
 
-/// Align `datasets` (owned copies; lazy data stays lazy when nothing moves).
+/// Align `datasets` as owned copies; lazy data stays lazy when no label moves.
 fn aligned<S: Repr>(
     datasets: &[&DatasetBase<S>],
     join: Join,
@@ -445,10 +454,11 @@ fn aligned<S: Repr>(
 /// Concatenate datasets along `dim`, an existing dimension or a new one.
 ///
 /// # Errors
-/// Alignment errors ([`CoreError::NotAligned`] under the default exact join);
-/// [`CoreError::CannotCombine`] for variables missing from some datasets, differing
-/// dimensions, units or element types, or (with [`Compat::Equals`]) differing values;
-/// unit errors for incompatible units; [`CoreError::Read`] if lazy data cannot be read.
+/// Alignment errors, which are [`CoreError::NotAligned`] under the default exact join.
+/// [`CoreError::CannotCombine`] for variables missing from some datasets, for differing dimensions,
+/// units or element types, or, with [`Compat::Equals`], for differing values.
+/// Unit errors for incompatible units.
+/// [`CoreError::Read`] if lazy data cannot be read.
 pub fn concat_datasets<S: Repr>(
     datasets: &[&DatasetBase<S>],
     dim: &str,
@@ -518,11 +528,11 @@ pub fn concat_datasets<S: Repr>(
 
 const TMP: &str = "__annoray_data__";
 
-/// Concatenate data arrays along `dim`, an existing dimension or a new one. The result has
-/// the first array's name.
+/// Concatenate data arrays along `dim`, an existing dimension or a new one.
+/// The result has the name of the first array.
 ///
 /// # Errors
-/// As for [`concat_datasets`].
+/// The same errors as [`concat_datasets`].
 pub fn concat<S: Repr>(
     arrays: &[&DataArrayBase<S>],
     dim: &str,
@@ -549,15 +559,15 @@ pub fn concat<S: Repr>(
     Ok(DataArrayBase::from_parts(name, var, coords))
 }
 
-/// Merge datasets: align them, then combine variables of the same name. A dimension
-/// coordinate (an index) takes precedence over non-index coordinates of the same name,
-/// which are dropped, as in xarray.
+/// Merge datasets: aligns them, then combines the variables of the same name.
+/// A dimension coordinate, which is an index, takes precedence over non-index coordinates of the
+/// same name, which are dropped, as in xarray.
 ///
 /// # Errors
-/// Alignment errors ([`CoreError::NotAligned`] under the default exact join);
-/// [`CoreError::CannotCombine`] for conflicts under [`Compat::Equals`],
-/// [`Compat::Identical`] or [`Compat::NoConflicts`], or a name that is a coordinate in one
-/// dataset and a data variable in another.
+/// Alignment errors, which are [`CoreError::NotAligned`] under the default exact join.
+/// [`CoreError::CannotCombine`] for conflicts under [`Compat::Equals`], [`Compat::Identical`] or
+/// [`Compat::NoConflicts`], or for a name that is a coordinate in one dataset and a data variable
+/// in another.
 pub fn merge<S: Repr>(datasets: &[&DatasetBase<S>], opts: &MergeOptions) -> Result<Dataset> {
     let aligned = aligned(datasets, opts.join, None)?;
     let mut out = Dataset::new();
@@ -597,7 +607,7 @@ pub fn merge<S: Repr>(datasets: &[&DatasetBase<S>], opts: &MergeOptions) -> Resu
     Ok(out)
 }
 
-/// The first label of a dimension coordinate, comparable across datasets.
+/// Return the first label of a dimension coordinate, comparable across datasets.
 fn first_key<S: Repr>(ds: &DatasetBase<S>, dim: &Name) -> Result<Vec<crate::align::Key>> {
     let c = ds
         .coords()
@@ -610,14 +620,18 @@ fn first_key<S: Repr>(ds: &DatasetBase<S>, dim: &Name) -> Result<Vec<crate::alig
     })
 }
 
-/// Combine datasets that tile one dimension (xarray's `combine_by_coords`, in one
-/// dimension): find the dimension whose coordinates differ, order the datasets by it (its
-/// coordinate may run either way, but must be monotonic once combined) and concatenate
-/// along it. When no dimension differs, the datasets are merged. Lazy data stays lazy.
+/// Combine datasets that tile one dimension, as xarray's `combine_by_coords` does in one
+/// dimension.
+/// It finds the dimension whose coordinates differ and orders the datasets by it.
+/// The coordinate may run in either direction, but must be monotonic once combined.
+/// The datasets are then concatenated along that dimension.
+/// When no dimension differs, the datasets are merged.
+/// Lazy data stays lazy.
 ///
 /// # Errors
-/// [`CoreError::CannotCombine`] if the datasets differ along several dimensions, or the
-/// combined coordinate is not monotonic; otherwise as for [`concat_datasets`] or [`merge`].
+/// [`CoreError::CannotCombine`] if the datasets differ along several dimensions, or if the combined
+/// coordinate is not monotonic.
+/// Otherwise, the same errors as [`concat_datasets`] or [`merge`].
 pub fn combine_by_coords<S: Repr>(
     datasets: &[&DatasetBase<S>],
     opts: &ConcatOptions,

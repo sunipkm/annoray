@@ -1,4 +1,4 @@
-//! `quantile`, `idxmin`/`idxmax`, `weighted` and `coarsen` for data arrays and datasets.
+//! Implements `quantile`, `idxmin`, `idxmax`, `weighted` and `coarsen` of arrays and datasets.
 
 use annoray::{
     Boundary, Coarsen, CoarsenOptions, DataArray, Dataset, DatasetCoarsen, DatasetWeighted,
@@ -13,7 +13,7 @@ use crate::native::{
     PyDataArray, PyDataset, merge_kwargs, new_da, new_ds, reduce_dims, reduction_from,
 };
 
-/// Probabilities: one number (a scalar quantile) or a sequence.
+/// Read the probabilities `q`, which are one number (a scalar quantile) or a sequence.
 fn probabilities(q: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, bool)> {
     if q.is_instance_of::<PyFloat>() || q.is_instance_of::<PyInt>() {
         return Ok((vec![q.extract()?], true));
@@ -90,8 +90,9 @@ fn windows<'py>(
 
 #[pymethods]
 impl PyDataArray {
-    /// Quantiles over `dim` (all dimensions by default), as numpy's `quantile` `method`. A
-    /// sequence `q` adds a leading `quantile` dimension.
+    /// Compute quantiles over `dim`, which defaults to all dimensions.
+    /// `method` is a method of the `quantile` function of NumPy.
+    /// A sequence `q` adds a leading `quantile` dimension.
     #[pyo3(signature = (q, dim=None, method="linear", skipna=true))]
     fn quantile(
         &self,
@@ -111,19 +112,21 @@ impl PyDataArray {
         new_da(py, out.py_err()?)
     }
 
-    /// The coordinate label of the minimum along `dim` (NaN/NaT for all-NaN lanes).
+    /// Return the coordinate label of the minimum along `dim`.
+    /// A lane that holds only NaN gives NaN or NaT.
     #[pyo3(signature = (dim, skipna=true))]
     fn idxmin(&self, py: Python<'_>, dim: &str, skipna: bool) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.idxmin(dim, skipna)).py_err()?)
     }
 
-    /// The coordinate label of the maximum along `dim` (NaN/NaT for all-NaN lanes).
+    /// Return the coordinate label of the maximum along `dim`.
+    /// A lane that holds only NaN gives NaN or NaT.
     #[pyo3(signature = (dim, skipna=true))]
     fn idxmax(&self, py: Python<'_>, dim: &str, skipna: bool) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.idxmax(dim, skipna)).py_err()?)
     }
 
-    /// Weighted reductions: `da.weighted(w).mean("lat")`.
+    /// Create weighted reductions: `da.weighted(w).mean("lat")`.
     fn weighted(&self, weights: &Bound<'_, PyDataArray>) -> PyResult<PyWeighted> {
         Ok(PyWeighted {
             inner: Weights::Da(Box::new(
@@ -132,7 +135,7 @@ impl PyDataArray {
         })
     }
 
-    /// Block reductions: `da.coarsen(time=4, boundary="trim").mean()`.
+    /// Create block reductions: `da.coarsen(time=4, boundary="trim").mean()`.
     #[pyo3(signature = (dim=None, boundary="exact", side="left", coord_func="mean", **kwargs))]
     fn coarsen(
         &self,
@@ -153,7 +156,7 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Quantiles of every numeric variable over `dim`.
+    /// Compute the quantiles of every numeric variable over `dim`.
     #[pyo3(signature = (q, dim=None, method="linear", skipna=true))]
     fn quantile(
         &self,
@@ -173,19 +176,19 @@ impl PyDataset {
         new_ds(py, out.py_err()?)
     }
 
-    /// The coordinate label of each variable's minimum along `dim`.
+    /// Return the coordinate label of the minimum of each variable along `dim`.
     #[pyo3(signature = (dim, skipna=true))]
     fn idxmin(&self, py: Python<'_>, dim: &str, skipna: bool) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.idxmin(dim, skipna)).py_err()?)
     }
 
-    /// The coordinate label of each variable's maximum along `dim`.
+    /// Return the coordinate label of the maximum of each variable along `dim`.
     #[pyo3(signature = (dim, skipna=true))]
     fn idxmax(&self, py: Python<'_>, dim: &str, skipna: bool) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.idxmax(dim, skipna)).py_err()?)
     }
 
-    /// Weighted reductions of every numeric variable: `ds.weighted(w).mean("lat")`.
+    /// Create weighted reductions of every numeric variable: `ds.weighted(w).mean("lat")`.
     fn weighted(&self, weights: &Bound<'_, PyDataArray>) -> PyResult<PyWeighted> {
         Ok(PyWeighted {
             inner: Weights::Ds(Box::new(
@@ -194,7 +197,7 @@ impl PyDataset {
         })
     }
 
-    /// Block reductions of every variable: `ds.coarsen(time=4).mean()`.
+    /// Create block reductions of every variable: `ds.coarsen(time=4).mean()`.
     #[pyo3(signature = (dim=None, boundary="exact", side="left", coord_func="mean", **kwargs))]
     fn coarsen(
         &self,
@@ -218,7 +221,7 @@ enum Weights {
     Ds(Box<DatasetWeighted>),
 }
 
-/// Weighted reductions: from `DataArray.weighted` / `Dataset.weighted`.
+/// Computes weighted reductions, as returned by `DataArray.weighted` and `Dataset.weighted`.
 #[pyclass(frozen, name = "Weighted", module = "annoray")]
 pub(crate) struct PyWeighted {
     inner: Weights,
@@ -263,7 +266,8 @@ weighted_ops!(
 
 #[pymethods]
 impl PyWeighted {
-    /// Weighted quantiles (xarray's algorithm: Kish's effective sample size, linear).
+    /// Compute weighted quantiles with the algorithm of xarray.
+    /// The algorithm uses Kish's effective sample size and linear interpolation.
     #[pyo3(signature = (q, *, dim=None, skipna=true))]
     fn quantile(
         &self,
@@ -298,7 +302,7 @@ enum Blocks {
     Ds(Box<DatasetCoarsen>),
 }
 
-/// Block reductions: from `coarsen`.
+/// Computes block reductions, as returned by `coarsen`.
 #[pyclass(frozen, name = "Coarsen", module = "annoray")]
 pub(crate) struct PyCoarsen {
     inner: Blocks,
@@ -322,7 +326,7 @@ impl PyCoarsen {
 
 #[pymethods]
 impl PyCoarsen {
-    /// The windows as dimensions: `da.coarsen(x=2).construct(x=("x_coarse", "x_fine"))`.
+    /// Return the windows as dimensions: `da.coarsen(x=2).construct(x=("x_coarse", "x_fine"))`.
     #[pyo3(signature = (window_dim=None, **kwargs))]
     fn construct(
         &self,

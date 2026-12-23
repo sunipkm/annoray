@@ -1,10 +1,13 @@
-"""Plotting with matplotlib, following ``xarray.plot``: ``da.plot()`` and ``da.plot.<kind>()``
-(``line``, ``step``, ``hist``, ``scatter``, ``pcolormesh``, ``imshow``, ``contour``,
-``contourf``, ``surface``), ``ds.plot.<kind>()`` (``scatter``, ``quiver``, ``streamplot``),
-and :class:`FacetGrid` small multiples through ``row``/``col``.
+"""Plotting with matplotlib, following ``xarray.plot``.
+
+``da.plot()`` and ``da.plot.<kind>()`` plot a DataArray (``line``, ``step``, ``hist``,
+``scatter``, ``pcolormesh``, ``imshow``, ``contour``, ``contourf``, ``surface``).
+``ds.plot.<kind>()`` plots a Dataset (``scatter``, ``quiver``, ``streamplot``).
+:class:`FacetGrid` draws small multiples through ``row`` and ``col``.
 
 Axis and colorbar labels come from ``long_name`` (else ``standard_name``, else the name)
-and the array's unit. matplotlib is imported on first use.
+and the unit of the array.
+The matplotlib package is imported on first use.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ if TYPE_CHECKING:
 
 
 def _require_matplotlib() -> None:
-    """Plotting needs matplotlib, which is an optional extra."""
+    """Require matplotlib, which is an optional dependency of plotting."""
     if find_spec("matplotlib") is None:
         raise ImportError("plotting needs matplotlib: install it with `pip install annoray[plot]`")
 
@@ -61,7 +64,7 @@ __all__ = [
 
 
 class DataArrayPlotAccessor:
-    """``da.plot``: call it for the default plot by rank, or pick a kind."""
+    """The accessor ``da.plot``: call it for the default plot by rank, or choose a kind."""
 
     __slots__ = ("_da",)
 
@@ -101,7 +104,7 @@ class DataArrayPlotAccessor:
 
 
 class DatasetPlotAccessor:
-    """``ds.plot``: plots of variables against each other."""
+    """The accessor ``ds.plot``: plots of variables against each other."""
 
     __slots__ = ("_ds",)
 

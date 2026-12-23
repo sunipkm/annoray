@@ -1,8 +1,9 @@
-"""Shared machinery of the plotting module: labels, colormap parameters, axes handling.
+"""Shared machinery of the plotting module: labels, colormap parameters and axes handling.
 
-Semantics follow ``xarray.plot`` (labels from CF attributes, robust and divergent colormap
-heuristics, discrete levels, interval inference) so that plots of the same data agree. Units
-come from the array's own unit rather than from a ``units`` attribute.
+The semantics follow ``xarray.plot`` (labels from CF attributes, robust and divergent
+colormap heuristics, discrete levels, interval inference), so that plots of the same data
+agree.
+Units come from the unit of the array rather than from a ``units`` attribute.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def import_pyplot() -> Any:
 
 
 def units_of(da: DataArray) -> str | None:
-    """The array's unit; else a ``units``/``unit`` attribute."""
+    """Return the unit of the array, or else a ``units`` or ``unit`` attribute."""
     if da.units is not None:
         return da.units
     for key in ("units", "unit"):
@@ -48,8 +49,9 @@ def units_of(da: DataArray) -> str | None:
 
 
 def label(da: DataArray | None, extra: str = "") -> str:
-    """``long_name`` (else ``standard_name``, else the name) and ``[units]``, wrapped at 30
-    characters unless the name is LaTeX."""
+    """Return ``long_name`` (else ``standard_name``, else the name) and ``[units]``.
+
+    The label is wrapped at 30 characters unless the name is LaTeX."""
     if da is None:
         return ""
     attrs = da.attrs
@@ -69,7 +71,7 @@ def label(da: DataArray | None, extra: str = "") -> str:
 
 
 def format_item(x: Any) -> str:
-    """A scalar coordinate value as ``xarray.plot`` titles show it."""
+    """Format a scalar coordinate value as the titles of ``xarray.plot`` show it."""
     a = np.asarray(x)
     if a.dtype.kind == "M":
         ns = a.astype("datetime64[ns]")
@@ -85,7 +87,7 @@ def format_item(x: Any) -> str:
 
 
 def title_for_slice(da: DataArray | Dataset, truncate: int = 50) -> str:
-    """``"lat = 75.0 [degrees_north], time = 2013-01-01"`` from the size-1 coordinates."""
+    """Return ``"lat = 75.0 [degrees_north], time = 2013-01-01"`` from size-1 coordinates."""
     parts = []
     for name, c in da.coords.items():
         if c.size == 1:
@@ -102,7 +104,7 @@ def title_for_slice(da: DataArray | Dataset, truncate: int = 50) -> str:
 
 
 def coord(da: DataArray | Dataset, name: str) -> DataArray:
-    """A coordinate (or variable) by name; a bare dimension becomes ``0..n-1``."""
+    """Return a coordinate or variable by name; a bare dimension becomes ``0..n-1``."""
     from annoray._annoray import DataArray as _DA
     from annoray._annoray import Dataset as _DS
 
@@ -126,7 +128,7 @@ def check_name(da: DataArray | Dataset, value: str | None, what: str) -> None:
 
 
 def infer_xy(da: DataArray, x: str | None, y: str | None) -> tuple[str, str]:
-    """The x and y names of a 2-D plot (by default y is the first dimension)."""
+    """Return the x and y names of a 2-D plot; by default, y is the first dimension."""
     if x is not None and x == y:
         raise ValueError("x and y cannot be equal.")
     if x is None and y is None:
@@ -148,7 +150,7 @@ def infer_xy(da: DataArray, x: str | None, y: str | None) -> tuple[str, str]:
 
 
 def squeezed(da: DataArray, keep: Iterable[str | None] = ()) -> DataArray:
-    """Drop length-1 dimensions (keeping them as scalar coordinates), except ``keep``."""
+    """Drop length-1 dimensions except ``keep``, and keeps them as scalar coordinates."""
     keep = set(keep)
     drop = {d: 0 for d, n in da.sizes.items() if n == 1 and d not in keep}
     return da.isel(drop) if drop else da
@@ -246,8 +248,10 @@ def is_monotonic(c: np.ndarray, axis: int = 0) -> bool:
 def interval_breaks(
     c: Any, axis: int = 0, scale: str | None = None, check_monotonic: bool = False
 ) -> np.ndarray:
-    """Cell edges from cell centres (half-way between neighbours, extrapolated at the ends;
-    in log space for ``scale="log"``)."""
+    """Return cell edges from cell centres.
+
+    Each edge lies half-way between neighbours, and the end edges are extrapolated.
+    With ``scale="log"``, the edges are computed in log space."""
     c = np.asarray(c)
     if check_monotonic and not is_monotonic(c, axis):
         raise ValueError(
@@ -272,7 +276,9 @@ def interval_breaks(
 
 
 def as_colour_values(a: np.ndarray) -> np.ndarray:
-    """Values a colormap can take: dates as matplotlib date numbers, durations in seconds."""
+    """Return values that a colormap accepts.
+
+    Dates become matplotlib date numbers, and durations become seconds."""
     if a.dtype.kind == "M":
         import matplotlib.dates as mdates
 
@@ -283,7 +289,7 @@ def as_colour_values(a: np.ndarray) -> np.ndarray:
 
 
 def date_colorbar(cbar: Any, values: np.ndarray) -> None:
-    """Date tick labels on a colorbar of date numbers."""
+    """Set date tick labels on a colorbar of date numbers."""
     if values.dtype.kind == "M":
         import matplotlib.dates as mdates
 
@@ -320,7 +326,7 @@ def _palette(cmap: Any, n: int) -> np.ndarray:
 
 
 def discrete_cmap(cmap: Any, levels: Sequence[float], extend: str, filled: bool) -> tuple:
-    """A colormap with one colour per level interval, and its norm."""
+    """Return a colormap with one colour per level interval, and its norm."""
     import matplotlib.colors as mcolors
 
     if len(levels) == 1:
@@ -354,10 +360,13 @@ def cmap_params(
     filled: bool = True,
     norm: Normalize | None = None,
 ) -> dict[str, Any]:
-    """Colormap, limits, levels and norm for ``data``, with xarray's heuristics: robust
-    limits from the 2nd and 98th percentiles; a divergent, symmetric map when the data
-    straddle zero or ``center`` is given (``center=False`` disables it); integer ``levels``
-    become nice tick values; ``extend`` follows from data outside the limits."""
+    """Return the colormap, limits, levels and norm for ``data``, with the heuristics of xarray.
+
+    Robust limits come from the 2nd and 98th percentiles.
+    A divergent, symmetric map is used when the data straddle zero or ``center`` is given,
+    and ``center=False`` disables it.
+    An integer ``levels`` becomes tick values at round numbers.
+    ``extend`` follows from data outside the limits."""
     import matplotlib.colors as mcolors
     import matplotlib.ticker as mticker
 

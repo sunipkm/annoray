@@ -1,56 +1,63 @@
-//! Lossy quantization of floats before compression, as netCDF-C 4.9 does it
+//! Lossy quantization of floats before compression, as netCDF-C 4.9 performs it
 //! (`nc_def_var_quantize`), and netCDF4-python's `least_significant_digit`.
 //!
-//! Quantization keeps the significant digits (or bits) asked for and sets the rest of each
-//! mantissa to a pattern that compresses well; it is recorded in an attribute that names the
-//! algorithm (`_QuantizeBitGroomNumberOfSignificantDigits`, …), which readers keep as
-//! information only: the stored values are the quantized ones.
+//! Quantization keeps the requested significant digits or bits, and sets the rest of each mantissa
+//! to a pattern that compresses well.
+//! It is recorded in an attribute that names the algorithm, such as
+//! `_QuantizeBitGroomNumberOfSignificantDigits`.
+//! Readers keep that attribute as information only, because the stored values are the quantized
+//! ones.
 //!
-//! - **BitGroom** keeps `ceil(nsd · log₂10) + 1` mantissa bits and alternately clears
-//!   (even positions) and sets (odd positions) the others, so the errors average out.
-//! - **GranularBitRound** works out, for each value, how many bits its `nsd` decimal digits
-//!   need, and rounds to them (round half up on the bit pattern).
+//! - **BitGroom** keeps `ceil(nsd · log₂10) + 1` mantissa bits.
+//!   It alternately clears the other bits (at even positions) and sets them (at odd positions), so
+//!   that the errors average out.
+//! - **GranularBitRound** determines, for each value, how many bits its `nsd` decimal digits
+//!   require, and rounds to them, half up on the bit pattern.
 //! - **BitRound** rounds every value to `nsb` mantissa bits.
 //!
-//! The results are netCDF-C's bit for bit (checked against netCDF-C 4.9.3), with these
+//! The results match netCDF-C bit for bit, as checked against netCDF-C 4.9.3, with the following
 //! deliberate differences:
 //!
-//! - Where netCDF-C computes `a·b + c` in floating point, a fused multiply-add is used:
-//!   netCDF-C's own result at the rare values where this matters depends on whether its
-//!   compiler fused the operation (Apple's clang does); annoray's is the same everywhere.
-//! - A precision at or beyond what the type holds (7 digits for `f32` in BitGroom) leaves the
-//!   values as they are; netCDF-C shifts by a negative amount there (undefined behaviour in C)
-//!   and stores arbitrary bits.
-//! - NaN, ±∞, ±0 and the fill value are left as they are (netCDF-C's BitGroom sets mantissa
-//!   bits of ±∞, making them NaN, and turns −0 into a tiny negative number).
+//! - Where netCDF-C computes `a·b + c` in floating point, a fused multiply-add is used.
+//!   The result of netCDF-C at the rare values where this matters depends on whether its compiler
+//!   fused the operation, as Apple's clang does.
+//!   The result of annoray is the same on every platform.
+//! - A precision at or beyond what the type holds, such as 7 digits for `f32` in BitGroom, leaves
+//!   the values as they are.
+//!   There, netCDF-C shifts by a negative amount, which is undefined behaviour in C, and stores
+//!   arbitrary bits.
+//! - NaN, ±∞, ±0 and the fill value are left as they are.
+//!   BitGroom in netCDF-C sets mantissa bits of ±∞, which makes them NaN, and turns −0 into a tiny
+//!   negative number.
 //!
-//! `least_significant_digit = d` is netCDF4-python's: values are rounded (half to even) to a
+//! `least_significant_digit = d` follows netCDF4-python: values are rounded, half to even, to a
 //! multiple of `2⁻ᵇ` with `b = ceil(log₂ 10^d)`, the power of two just finer than `10⁻ᵈ`.
 
 /// A netCDF-C quantization algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum QuantizeMode {
-    /// Alternately shave and set the bits beyond the significant digits.
+    /// Alternately clears and sets the bits beyond the significant digits.
     BitGroom,
-    /// Round each value to the bits its significant decimal digits need.
+    /// Rounds each value to the bits that its significant decimal digits require.
     GranularBitRound,
-    /// Round to a number of significant bits.
+    /// Rounds to a number of significant bits.
     BitRound,
 }
 
-/// A quantization: the algorithm and its precision (decimal digits; bits for
-/// [`QuantizeMode::BitRound`]).
+/// A quantization: the algorithm and its precision, in decimal digits, or in bits for
+/// [`QuantizeMode::BitRound`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quantize {
     /// The algorithm.
     pub mode: QuantizeMode,
-    /// Significant decimal digits (BitGroom, GranularBitRound) or bits (BitRound).
+    /// The number of significant decimal digits for BitGroom and GranularBitRound, or of bits for
+    /// BitRound.
     pub nsd: u8,
 }
 
 impl Quantize {
-    /// The attribute netCDF-C records the quantization in.
+    /// Return the attribute in which netCDF-C records the quantization.
     #[must_use]
     pub fn attribute(&self) -> &'static str {
         match self.mode {
@@ -60,7 +67,8 @@ impl Quantize {
         }
     }
 
-    /// The quantization an attribute records, if `name` is one of netCDF-C's.
+    /// Return the quantization that an attribute records, if `name` is one of the attributes of
+    /// netCDF-C.
     #[must_use]
     pub fn from_attribute(name: &str, nsd: u8) -> Option<Self> {
         let mode = match name {
@@ -72,8 +80,9 @@ impl Quantize {
         Some(Self { mode, nsd })
     }
 
-    /// The precision netCDF-C accepts for a type with `mantissa` explicit bits (23 or 52):
-    /// 1–7 or 1–15 decimal digits, 1–23 or 1–52 bits.
+    /// Return the precisions that netCDF-C accepts for a type with `mantissa` explicit bits
+    /// (23 or 52).
+    /// These are 1–7 or 1–15 decimal digits, and 1–23 or 1–52 bits.
     #[must_use]
     pub fn valid_for(&self, mantissa: u32) -> bool {
         let max = match self.mode {
@@ -85,12 +94,13 @@ impl Quantize {
     }
 }
 
-/// netCDF-C's constants (`M_LN10 / M_LN2`, `M_LN2 / M_LN10`): they round differently from
-/// `log2(10)` and `log10(2)`, which matters where a digit count falls on an integer.
+/// The constants of netCDF-C (`M_LN10 / M_LN2` and `M_LN2 / M_LN10`).
+/// They round differently from `log2(10)` and `log10(2)`, which matters where a digit count falls
+/// on an integer.
 const BIT_PER_DGT: f64 = std::f64::consts::LN_10 / std::f64::consts::LN_2;
 const DGT_PER_BIT: f64 = std::f64::consts::LN_2 / std::f64::consts::LN_10;
 
-/// Mask arithmetic for one float width.
+/// The mask arithmetic for one float width.
 pub(crate) trait Bits: Copy {
     const MANT: u32;
     fn bits(self) -> u64;
@@ -125,7 +135,7 @@ impl Bits for f64 {
     }
 }
 
-/// All ones in the width of `T`.
+/// Return all ones in the width of `T`.
 fn all_ones<T: Bits>() -> u64 {
     if T::MANT == 23 {
         u64::from(u32::MAX)
@@ -134,7 +144,7 @@ fn all_ones<T: Bits>() -> u64 {
     }
 }
 
-/// Round half up to `keep` mantissa bits (BitRound's and GranularBitRound's step).
+/// Round half up to `keep` mantissa bits, the step of BitRound and GranularBitRound.
 fn round_to<T: Bits>(x: T, keep: i64) -> T {
     let zro = i64::from(T::MANT).saturating_sub(keep);
     if zro <= 0 || zro > i64::from(T::MANT) {
@@ -152,9 +162,9 @@ fn skip<T: Bits>(x: T, fill: Option<f64>) -> bool {
     !v.is_finite() || v == 0.0 || fill.is_some_and(|f| f == v)
 }
 
-/// Quantize `values` in place; `fill` values are left as they are. `odd(i)` says whether
-/// value `i` sits at an odd position of the whole array (BitGroom alternates by position, and
-/// a slab of a larger array starts wherever it starts).
+/// Quantize `values` in place; `fill` values are left as they are.
+/// `odd(i)` states whether value `i` lies at an odd position of the whole array.
+/// BitGroom alternates by position, and a slab of a larger array starts at any position.
 pub(crate) fn quantize<T: Bits>(
     values: &mut [T],
     q: Quantize,
@@ -210,7 +220,8 @@ pub(crate) fn quantize<T: Bits>(
     }
 }
 
-/// `x = m · 2^e` with `0.5 ≤ |m| < 1` (C's `frexp`), for finite non-zero `x`.
+/// Return `(m, e)` with `x = m · 2^e` and `0.5 ≤ |m| < 1`, as C's `frexp` does, for finite nonzero
+/// `x`.
 fn frexp(x: f64) -> (f64, i32) {
     let bits = x.to_bits();
     #[allow(clippy::cast_possible_truncation)] // 11 bits
@@ -224,7 +235,7 @@ fn frexp(x: f64) -> (f64, i32) {
     (m, exp.saturating_sub(1022))
 }
 
-/// netCDF4-python's `least_significant_digit` rounding of `values`, in place.
+/// Round `values` in place as netCDF4-python's `least_significant_digit` does.
 pub(crate) fn least_significant_digit<T: Bits + RoundTo>(
     values: &mut [T],
     digits: i32,
@@ -245,7 +256,7 @@ pub(crate) fn least_significant_digit<T: Bits + RoundTo>(
     }
 }
 
-/// Conversion back from `f64` for [`least_significant_digit`].
+/// The conversion back from `f64` for [`least_significant_digit`].
 pub(crate) trait RoundTo {
     fn from_f64(v: f64) -> Self;
 }

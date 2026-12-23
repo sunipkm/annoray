@@ -1,7 +1,7 @@
-//! Lazily loaded data: a source that can read hyperslabs, plus a composed selection.
+//! Lazily loaded data: a source that reads hyperslabs, and a composed selection on it.
 //!
-//! Selecting from a lazy variable reads nothing; it composes the selection. The data is read
-//! (only the selected box) on first access and then cached.
+//! Selecting from a lazy variable reads nothing: it composes the selection.
+//! The data, only the selected box, is read on first access and then cached.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -9,21 +9,24 @@ use std::sync::{Arc, OnceLock};
 use crate::indexer::SliceIndices;
 use crate::{CoreError, DType, Owned, Result, TypedArray};
 
-/// Something that can read rectangular slices of an n-dimensional array: a variable in a file.
+/// A reader of rectangular slices of an n-dimensional array, such as a variable in a file.
 pub trait LazySource: Send + Sync + fmt::Debug {
-    /// Element type of the values `read_slice` returns.
+    /// The element type of the values that `read_slice` returns.
     fn dtype(&self) -> DType;
-    /// Full shape.
+    /// The full shape.
     fn shape(&self) -> &[usize];
-    /// Read `[start, start + count)`. Implementations should touch only what the slice spans.
+    /// Read `[start, start + count)`.
+    /// Implementations should read only what the slice spans.
     ///
     /// # Errors
     /// [`CoreError::Read`] if the underlying file cannot be read.
     fn read_slice(&self, start: &[usize], count: &[usize]) -> Result<TypedArray<Owned>>;
 
-    /// How the data is chunked on disk along `axis`, if it is: chunks are `size` long and
-    /// their boundaries fall at `offset + k * size` (`offset < size`). Readers that go
-    /// through the data in slabs end them on boundaries, so no chunk is decoded twice.
+    /// The chunking of the data on disk along `axis`, if the data is chunked.
+    /// Chunks are `size` long, and their boundaries fall at `offset + k * size` (`offset < size`).
+    /// Readers that traverse the data in slabs end the slabs on chunk boundaries, so that no chunk
+    /// is
+    /// decoded twice.
     fn chunking(&self, axis: usize) -> Option<(usize, usize)> {
         let _ = axis;
         None
@@ -33,9 +36,9 @@ pub trait LazySource: Send + Sync + fmt::Debug {
 /// The selection on one axis of the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sel {
-    /// A single position: the axis is dropped.
+    /// A single position; the axis is dropped.
     Index(usize),
-    /// `len` positions starting at `start`, `step` apart (`step` may be negative).
+    /// `len` positions starting at `start`, `step` apart; `step` may be negative.
     Range {
         start: usize,
         step: isize,
@@ -43,7 +46,7 @@ enum Sel {
     },
 }
 
-/// What indexing does to one visible axis (mirrors the variable's own indexing).
+/// The effect of indexing on one visible axis, which mirrors the indexing of the variable itself.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LazyOp {
     At(usize),
@@ -75,7 +78,7 @@ fn overflow() -> CoreError {
     crate::IndexError::Overflow.into()
 }
 
-/// `base + i * step` as a position.
+/// Compute `base + i * step` as a position.
 fn offset(base: usize, i: usize, step: isize) -> Result<usize> {
     let b = isize::try_from(base).map_err(|_| overflow())?;
     let i = isize::try_from(i).map_err(|_| overflow())?;
@@ -87,7 +90,7 @@ fn offset(base: usize, i: usize, step: isize) -> Result<usize> {
 }
 
 impl LazyArray {
-    /// The whole of `source`.
+    /// Select the whole of `source`.
     pub fn new(source: Arc<dyn LazySource>) -> Self {
         let shape = source.shape().to_vec();
         let sel = shape
@@ -106,19 +109,19 @@ impl LazyArray {
         }
     }
 
-    /// Shape of the selection.
+    /// The shape of the selection.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         &self.shape
     }
 
-    /// Element type.
+    /// The element type.
     #[must_use]
     pub fn dtype(&self) -> DType {
         self.source.dtype()
     }
 
-    /// Number of elements selected.
+    /// The number of elements selected.
     #[must_use]
     pub fn len(&self) -> usize {
         self.shape.iter().product()
@@ -136,7 +139,8 @@ impl LazyArray {
         self.cache.get().is_some()
     }
 
-    /// Compose an indexing operation (one entry per visible axis). Reads nothing.
+    /// Compose an indexing operation, with one entry per visible axis.
+    /// This reads nothing.
     pub(crate) fn isel(&self, ops: &[Option<LazyOp>]) -> Result<Self> {
         let mut sel = self.sel.clone();
         let mut visible = sel.iter_mut().filter(|s| matches!(s, Sel::Range { .. }));
@@ -181,7 +185,7 @@ impl LazyArray {
         })
     }
 
-    /// The selected values, reading them on first use.
+    /// Return the selected values, reading them on first use.
     ///
     /// # Errors
     /// [`CoreError::Read`] if the source cannot be read.
@@ -196,8 +200,10 @@ impl LazyArray {
             .ok_or_else(|| CoreError::Read("lazy cache".into()))
     }
 
-    /// The selected values, owned: moved out of the cache when nothing else shares it, read
-    /// afresh (without caching) when nothing is cached, copied otherwise.
+    /// Return the selected values as owned values.
+    /// They are moved out of the cache when nothing else shares it, read afresh without caching
+    /// when
+    /// nothing is cached, and copied otherwise.
     ///
     /// # Errors
     /// [`CoreError::Read`] if the source cannot be read.
@@ -222,7 +228,7 @@ impl LazyArray {
         }
     }
 
-    /// Read the covering box of the selection, then apply steps and drop indexed axes.
+    /// Read the covering box of the selection, then applies the steps and drops the indexed axes.
     fn read(&self) -> Result<TypedArray<Owned>> {
         let mut start = Vec::with_capacity(self.sel.len());
         let mut count = Vec::with_capacity(self.sel.len());
@@ -278,7 +284,7 @@ impl LazyArray {
 }
 
 impl LazyArray {
-    /// The source's chunking along visible `axis`, shifted by the selection (unit steps only).
+    /// The chunking of the source along visible `axis`, shifted by the selection (unit steps only).
     pub(crate) fn chunking(&self, axis: usize) -> Option<(usize, usize)> {
         let (u, sel) = self
             .sel
@@ -300,7 +306,7 @@ impl LazyArray {
         ))
     }
 
-    /// Read `[start, start + count)` of the selection (not cached).
+    /// Read `[start, start + count)` of the selection, without caching it.
     pub(crate) fn read_slice(&self, start: &[usize], count: &[usize]) -> Result<TypedArray<Owned>> {
         let ops: Vec<Option<LazyOp>> = start
             .iter()
@@ -329,7 +335,7 @@ impl LazyArray {
     }
 }
 
-/// A variable's lazy data as a source (its selection applied).
+/// The lazy data of a variable as a source, with its selection applied.
 #[derive(Debug)]
 pub(crate) struct ViewSource(pub(crate) LazyArray);
 
@@ -348,8 +354,8 @@ impl LazySource for ViewSource {
     }
 }
 
-/// A function applied to whichever box of `src` is read (elementwise maps such as
-/// `isnull` or `fillna` on lazy data).
+/// A function applied to whichever box of `src` is read, for elementwise maps such as `isnull` or
+/// `fillna` on lazy data.
 pub(crate) struct MapSource {
     src: Arc<dyn LazySource>,
     dtype: DType,
@@ -364,7 +370,7 @@ impl fmt::Debug for MapSource {
 }
 
 impl MapSource {
-    /// `f` over `src`; its element type comes from applying `f` to an empty array.
+    /// Apply `f` over `src`; the element type comes from applying `f` to an empty array.
     pub(crate) fn new(
         src: Arc<dyn LazySource>,
         what: &'static str,
@@ -397,7 +403,7 @@ impl LazySource for MapSource {
     }
 }
 
-/// A source with a new length-1 axis at `axis` (`expand_dims` of lazy data).
+/// A source with a new axis of length 1 at `axis` (`expand_dims` of lazy data).
 #[derive(Debug)]
 pub(crate) struct InsertAxisSource {
     src: Arc<dyn LazySource>,
@@ -441,9 +447,10 @@ impl LazySource for InsertAxisSource {
     }
 }
 
-/// Positions `indices` of `src` along `axis` (fancy indexing), read for whichever box is
-/// asked: runs of consecutive positions are read as slices, so only the selected data is
-/// read (or, for many scattered positions, the box covering them).
+/// The positions `indices` of `src` along `axis` (fancy indexing), read for whichever box is
+/// requested.
+/// Runs of consecutive positions are read as slices, so that only the selected data is read, or,
+/// for many scattered positions, the box covering them.
 #[derive(Debug)]
 pub(crate) struct TakeSource {
     src: Arc<dyn LazySource>,
@@ -452,13 +459,14 @@ pub(crate) struct TakeSource {
     shape: Vec<usize>,
 }
 
-/// Above this many runs, covering reads (of several positions each) beat one read per run.
+/// The number of runs above which covering reads, of several positions each, are faster than one
+/// read per run.
 const TAKE_MAX_RUNS: usize = 64;
 
-/// How much larger than the positions it keeps a covering read may be.
+/// The factor by which a covering read may be larger than the positions that it keeps.
 const TAKE_SPAN: usize = 4;
 
-/// Extra rows a covering read may span regardless.
+/// The number of extra rows that a covering read may span in any case.
 const TAKE_SLACK: usize = 16;
 
 impl TakeSource {
@@ -561,7 +569,7 @@ impl LazySource for TakeSource {
     }
 }
 
-/// Data already in memory, as a source (slices are copied out of it).
+/// Data already in memory, as a source; slices are copied out of it.
 #[derive(Debug)]
 pub struct MemorySource(pub TypedArray<Owned>);
 
@@ -616,8 +624,9 @@ fn join_as<T: crate::Element>(
         .map(T::wrap)
 }
 
-/// Sources joined along `axis`: an existing axis of every part, or (with `new_axis`) a new
-/// one, each part contributing one position. Reads touch only the parts a slice overlaps.
+/// Sources joined along `axis`: an existing axis of every part, or, with `new_axis`, a new axis to
+/// which each part contributes one position.
+/// Reads touch only the parts that a slice overlaps.
 #[derive(Debug)]
 pub(crate) struct ConcatSource {
     parts: Vec<Arc<dyn LazySource>>,
@@ -752,7 +761,7 @@ mod tests {
 
     use super::*;
 
-    /// A 4x5 source of `10*i + j` that counts elements read.
+    /// A 4×5 source of `10*i + j` that counts the elements read.
     #[derive(Debug)]
     struct Counting {
         shape: Vec<usize>,

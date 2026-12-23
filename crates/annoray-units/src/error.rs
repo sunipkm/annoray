@@ -1,6 +1,6 @@
-//! Error type for `annoray-units`.
+//! The error type of `annoray-units`.
 
-/// Errors from unit parsing, unit arithmetic, conversion and calendar handling.
+/// The errors of unit parsing, unit arithmetic, conversion and calendar handling.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum UnitError {
@@ -9,9 +9,9 @@ pub enum UnitError {
     Parse {
         /// The full input.
         input: String,
-        /// Byte offset of the problem.
+        /// The byte offset of the problem.
         pos: usize,
-        /// What went wrong.
+        /// The reason the input was rejected.
         reason: String,
     },
     /// An identifier is not a known unit, with or without a prefix.
@@ -26,20 +26,21 @@ pub enum UnitError {
     /// The two units measure different quantities.
     #[error("incompatible units: {lhs} and {rhs}")]
     Incompatible {
-        /// Left-hand unit.
+        /// The left-hand unit.
         lhs: String,
-        /// Right-hand unit.
+        /// The right-hand unit.
         rhs: String,
     },
-    /// Same dimension, different scale, under the strict policy. Rescale explicitly.
+    /// The two units have the same dimension but different scales, under the strict policy.
+    /// One of the values must be rescaled explicitly.
     #[error("units {lhs} and {rhs} differ in scale; convert one first")]
     ScaleMismatch {
-        /// Left-hand unit.
+        /// The left-hand unit.
         lhs: String,
-        /// Right-hand unit.
+        /// The right-hand unit.
         rhs: String,
     },
-    /// An operation is not defined for a unit of this kind (e.g. multiplying °C).
+    /// An operation is not defined for a unit of this kind, such as the multiplication of °C.
     #[error("{op} is not defined for {unit}")]
     UnsupportedOp {
         /// The operation.
@@ -53,7 +54,7 @@ pub enum UnitError {
     /// A root was taken whose result has fractional exponents or an irrational scale.
     #[error("the {n}th root of {unit} is not a unit with integer exponents")]
     InexactRoot {
-        /// The root degree.
+        /// The degree of the root.
         n: i32,
         /// The unit.
         unit: String,
@@ -67,7 +68,7 @@ pub enum UnitError {
     /// A date does not exist in its calendar.
     #[error("invalid date {date} in the {calendar} calendar")]
     InvalidDate {
-        /// The date, formatted.
+        /// The formatted date.
         date: String,
         /// The calendar name.
         calendar: &'static str,
@@ -75,7 +76,7 @@ pub enum UnitError {
     /// The unit is not of the form `<time unit> since <date>`.
     #[error("{0} is not a time unit with a reference date (`<unit> since <date>`)")]
     NotAnEpoch(String),
-    /// The step of an epoch unit is not a whole number of nanoseconds (e.g. `months since`).
+    /// The step of an epoch unit, such as `months since`, is not a whole number of nanoseconds.
     #[error("{0} cannot be used as a time step: it is not a fixed whole number of nanoseconds")]
     UnsupportedTimeStep(String),
     /// A floating-point time offset was NaN or infinite.
@@ -85,8 +86,8 @@ pub enum UnitError {
     /// 2262-04-11), or is missing.
     #[error("{0} is outside the range of datetime64[ns] (1677-09-21 to 2262-04-11)")]
     InstantRange(String),
-    /// A complex number cannot be converted to or from a unit with an offset (°C, °F): the
-    /// offset has no meaning for it.
+    /// A complex number cannot be converted to or from a unit with an offset, such as °C or °F.
+    /// The offset has no meaning for a complex number.
     #[error("{from} → {to} has an offset, which has no meaning for a complex number")]
     ComplexOffset {
         /// The unit converted from.
@@ -108,7 +109,7 @@ pub enum UnitError {
     LocalTime {
         /// The wall-clock time.
         time: String,
-        /// The zone.
+        /// The time zone.
         zone: String,
         /// `"ambiguous"` or `"skipped"`.
         reason: &'static str,
@@ -124,7 +125,7 @@ pub enum UnitError {
     /// An encoded date is not a whole number of time steps from the reference.
     #[error("{date} is not a whole number of {step} from the reference date")]
     NotWholeSteps {
-        /// The date, formatted.
+        /// The formatted date.
         date: String,
         /// The step unit.
         step: String,

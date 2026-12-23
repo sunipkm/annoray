@@ -1,12 +1,13 @@
-//! Block reductions (xarray's `coarsen`): each coarsened dimension is cut into consecutive
+//! Block reductions, as xarray's `coarsen`: each coarsened dimension is cut into consecutive
 //! windows that are reduced to one value.
 //!
-//! Every coarsened dimension is split into (blocks, window) and the window dimensions are
-//! reduced together with [`reduce`](crate::DataArrayBase::reduce), so every reduction, NaN
-//! handling and unit rule of `reduce` applies. Coordinates along a coarsened dimension are
-//! reduced with the options' coordinate reduction (the mean, as xarray's `coord_func`);
-//! non-numeric ones take each window's first label. Lazy data is read when reducing, slab by
-//! slab within the streaming budget.
+//! Every coarsened dimension is split into blocks and windows, and the window dimensions are
+//! reduced together with [`reduce`](crate::DataArrayBase::reduce).
+//! Every reduction, NaN handling and unit rule of `reduce` therefore applies.
+//! Coordinates along a coarsened dimension are reduced with the coordinate reduction of the
+//! options, the mean by default, as xarray's `coord_func`.
+//! Coordinates that are not numeric take the first label of each window.
+//! Lazy data is read when it is reduced, slab by slab within the streaming budget.
 
 use indexmap::IndexMap;
 use ndarray::IxDyn;
@@ -16,39 +17,39 @@ use crate::{
     PySlice, ReduceOptions, Reduction, Repr, Result, TypedArray, Variable, VariableBase,
 };
 
-/// What to do when a dimension's length is not a multiple of its window.
+/// The handling of a dimension whose length is not a multiple of its window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Boundary {
-    /// An error (the default).
+    /// Returns an error, the default.
     #[default]
     Exact,
-    /// Drop the incomplete window.
+    /// Drops the incomplete window.
     Trim,
-    /// Complete the last window with NaN (integers become `f64`).
+    /// Completes the last window with NaN, converting integers to `f64`.
     Pad,
 }
 
-/// Where windows start (and so which end a trim or pad affects).
+/// The end at which windows start, which determines the end that a trim or pad affects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Side {
-    /// Windows start at the first element; the remainder is at the end (the default).
+    /// Windows start at the first element, and the remainder is at the end; the default.
     #[default]
     Left,
-    /// Windows end at the last element; the remainder is at the start.
+    /// Windows end at the last element, and the remainder is at the start.
     Right,
 }
 
-/// Options for [`coarsen`](DataArrayBase::coarsen).
+/// The options of [`coarsen`](DataArrayBase::coarsen).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CoarsenOptions {
-    /// Incomplete windows.
+    /// The handling of incomplete windows.
     pub boundary: Boundary,
-    /// Window alignment.
+    /// The alignment of the windows.
     pub side: Side,
-    /// How numeric coordinates along coarsened dimensions are reduced.
+    /// The reduction applied to numeric coordinates along coarsened dimensions.
     pub coord_reduction: Reduction,
 }
 
@@ -63,21 +64,21 @@ impl Default for CoarsenOptions {
 }
 
 impl CoarsenOptions {
-    /// Incomplete windows.
+    /// Set the handling of incomplete windows.
     #[must_use]
     pub const fn boundary(mut self, boundary: Boundary) -> Self {
         self.boundary = boundary;
         self
     }
 
-    /// Window alignment.
+    /// Set the alignment of the windows.
     #[must_use]
     pub const fn side(mut self, side: Side) -> Self {
         self.side = side;
         self
     }
 
-    /// How numeric coordinates along coarsened dimensions are reduced.
+    /// Set the reduction applied to numeric coordinates along coarsened dimensions.
     #[must_use]
     pub const fn coord_reduction(mut self, op: Reduction) -> Self {
         self.coord_reduction = op;
@@ -85,18 +86,18 @@ impl CoarsenOptions {
     }
 }
 
-/// A data array to reduce in windows: from [`DataArrayBase::coarsen`]. Lazy data stays lazy
-/// until a reduction, which reads it slab by slab within the streaming budget.
+/// A data array to reduce in windows, created by [`DataArrayBase::coarsen`].
+/// Lazy data stays lazy until a reduction, which reads it slab by slab within the streaming budget.
 #[derive(Debug, Clone)]
 pub struct Coarsen {
-    /// Trimmed or padded to whole windows (lazily, for lazy data).
+    /// The source, trimmed or padded to whole windows, lazily for lazy data.
     source: DataArray,
     sizes: Vec<(Name, usize)>,
     opts: CoarsenOptions,
     order: Vec<Name>,
 }
 
-/// Data and coordinates cut into windows.
+/// The data and coordinates cut into windows.
 #[derive(Debug, Clone)]
 struct Cut {
     data: DataArray,
@@ -105,7 +106,7 @@ struct Cut {
     window_dims: Vec<Name>,
     /// Coordinates along coarsened dimensions, reduced to one value per window.
     coords: IndexMap<Name, Variable>,
-    /// The same coordinates cut into windows (for `construct`).
+    /// The same coordinates cut into windows, for `construct`.
     split_coords: IndexMap<Name, Variable>,
     order: Vec<Name>,
 }
@@ -118,7 +119,7 @@ fn invalid(msg: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(msg.into())
 }
 
-/// `v` with axis `dim` of length `k·w` split into `dim` (`k`) and `window` (`w`).
+/// Split axis `dim` of `v`, of length `k·w`, into `dim` of length `k` and `window` of length `w`.
 fn split<S: Repr>(v: &VariableBase<S>, dim: &Name, w: usize, window: &Name) -> Result<Variable> {
     let axis = v.axis(dim)?;
     let mut shape = v.shape().to_vec();
@@ -145,7 +146,7 @@ fn split<S: Repr>(v: &VariableBase<S>, dim: &Name, w: usize, window: &Name) -> R
     Ok(out)
 }
 
-/// `da` trimmed or padded along `dim` to a multiple of `w`.
+/// Trim or pads `da` along `dim` to a multiple of `w`.
 fn fit<S: Repr>(
     da: &DataArrayBase<S>,
     dim: &Name,
@@ -226,13 +227,15 @@ fn numeric(d: DType) -> bool {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Cut `windows` (dimension, window length) into blocks for reduction:
-    /// `da.coarsen(&[("time", 4)], &CoarsenOptions::default())?.mean()`.
+    /// Cut the dimensions of `windows`, given as (dimension, window length) pairs, into blocks for
+    /// reduction.
+    /// For example, `da.coarsen(&[("time", 4)], &CoarsenOptions::default())?.mean()` averages each
+    /// block of four time steps.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] for a window of 0, a
-    /// repeated dimension, or (with [`Boundary::Exact`]) a length that is not a multiple of
-    /// the window.
+    /// [`CoreError::NoSuchDim`] for a dimension the array does not have.
+    /// [`CoreError::InvalidReduction`] for a window of 0, a repeated dimension, or, with
+    /// [`Boundary::Exact`], a length that is not a multiple of the window.
     pub fn coarsen(&self, windows: &[(&str, usize)], opts: &CoarsenOptions) -> Result<Coarsen> {
         let order: Vec<Name> = self.coords().keys().cloned().collect();
         // Fit every dimension first (data and coordinates together), then cut each into
@@ -263,7 +266,7 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// `da` (already whole windows long) cut along `sizes`.
+/// Cut `da`, which is already a whole number of windows long, along `sizes`.
 fn cut(
     da: &DataArray,
     sizes: &[(Name, usize)],
@@ -319,8 +322,10 @@ fn cut(
 }
 
 impl Coarsen {
-    /// The dimension to read lazy data in slabs along, and the slab-length multiple: a
-    /// dimension not coarsened if there is one, else the first coarsened one (whole windows).
+    /// Return the dimension along which lazy data is read in slabs, and the multiple of the slab
+    /// length.
+    /// The dimension is one that is not coarsened, if there is one, and otherwise the first
+    /// coarsened dimension, read in whole windows.
     fn slab_dim(&self) -> (Name, usize) {
         let coarsened = |d: &Name| self.sizes.iter().any(|(c, _)| c == d);
         match self.source.dims().iter().find(|d| !coarsened(d)) {
@@ -332,22 +337,24 @@ impl Coarsen {
         }
     }
 
-    /// The windows as dimensions instead of reducing them: each coarsened dimension `dim`
-    /// becomes `(outer, inner)` (blocks, position in the block), coordinates included, as
-    /// xarray's `coarsen(...).construct(dim=(outer, inner))`.
+    /// Return the windows as dimensions instead of reducing them, as xarray's
+    /// `coarsen(...).construct(dim=(outer, inner))` does.
+    /// Each coarsened dimension `dim` becomes `(outer, inner)`, the block and the position in the
+    /// block, with its coordinates.
     ///
     /// # Errors
-    /// [`CoreError::InvalidReduction`] unless every coarsened dimension is named exactly
-    /// once; [`CoreError::DuplicateDim`] for names already in use.
+    /// [`CoreError::InvalidReduction`] unless every coarsened dimension is named exactly once.
+    /// [`CoreError::DuplicateDim`] for names already in use.
     pub fn construct(&self, names: &[(&str, &str, &str)]) -> Result<DataArray> {
         cut(&self.source, &self.sizes, &self.opts, &self.order)?.construct(names)
     }
 
-    /// Reduce every window with `op` (NaN handling, `ddof` and units as for
-    /// [`reduce`](DataArrayBase::reduce)). Lazy data is read in slabs of whole windows.
+    /// Reduce every window with `op`, with NaN handling, `ddof` and units as for
+    /// [`reduce`](DataArrayBase::reduce).
+    /// Lazy data is read in slabs of whole windows.
     ///
     /// # Errors
-    /// As for [`reduce`](DataArrayBase::reduce).
+    /// The same errors as [`reduce`](DataArrayBase::reduce).
     pub fn reduce(&self, op: Reduction, opts: &ReduceOptions) -> Result<DataArray> {
         let (dim, multiple) = self.slab_dim();
         crate::slabs::by_slabs(&self.source, &dim, multiple, |s| {
@@ -357,13 +364,14 @@ impl Coarsen {
 }
 
 impl Cut {
-    /// The windows as dimensions instead of reducing them: each coarsened dimension `dim`
-    /// becomes `(outer, inner)` (blocks, position in the block), coordinates included, as
-    /// xarray's `coarsen(...).construct(dim=(outer, inner))`.
+    /// Return the windows as dimensions instead of reducing them, as xarray's
+    /// `coarsen(...).construct(dim=(outer, inner))` does.
+    /// Each coarsened dimension `dim` becomes `(outer, inner)`, the block and the position in the
+    /// block, with its coordinates.
     ///
     /// # Errors
-    /// [`CoreError::InvalidReduction`] unless every coarsened dimension is named exactly
-    /// once; [`CoreError::DuplicateDim`] for names already in use.
+    /// [`CoreError::InvalidReduction`] unless every coarsened dimension is named exactly once.
+    /// [`CoreError::DuplicateDim`] for names already in use.
     fn construct(&self, names: &[(&str, &str, &str)]) -> Result<DataArray> {
         for (dim, _) in &self.windows {
             let n = names.iter().filter(|(d, _, _)| *d == dim.as_str()).count();
@@ -430,7 +438,7 @@ macro_rules! shortcuts {
             #[doc = $doc]
             ///
             /// # Errors
-            /// As for [`reduce`](Self::reduce).
+            /// The same errors as [`reduce`](Self::reduce).
             pub fn $m(&self) -> Result<DataArray> {
                 self.reduce(Reduction::$op, &ReduceOptions::default())
             }
@@ -450,10 +458,10 @@ shortcuts!(
     count Count "Number of non-NaN values in each window.",
 );
 
-/// `(dimension, outer, inner)` names for [`Coarsen::construct`].
+/// The names `(dimension, outer, inner)` for [`Coarsen::construct`].
 type Construct<'a> = (&'a str, &'a str, &'a str);
 
-/// A dataset cut into windows: from [`DatasetBase::coarsen`].
+/// A dataset cut into windows, created by [`DatasetBase::coarsen`].
 #[derive(Debug, Clone)]
 pub struct DatasetCoarsen {
     ds: Dataset,
@@ -462,11 +470,11 @@ pub struct DatasetCoarsen {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Cut `windows` into blocks for reduction; see [`DataArrayBase::coarsen`].
+    /// Cut the dimensions of `windows` into blocks for reduction; see [`DataArrayBase::coarsen`].
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`] for a dimension of no variable; [`CoreError::InvalidReduction`]
-    /// for a window of 0.
+    /// [`CoreError::NoSuchDim`] for a dimension that no variable has.
+    /// [`CoreError::InvalidReduction`] for a window of 0.
     pub fn coarsen(
         &self,
         windows: &[(&str, usize)],
@@ -490,11 +498,13 @@ impl<S: Repr> DatasetBase<S> {
 }
 
 impl DatasetCoarsen {
-    /// Reduce every window of every data variable that has a coarsened dimension (others are
-    /// kept); non-numeric variables with one are dropped for numeric reductions.
+    /// Reduce every window of every data variable that has a coarsened dimension; the other data
+    /// variables are kept.
+    /// For numeric reductions, variables with a coarsened dimension that are not numeric are
+    /// dropped.
     ///
     /// # Errors
-    /// As for [`Coarsen::reduce`].
+    /// The same errors as [`Coarsen::reduce`].
     pub fn reduce(&self, op: Reduction, opts: &ReduceOptions) -> Result<Dataset> {
         let mut out = Dataset::new();
         let mut coords: IndexMap<Name, Variable> = IndexMap::new();
@@ -555,10 +565,10 @@ impl DatasetCoarsen {
         Ok(out)
     }
 
-    /// The windows as dimensions for every variable; see [`Coarsen::construct`].
+    /// Return the windows as dimensions for every variable; see [`Coarsen::construct`].
     ///
     /// # Errors
-    /// As for [`Coarsen::construct`].
+    /// The same errors as [`Coarsen::construct`].
     pub fn construct(&self, names: &[(&str, &str, &str)]) -> Result<Dataset> {
         let mut out = Dataset::new();
         let mut coords: IndexMap<Name, Variable> = IndexMap::new();
@@ -620,34 +630,34 @@ impl DatasetCoarsen {
         Ok(out)
     }
 
-    /// The mean of each window, skipping NaNs.
+    /// Return the mean of each window, skipping NaN values.
     ///
     /// # Errors
-    /// As for [`reduce`](Self::reduce).
+    /// The same errors as [`reduce`](Self::reduce).
     pub fn mean(&self) -> Result<Dataset> {
         self.reduce(Reduction::Mean, &ReduceOptions::default())
     }
 
-    /// The sum of each window, skipping NaNs.
+    /// Return the sum of each window, skipping NaN values.
     ///
     /// # Errors
-    /// As for [`reduce`](Self::reduce).
+    /// The same errors as [`reduce`](Self::reduce).
     pub fn sum(&self) -> Result<Dataset> {
         self.reduce(Reduction::Sum, &ReduceOptions::default())
     }
 
-    /// The maximum of each window, skipping NaNs.
+    /// Return the maximum of each window, skipping NaN values.
     ///
     /// # Errors
-    /// As for [`reduce`](Self::reduce).
+    /// The same errors as [`reduce`](Self::reduce).
     pub fn max(&self) -> Result<Dataset> {
         self.reduce(Reduction::Max, &ReduceOptions::default())
     }
 
-    /// The minimum of each window, skipping NaNs.
+    /// Return the minimum of each window, skipping NaN values.
     ///
     /// # Errors
-    /// As for [`reduce`](Self::reduce).
+    /// The same errors as [`reduce`](Self::reduce).
     pub fn min(&self) -> Result<Dataset> {
         self.reduce(Reduction::Min, &ReduceOptions::default())
     }

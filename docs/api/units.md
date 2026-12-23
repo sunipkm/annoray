@@ -7,9 +7,11 @@ kernelspec:
 
 # Units
 
-Units belong to the data: `da.units` is a {class}`Unit`, scalars with units are
-{class}`Quantity` values, and a CF `units` attribute is decoded into a unit when a file is
-opened. Dimensionally inconsistent operations raise {class}`UnitError`.
+This page is intended for Python users who work with physical units.
+Units belong to the data.
+The `units` property of a `DataArray` is a {class}`Unit`, and a scalar with a unit is a {class}`Quantity`.
+A CF `units` attribute is decoded into a unit when a file is opened.
+An operation that is dimensionally inconsistent raises a {class}`UnitError`.
 
 ```{eval-rst}
 .. currentmodule:: annoray
@@ -24,7 +26,7 @@ opened. Dimensionally inconsistent operations raise {class}`UnitError`.
    dimension
 ```
 
-Each section has a short example; the examples share this setup:
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import annoray as ar
@@ -103,12 +105,12 @@ print(ar.Unit("m/m").dimension.dimensionless)
    Dimension.dimensionless
 ```
 
-## Dimension annotations
+## Dimension Annotations
 
-`annoray.dims` names dimensions as classes: they make checked quantities
-(`Length(2.5, "km")`), annotate arrays and quantities (`DataArray[Velocity]`), and
-{func}`annoray.dims.checked` enforces the annotations at call time. Derived dimensions are
-declared as {class}`annoray.dims.Dim` subclasses.
+The module `annoray.dims` names physical dimensions as classes.
+These classes create checked quantities (`Length(2.5, "km")`) and annotate arrays and quantities (`DataArray[Velocity]`).
+The decorator {func}`annoray.dims.checked` enforces the annotations when the function is called.
+Derived dimensions are declared as subclasses of {class}`annoray.dims.Dim`.
 
 ```{code-cell} python
 from annoray.dims import Length, Time, Velocity, checked

@@ -1,11 +1,11 @@
-//! `#[derive(Schema)]`: a struct of typed views of a dataset, and its schema.
+//! The derive `#[derive(Schema)]`: a struct of typed views of a dataset, and its schema.
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, ExprArray, Fields, Lit, LitStr, Path, Token};
 
-/// What a field is: a data variable, a coordinate or a dataset attribute.
+/// The role of a field: a data variable, a coordinate or a dataset attribute.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     Data,
@@ -13,17 +13,17 @@ enum Role {
     Attr,
 }
 
-/// A field and what its `#[schema(...)]` says.
+/// A field and the options of its `#[schema(...)]` attribute.
 struct Field {
     ident: syn::Ident,
     ty: syn::Type,
     role: Role,
     name: String,
-    /// `Var` builder calls (`.dims([...])`, `.unit("1")`, …).
+    /// The calls on the `Var` builder (`.dims([...])`, `.unit("1")`, …).
     var: Vec<TokenStream>,
 }
 
-/// A struct-level rule: a `Schema` builder call.
+/// Return the struct-level rules, each a call on the `Schema` builder.
 fn struct_rules(input: &DeriveInput) -> syn::Result<Vec<TokenStream>> {
     let mut rules = Vec::new();
     for a in input.attrs.iter().filter(|a| a.path().is_ident("schema")) {
@@ -206,7 +206,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     );
     Ok(quote! {
         impl #impl_generics #ident #ty_generics #where_clause {
-            /// What a dataset must hold to be viewed as this struct.
+            /// Return what a dataset must hold to be viewed as this struct.
             #[must_use]
             pub fn schema() -> ::annoray::schema::Schema {
                 let s = ::annoray::schema::Schema::new() #(#rules)*;

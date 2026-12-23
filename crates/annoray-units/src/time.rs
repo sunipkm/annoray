@@ -1,9 +1,11 @@
-//! CF calendars, calendar-aware dates, and decoding/encoding of `<unit> since <date>` values.
+//! CF calendars, calendar-aware dates, and the decoding and encoding of `<unit> since <date>`
+//! values.
 //!
-//! [`Instant`](crate::Instant) only knows the proleptic Gregorian calendar. [`CfDate`] covers
-//! every CF calendar and converts to and from instants where that is meaningful. Semantics follow
-//! cftime: `standard`/`julian` have no year zero; floating-point offsets round to the nearest
-//! microsecond (ties to even).
+//! An [`Instant`](crate::Instant) knows only the proleptic Gregorian calendar.
+//! A [`CfDate`] covers every CF calendar, and converts to and from instants where that is
+//! meaningful.
+//! The semantics follow cftime: `standard` and `julian` have no year zero, and floating-point
+//! offsets round to the nearest microsecond (ties to even).
 
 use std::fmt;
 use std::iter::Peekable;
@@ -19,22 +21,23 @@ const NS_PER_DAY: i128 = 86_400 * NS_PER_SEC;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Calendar {
-    /// `standard` / `gregorian`: Julian before 1582-10-05, Gregorian from 1582-10-15.
+    /// The calendar `standard` or `gregorian`: Julian before 1582-10-05, Gregorian from
+    /// 1582-10-15.
     Standard,
-    /// `proleptic_gregorian`: Gregorian rules extended to all dates.
+    /// The calendar `proleptic_gregorian`: the Gregorian rules extended to all dates.
     ProlepticGregorian,
-    /// `julian`: a leap year every four years.
+    /// The calendar `julian`: a leap year every four years.
     Julian,
-    /// `noleap` / `365_day`.
+    /// The calendar `noleap` or `365_day`, without leap years.
     NoLeap,
-    /// `all_leap` / `366_day`.
+    /// The calendar `all_leap` or `366_day`, in which every year is a leap year.
     AllLeap,
-    /// `360_day`: twelve 30-day months.
+    /// The calendar `360_day`: twelve 30-day months.
     Day360,
 }
 
 impl Calendar {
-    /// The canonical CF name.
+    /// Return the canonical CF name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -47,8 +50,9 @@ impl Calendar {
         }
     }
 
-    /// Whether dates in this calendar correspond to real instants (and so convert to an
-    /// [`Instant`](crate::Instant) preserving the instant rather than the fields).
+    /// Return whether dates in this calendar correspond to real instants.
+    /// Such dates convert to an [`Instant`](crate::Instant) preserving the instant rather than
+    /// the fields.
     #[must_use]
     pub const fn is_real_world(self) -> bool {
         matches!(
@@ -57,13 +61,13 @@ impl Calendar {
         )
     }
 
-    /// Whether year 0 exists (cftime's default `has_year_zero`).
+    /// Return whether year 0 exists (the default `has_year_zero` of cftime).
     #[must_use]
     pub const fn has_year_zero(self) -> bool {
         !matches!(self, Self::Standard | Self::Julian)
     }
 
-    /// Calendar year to astronomical year (where year 0 = 1 BC).
+    /// Convert a calendar year to an astronomical year, in which year 0 is 1 BC.
     fn astronomical(self, year: i64) -> Option<i64> {
         match (self.has_year_zero(), year) {
             (true, y) => Some(y),
@@ -81,8 +85,8 @@ impl Calendar {
         }
     }
 
-    /// Days in `month` of `year` (calendar numbering). `None` for invalid months or year 0
-    /// in calendars without one.
+    /// Return the number of days in `month` of `year`, in calendar numbering.
+    /// Returns `None` for invalid months, and for year 0 in calendars without one.
     #[must_use]
     pub fn days_in_month(self, year: i64, month: u8) -> Option<u8> {
         let a = self.astronomical(year)?;
@@ -135,7 +139,7 @@ impl FromStr for Calendar {
 
 // ----- day-number algorithms (H. Hinnant, "chrono-Compatible Low-Level Date Algorithms") -----
 
-/// Days from 1970-01-01 for a proleptic Gregorian date (astronomical year).
+/// Return the days from 1970-01-01 for a proleptic Gregorian date (astronomical year).
 fn days_from_gregorian(y: i64, m: u8, d: u8) -> Ck {
     let y = Ck::new(y) - i64::from(m <= 2);
     let era = y.div_euclid(400);
@@ -155,7 +159,7 @@ fn gregorian_from_days(z: i128) -> Result<(i64, u8, u8), UnitError> {
     finish_civil(yoe + era * 400, doy)
 }
 
-/// Days from 1970-01-01 (Gregorian) for a Julian-calendar date (astronomical year).
+/// Return the days from 1970-01-01 (Gregorian) for a Julian-calendar date (astronomical year).
 fn days_from_julian(y: i64, m: u8, d: u8) -> Ck {
     let y = Ck::new(y) - i64::from(m <= 2);
     let era = y.div_euclid(4);
@@ -174,7 +178,8 @@ fn julian_from_days(z: i128) -> Result<(i64, u8, u8), UnitError> {
     finish_civil(yoe + era * 4, doy)
 }
 
-/// Shared tail: March-based day-of-year to (year, month, day).
+/// Convert a March-based day of the year to (year, month, day), the shared tail of the
+/// conversions.
 fn finish_civil(y: Ck, doy: Ck) -> Result<(i64, u8, u8), UnitError> {
     let mp = (doy * 5 + 2) / 153;
     let d = doy - (mp * 153 + 2) / 5 + 1;
@@ -206,13 +211,14 @@ fn fixed_year_from_days(
     ))
 }
 
-/// The first Gregorian day of the `standard` calendar, as a day number.
+/// Return the first Gregorian day of the `standard` calendar, as a day number.
 fn standard_cutover() -> Ck {
     days_from_gregorian(1582, 10, 15)
 }
 
-/// Day number of a date: days since 1970-01-01 for real-world calendars (so they are
-/// comparable), days since year 0 for idealized ones.
+/// Return the day number of a date.
+/// It counts days since 1970-01-01 for real-world calendars, so that they are comparable, and
+/// days since year 0 for idealized ones.
 fn day_number(cal: Calendar, a: i64, m: u8, d: u8) -> Result<i128, UnitError> {
     let cum = |t: &[i16; 12]| {
         t.get(usize::from(m).saturating_sub(1))
@@ -230,7 +236,7 @@ fn day_number(cal: Calendar, a: i64, m: u8, d: u8) -> Result<i128, UnitError> {
     }
 }
 
-/// Inverse of [`day_number`]; returns the astronomical year.
+/// Invert [`day_number`], and returns the astronomical year.
 fn from_day_number(cal: Calendar, z: i128) -> Result<(i64, u8, u8), UnitError> {
     match cal {
         Calendar::ProlepticGregorian => gregorian_from_days(z),
@@ -249,7 +255,8 @@ fn from_day_number(cal: Calendar, z: i128) -> Result<(i64, u8, u8), UnitError> {
 
 // ----- CfDate -----
 
-/// A date and time in a specific CF calendar, with nanosecond precision. Always valid.
+/// A date and time in a specific CF calendar, with nanosecond precision.
+/// A value of this type is always valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CfDate {
     calendar: Calendar,
@@ -263,8 +270,9 @@ pub struct CfDate {
 }
 
 impl CfDate {
-    /// "Not a time": a missing date (numpy's `NaT`). It belongs to no calendar; check with
-    /// [`is_nat`](Self::is_nat) before doing date arithmetic, which rejects it.
+    /// The missing date, "not a time" (NumPy's `NaT`).
+    /// It belongs to no calendar.
+    /// Date arithmetic rejects it, so [`is_nat`](Self::is_nat) checks for it first.
     pub const NAT: Self = Self {
         calendar: Calendar::Standard,
         year: i64::MIN,
@@ -276,16 +284,16 @@ impl CfDate {
         nanosecond: 0,
     };
 
-    /// Whether this is [`NAT`](Self::NAT).
+    /// Return whether this date is [`NAT`](Self::NAT).
     #[must_use]
     pub const fn is_nat(&self) -> bool {
         self.year == i64::MIN
     }
 
-    /// Midnight on the given day.
+    /// Return midnight on the given day.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if the date does not exist in `calendar`.
+    /// Returns [`UnitError::InvalidDate`] if the date does not exist in `calendar`.
     pub fn from_ymd(calendar: Calendar, year: i64, month: u8, day: u8) -> Result<Self, UnitError> {
         let d = Self {
             calendar,
@@ -309,10 +317,10 @@ impl CfDate {
         if valid { Ok(d) } else { Err(d.invalid()) }
     }
 
-    /// The same day at the given time of day.
+    /// Return the same day at the given time of day.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if a component is out of range.
+    /// Returns [`UnitError::InvalidDate`] if a component is out of range.
     pub fn and_hms_nano(
         self,
         hour: u8,
@@ -341,42 +349,43 @@ impl CfDate {
         }
     }
 
-    /// The calendar.
+    /// Return the calendar.
     #[must_use]
     pub const fn calendar(&self) -> Calendar {
         self.calendar
     }
-    /// Year, in the calendar's numbering (no year 0 for `standard`/`julian`).
+    /// Return the year, in the numbering of the calendar, which has no year 0 for `standard`
+    /// and `julian`.
     #[must_use]
     pub const fn year(&self) -> i64 {
         self.year
     }
-    /// Month, 1–12.
+    /// Return the month, from 1 to 12.
     #[must_use]
     pub const fn month(&self) -> u8 {
         self.month
     }
-    /// Day of month, from 1.
+    /// Return the day of the month, from 1.
     #[must_use]
     pub const fn day(&self) -> u8 {
         self.day
     }
-    /// Hour, 0–23.
+    /// Return the hour, from 0 to 23.
     #[must_use]
     pub const fn hour(&self) -> u8 {
         self.hour
     }
-    /// Minute, 0–59.
+    /// Return the minute, from 0 to 59.
     #[must_use]
     pub const fn minute(&self) -> u8 {
         self.minute
     }
-    /// Second, 0–59.
+    /// Return the second, from 0 to 59.
     #[must_use]
     pub const fn second(&self) -> u8 {
         self.second
     }
-    /// Nanoseconds within the second.
+    /// Return the nanoseconds within the second.
     #[must_use]
     pub const fn nanosecond(&self) -> u32 {
         self.nanosecond
@@ -394,12 +403,12 @@ impl CfDate {
         ((Ck::new(self.hour) * 60 + self.minute) * 60 + self.second) * NS_PER_SEC + self.nanosecond
     }
 
-    /// Nanoseconds since the calendar's internal origin.
+    /// Return the nanoseconds since the internal origin of the calendar.
     fn total_ns(&self) -> Result<i128, UnitError> {
         (Ck::new(self.day_number()?) * NS_PER_DAY + self.ns_of_day()).get()
     }
 
-    /// Inverse of [`total_ns`](Self::total_ns).
+    /// Invert [`total_ns`](Self::total_ns).
     fn from_total_ns(calendar: Calendar, total: i128) -> Result<Self, UnitError> {
         let days = Ck::new(total).div_euclid(NS_PER_DAY).get()?;
         let tod = Ck::new(total).rem_euclid(NS_PER_DAY);
@@ -415,18 +424,19 @@ impl CfDate {
         )
     }
 
-    /// This date shifted by `ns` nanoseconds, within its calendar.
+    /// Return this date shifted by `ns` nanoseconds, within its calendar.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if the result is out of range.
+    /// Returns [`UnitError::Overflow`] if the result is out of range.
     pub fn checked_add_nanos(&self, ns: i128) -> Result<Self, UnitError> {
         Self::from_total_ns(self.calendar, (Ck::new(self.total_ns()?) + ns).get()?)
     }
 
-    /// Nanoseconds from `earlier` to `self`.
+    /// Return the nanoseconds from `earlier` to `self`.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if the calendars differ; [`UnitError::Overflow`].
+    /// Returns [`UnitError::InvalidDate`] if the calendars differ, and [`UnitError::Overflow`]
+    /// on overflow.
     pub fn nanos_since(&self, earlier: &Self) -> Result<i128, UnitError> {
         if self.calendar != earlier.calendar {
             return Err(earlier.invalid_in(self.calendar));
@@ -434,10 +444,10 @@ impl CfDate {
         (Ck::new(self.total_ns()?) - earlier.total_ns()?).get()
     }
 
-    /// The first instant of the next month (rolling into the next year after December).
+    /// Return the first instant of the next month, rolling into the next year after December.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] at the end of the representable range.
+    /// Returns [`UnitError::Overflow`] at the end of the representable range.
     pub fn start_of_next_month(&self) -> Result<Self, UnitError> {
         let (y, m) = if self.month == 12 {
             (self.year.checked_add(1).ok_or(UnitError::Overflow)?, 1)
@@ -463,10 +473,11 @@ impl CfDate {
         }
     }
 
-    /// Nanoseconds since 1970-01-01T00:00:00Z of a date in a real-world calendar.
+    /// Return the nanoseconds since 1970-01-01T00:00:00Z of a date in a real-world calendar.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] for an idealized calendar; [`UnitError::Overflow`].
+    /// Returns [`UnitError::InvalidDate`] for an idealized calendar, and
+    /// [`UnitError::Overflow`] on overflow.
     pub fn unix_nanos(&self) -> Result<i128, UnitError> {
         if !self.calendar.is_real_world() {
             return Err(self.invalid_in(Calendar::ProlepticGregorian));
@@ -475,10 +486,11 @@ impl CfDate {
         self.total_ns()
     }
 
-    /// The date `ns` nanoseconds after 1970-01-01T00:00:00Z in a real-world calendar.
+    /// Return the date `ns` nanoseconds after 1970-01-01T00:00:00Z in a real-world calendar.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] for an idealized calendar; [`UnitError::Overflow`].
+    /// Returns [`UnitError::InvalidDate`] for an idealized calendar, and
+    /// [`UnitError::Overflow`] on overflow.
     pub fn from_unix_nanos(calendar: Calendar, ns: i128) -> Result<Self, UnitError> {
         if !calendar.is_real_world() {
             return Err(UnitError::InvalidDate {
@@ -489,12 +501,13 @@ impl CfDate {
         Self::from_total_ns(calendar, ns)
     }
 
-    /// Convert to an [`Instant`](crate::Instant), clamping days that do not exist in the
-    /// Gregorian calendar to the end of the month (e.g. `360_day` Feb 30 → Feb 28/29).
-    /// Real-world calendars are exact.
+    /// Convert this date to an [`Instant`](crate::Instant), clamping days that do not exist in
+    /// the Gregorian calendar to the end of the month.
+    /// For example, 30 February in `360_day` becomes 28 or 29 February.
+    /// Real-world calendars convert exactly.
     ///
     /// # Errors
-    /// [`UnitError::InstantRange`] if the date is outside the range of an instant.
+    /// Returns [`UnitError::InstantRange`] if the date is outside the range of an instant.
     pub fn to_instant_clamped(&self) -> Result<crate::Instant, UnitError> {
         if self.calendar.is_real_world() || self.is_nat() {
             return crate::Instant::try_from(*self);
@@ -545,15 +558,15 @@ pub struct RefDate {
     pub minute: u8,
     pub second: u8,
     pub nanosecond: u32,
-    /// Offset of the written time from UTC (e.g. `+05:30` → 330).
+    /// The offset of the written time from UTC in minutes, such as 330 for `+05:30`.
     pub utc_offset_minutes: i16,
 }
 
 impl RefDate {
-    /// Resolve in `calendar`, giving the UTC instant as a [`CfDate`].
+    /// Resolve the date in `calendar`, giving the UTC instant as a [`CfDate`].
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if the date does not exist in `calendar`.
+    /// Returns [`UnitError::InvalidDate`] if the date does not exist in `calendar`.
     pub fn in_calendar(&self, calendar: Calendar) -> Result<CfDate, UnitError> {
         let local = CfDate::from_ymd(calendar, self.year, self.month, self.day)?.and_hms_nano(
             self.hour,
@@ -609,7 +622,7 @@ impl Cursor<'_> {
     fn peek_digit(&mut self) -> bool {
         self.0.peek().is_some_and(char::is_ascii_digit)
     }
-    /// One or more ASCII digits: (value, digit count).
+    /// Read one or more ASCII digits, and returns their value and their count.
     fn digits(&mut self) -> Option<(i64, u32)> {
         let mut v: i64 = 0;
         let mut n: u32 = 0;
@@ -721,7 +734,8 @@ fn parse_ref_date(s: &str) -> Option<RefDate> {
     (c.at_end() && ranges_ok).then_some(d)
 }
 
-/// Whether `s` looks like a reference date (used to tell `K @ 273.15` from `s @ 1970-01-01`).
+/// Return the reference date if `s` looks like one.
+/// The parser uses it to tell `K @ 273.15` from `s @ 1970-01-01`.
 pub(crate) fn looks_like_date(s: &str) -> Option<RefDate> {
     parse_ref_date(s)
 }
@@ -737,11 +751,11 @@ pub struct EpochCodec {
 }
 
 impl EpochCodec {
-    /// A codec for `step_ns` nanoseconds per unit since `reference`, in `calendar`.
+    /// Return a codec for `step_ns` nanoseconds per unit since `reference`, in `calendar`.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if the reference date does not exist in `calendar`;
-    /// [`UnitError::Overflow`] if `step_ns <= 0`.
+    /// Returns [`UnitError::InvalidDate`] if the reference date does not exist in `calendar`.
+    /// Returns [`UnitError::Overflow`] if `step_ns <= 0`.
     pub fn new(step_ns: i128, reference: &RefDate, calendar: Calendar) -> Result<Self, UnitError> {
         if step_ns <= 0 {
             return Err(UnitError::Overflow);
@@ -754,30 +768,30 @@ impl EpochCodec {
         })
     }
 
-    /// The calendar.
+    /// Return the calendar.
     #[must_use]
     pub const fn calendar(&self) -> Calendar {
         self.calendar
     }
 
-    /// Nanoseconds per unit step.
+    /// Return the nanoseconds per unit step.
     #[must_use]
     pub const fn step_ns(&self) -> i128 {
         self.step_ns
     }
 
-    /// The reference date as a [`CfDate`].
+    /// Return the reference date as a [`CfDate`].
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn reference(&self) -> Result<CfDate, UnitError> {
         CfDate::from_total_ns(self.calendar, self.ref_ns)
     }
 
-    /// Decode an integer offset (exact).
+    /// Decode an integer offset exactly.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if the date is out of range.
+    /// Returns [`UnitError::Overflow`] if the date is out of range.
     pub fn decode_int(&self, n: i64) -> Result<CfDate, UnitError> {
         CfDate::from_total_ns(
             self.calendar,
@@ -785,11 +799,12 @@ impl EpochCodec {
         )
     }
 
-    /// Decode a floating-point offset, rounding to the nearest microsecond (ties to even),
-    /// as cftime does.
+    /// Decode a floating-point offset, rounding to the nearest microsecond (ties to even), as
+    /// cftime does.
     ///
     /// # Errors
-    /// [`UnitError::NonFiniteTime`] for NaN/∞; [`UnitError::Overflow`] if out of range.
+    /// Returns [`UnitError::NonFiniteTime`] for NaN and infinities.
+    /// Returns [`UnitError::Overflow`] if the date is out of range.
     pub fn decode_float(&self, x: f64) -> Result<CfDate, UnitError> {
         if !x.is_finite() {
             return Err(UnitError::NonFiniteTime(x.to_string()));
@@ -818,10 +833,10 @@ impl EpochCodec {
         (Ck::new(date.total_ns()?) - self.ref_ns).get()
     }
 
-    /// Encode as a (possibly fractional) number of steps.
+    /// Encode a date as a number of steps, which may be fractional.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if `date` is in another calendar.
+    /// Returns [`UnitError::InvalidDate`] if `date` is in another calendar.
     #[allow(clippy::cast_precision_loss)]
     pub fn encode_float(&self, date: &CfDate) -> Result<f64, UnitError> {
         let ns = self.offset_ns(date)?;
@@ -830,10 +845,10 @@ impl EpochCodec {
         Ok(whole as f64 + rem as f64 / self.step_ns as f64)
     }
 
-    /// Encode as an exact whole number of steps.
+    /// Encode a date as an exact whole number of steps.
     ///
     /// # Errors
-    /// [`UnitError::NotWholeSteps`] if the date falls between steps.
+    /// Returns [`UnitError::NotWholeSteps`] if the date falls between steps.
     pub fn encode_int(&self, date: &CfDate) -> Result<i64, UnitError> {
         let ns = self.offset_ns(date)?;
         if Ck::new(ns).rem_euclid(self.step_ns).get()? != 0 {

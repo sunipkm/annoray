@@ -1,24 +1,34 @@
-//! Interpolation along dimension coordinates (xarray's `interp`, as numpy's `interp` and
-//! scipy's `interp1d` do it).
+//! Interpolation along dimension coordinates, as xarray's `interp` performs it with NumPy's
+//! `interp` and SciPy's `interp1d`.
 //!
-//! - **Linear** and **nearest** (ties go to the lower coordinate), and the logarithmic
-//!   variants: **log-coordinate** (linear in `ln x`), **log-value** (`ln y` linear in `x`:
-//!   exponential profiles such as density against altitude) and **log-log** (`ln y` linear in
-//!   `ln x`: power laws such as cross sections against energy).
-//! - Outside the coordinate's range, by [`InterpOptions`] and separately below and above:
-//!   NaN (the default, as xarray), the edge value, or the edge interval's law extended (a
-//!   straight line, exponential or power law, by method). NaN targets give NaN.
-//! - Log coordinates must be positive numbers (not times) in a linear unit. Log values need a
-//!   linear unit (not °C or dates); between two values of which either is not positive the
-//!   result is NaN, since the logarithm is undefined. A target exactly on a coordinate always
-//!   takes that value. Coordinates other than the index along the dimension are interpolated
-//!   linearly in value (with the method's weights).
-//! - Coordinates may be unsorted or descending; numbers or dates (times interpolate in
-//!   nanoseconds). A target exactly on a coordinate takes that value, even next to a NaN.
-//! - Integers become `f64`; `f32` stays `f32`. Units are kept.
-//! - Numeric coordinates along the dimension are interpolated too; other ones are dropped.
-//!   (xarray back-fills string coordinates, which gives labels that mean nothing at the new
-//!   positions; and its `nearest` gives the last value for a NaN target.)
+//! - The methods are **linear** and **nearest**, with ties going to the lower coordinate, and three
+//!   logarithmic variants.
+//!   **Log-coordinate** is linear in `ln x`.
+//!   **Log-value** makes `ln y` linear in `x`, for exponential profiles such as density against
+//!   altitude.
+//!   **Log-log** makes `ln y` linear in `ln x`, for power laws such as cross sections against
+//!   energy.
+//! - Outside the range of the coordinate, [`InterpOptions`] selects the result separately below and
+//!   above the range.
+//!   It is NaN, the default as in xarray, the edge value, or the law of the edge interval extended,
+//!   which is a straight line, an exponential or a power law depending on the method.
+//!   NaN targets give NaN.
+//! - Log coordinates must be positive numbers, not times, in a linear unit.
+//!   Log values require a linear unit, not °C or dates.
+//!   Between two values of which either is not positive, the result is NaN, because the logarithm
+//!   is undefined.
+//!   A target exactly on a coordinate always takes the value there.
+//!   Coordinates other than the index along the dimension are interpolated linearly in value, with
+//!   the weights of the method.
+//! - Coordinates may be unsorted or descending, and may be numbers or dates; times are interpolated
+//!   in nanoseconds.
+//!   A target exactly on a coordinate takes the value there, even next to a NaN.
+//! - Integers become `f64`, and `f32` stays `f32`.
+//!   Units are kept.
+//! - Numeric coordinates along the dimension are interpolated as well, and other coordinates along
+//!   it are dropped.
+//!   By contrast, xarray back-fills string coordinates, which gives labels without meaning at the
+//!   new positions, and its `nearest` gives the last value for a NaN target.
 
 use indexmap::IndexMap;
 use ndarray::{ArrayD, Axis, IxDyn};
@@ -31,46 +41,48 @@ use crate::{
     VariableBase,
 };
 
-/// How to interpolate.
+/// The interpolation method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum InterpMethod {
-    /// Straight lines between neighbouring points (the default).
+    /// Straight lines between neighbouring points, the default.
     #[default]
     Linear,
-    /// The value at the nearest coordinate (the lower one on ties).
+    /// The value at the nearest coordinate, the lower one on ties.
     Nearest,
-    /// Linear in the logarithm of the coordinate (e.g. along pressure levels).
+    /// Linear in the logarithm of the coordinate, as along pressure levels.
     LogCoord,
-    /// The logarithm of the values linear in the coordinate: exponential between points
-    /// (e.g. density against altitude).
+    /// The logarithm of the values linear in the coordinate, which is exponential between points,
+    /// as for density against altitude.
     LogValue,
-    /// The logarithm of the values linear in the logarithm of the coordinate: a power law
-    /// between points (e.g. cross sections against energy).
+    /// The logarithm of the values linear in the logarithm of the coordinate, which is a power law
+    /// between points, as for cross sections against energy.
     LogLog,
 }
 
-/// What interpolation gives outside the coordinate's range.
+/// The result of interpolation outside the range of the coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[non_exhaustive]
 pub enum Extrapolate {
-    /// NaN (the default).
+    /// NaN, the default.
     #[default]
     Nan,
     /// The value at the nearest end of the coordinate.
     Edge,
-    /// The edge interval's law continued: a straight line for linear interpolation, an
-    /// exponential for `LogValue`, a power law for `LogLog`, linear in `ln x` for `LogCoord`.
-    /// (For `Nearest`, and with a single point, the edge value.)
+    /// The law of the edge interval continued: a straight line for linear interpolation, an
+    /// exponential for `LogValue`, a power law for `LogLog`, and linear in `ln x` for `LogCoord`.
+    /// For `Nearest`, and with a single point, it is the edge value.
     Extend,
-    /// A power law from the edge point: `y = y_edge · (x / x_edge)^k`, whatever the method
-    /// (e.g. a tabulated high-energy exponent: `y_last · (x_last / x)^n` is
-    /// `PowerLaw(-n)`). Needs positive, non-time coordinates and targets; values in a
-    /// ratio-scale unit. Coordinates other than the index take the edge value.
+    /// A power law from the edge point, `y = y_edge · (x / x_edge)^k`, whatever the method.
+    /// For example, a tabulated high-energy exponent, `y_last · (x_last / x)^n`, is `PowerLaw(-n)`.
+    /// It requires positive coordinates and targets that are not times, and values in a ratio-scale
+    /// unit.
+    /// Coordinates other than the index take the edge value.
     PowerLaw(f64),
 }
 
-/// How to interpolate: the method, and what to do below and above the coordinate's range.
+/// The interpolation options: the method, and the result below and above the range of the
+/// coordinate.
 /// An [`InterpMethod`] converts into options without extrapolation.
 ///
 /// ```
@@ -87,14 +99,14 @@ pub enum Extrapolate {
 pub struct InterpOptions {
     /// The interpolation method.
     pub method: InterpMethod,
-    /// Below the smallest coordinate.
+    /// The extrapolation below the smallest coordinate.
     pub below: Extrapolate,
-    /// Above the largest coordinate.
+    /// The extrapolation above the largest coordinate.
     pub above: Extrapolate,
 }
 
 impl InterpOptions {
-    /// `method` without extrapolation.
+    /// Return options for `method` without extrapolation.
     #[must_use]
     pub fn new(method: InterpMethod) -> Self {
         Self {
@@ -103,7 +115,7 @@ impl InterpOptions {
         }
     }
 
-    /// The same extrapolation on both sides.
+    /// Set the same extrapolation on both sides.
     #[must_use]
     pub fn extrapolate(self, both: Extrapolate) -> Self {
         Self {
@@ -113,13 +125,13 @@ impl InterpOptions {
         }
     }
 
-    /// Extrapolation below the smallest coordinate.
+    /// Set the extrapolation below the smallest coordinate.
     #[must_use]
     pub fn below(self, below: Extrapolate) -> Self {
         Self { below, ..self }
     }
 
-    /// Extrapolation above the largest coordinate.
+    /// Set the extrapolation above the largest coordinate.
     #[must_use]
     pub fn above(self, above: Extrapolate) -> Self {
         Self { above, ..self }
@@ -146,7 +158,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(reason.into())
 }
 
-/// Positions as numbers: values, or nanoseconds relative to `origin` for times.
+/// Return positions as numbers: the values, or nanoseconds relative to `origin` for times.
 fn positions(keys: Keys, origin: Option<i128>) -> Result<(Vec<f64>, Option<i128>)> {
     #[allow(clippy::cast_precision_loss)] // nanosecond offsets in f64, as numpy does
     Ok(match keys {
@@ -171,12 +183,13 @@ fn positions(keys: Keys, origin: Option<i128>) -> Result<(Vec<f64>, Option<i128>
     })
 }
 
-/// For one target: the two source positions, the weight of the second, and a factor applied
-/// to data values (a power-law extrapolation from one point; else 1).
+/// For one target: the two source positions, the weight of the second, and a factor applied to data
+/// values.
+/// The factor serves a power-law extrapolation from one point, and is 1 otherwise.
 type Pick = (usize, usize, f64, f64);
 
-/// How to interpolate one dimension: a [`Pick`] per target (`None` for NaN); and whether
-/// values are interpolated in log space.
+/// The interpolation of one dimension: a [`Pick`] per target, `None` for NaN, and whether values
+/// are interpolated in log space.
 struct Weights {
     at: Vec<Option<Pick>>,
     log_values: bool,
@@ -262,7 +275,7 @@ fn weights(x: &[f64], targets: &[f64], opts: &InterpOptions) -> Vec<Option<Pick>
         .collect()
 }
 
-/// Interpolate one variable's values along `axis`.
+/// Interpolate the values of one variable along `axis`.
 fn apply<S: Repr>(
     v: &VariableBase<S>,
     axis: usize,
@@ -321,7 +334,7 @@ fn numeric(d: DType) -> bool {
     )
 }
 
-/// The weights for interpolating dimension `dim` (whose coordinate is `coord`) at `at`.
+/// Return the weights for interpolating dimension `dim`, whose coordinate is `coord`, at `at`.
 fn plan<C: Repr, R: Repr>(
     coord: &VariableBase<C>,
     dim: &Name,
@@ -394,7 +407,8 @@ fn plan<C: Repr, R: Repr>(
     ))
 }
 
-/// Log interpolation is defined for ratio-scale units only (not °C, dates or dB).
+/// Check that a unit is ratio-scale, because log interpolation is defined only for such units, not
+/// for °C, dates or dB.
 fn linear_unit(u: Option<&annoray_units::Unit>, what: &str) -> Result<()> {
     match u.map(annoray_units::Unit::kind) {
         None | Some(annoray_units::UnitKind::Linear) => Ok(()),
@@ -405,8 +419,9 @@ fn linear_unit(u: Option<&annoray_units::Unit>, what: &str) -> Result<()> {
     }
 }
 
-/// `v` interpolated along `dim` with `w`, keeping its metadata (values in log space for a
-/// data variable of a log-value method; coordinates always linear in value).
+/// Interpolate `v` along `dim` with `w`, keeping its metadata.
+/// Values are interpolated in log space for a data variable under a log-value method, and
+/// coordinates are always interpolated linearly in value.
 fn interp_var<S: Repr>(
     v: &VariableBase<S>,
     dim: &Name,
@@ -429,8 +444,9 @@ fn interp_var<S: Repr>(
     Ok(out)
 }
 
-/// The coordinates after interpolating `dim`: its index replaced, numeric ones along it
-/// interpolated, other ones along it dropped.
+/// Return the coordinates after interpolating `dim`.
+/// The index is replaced, numeric coordinates along `dim` are interpolated, and other coordinates
+/// along it are dropped.
 fn coords_after<'c, C: Repr + 'c>(
     coords: impl Iterator<Item = (&'c Name, &'c VariableBase<C>)>,
     dim: &Name,
@@ -451,14 +467,16 @@ fn coords_after<'c, C: Repr + 'c>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Interpolate along `dim` at the coordinate values `at` (a 1-D variable of numbers or
-    /// dates; in another unit of the same kind, converted first). `opts` is an
-    /// [`InterpMethod`] or [`InterpOptions`] (with extrapolation).
+    /// Interpolate along `dim` at the coordinate values `at`, a 1-D variable of numbers or dates.
+    /// Values of `at` in another unit of the same kind are converted first.
+    /// `opts` is an [`InterpMethod`] or an [`InterpOptions`] with extrapolation.
     ///
     /// # Errors
-    /// [`CoreError::NoIndex`] if `dim` has no coordinate; [`CoreError::InvalidReduction`] for
-    /// string coordinates, mismatched target types or non-1-D targets; unit errors;
-    /// [`CoreError::UnsupportedDType`] for non-numeric data.
+    /// [`CoreError::NoIndex`] if `dim` has no coordinate.
+    /// [`CoreError::InvalidReduction`] for string coordinates, mismatched target types or targets
+    /// that are not 1-D.
+    /// Unit errors.
+    /// [`CoreError::UnsupportedDType`] for data that is not numeric.
     pub fn interp<R: Repr>(
         &self,
         dim: &str,
@@ -483,11 +501,11 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// Interpolate onto the dimension coordinates of `other`, for every dimension both have
-    /// a coordinate for.
+    /// Interpolate onto the dimension coordinates of `other`, for every dimension for which both
+    /// have a coordinate.
     ///
     /// # Errors
-    /// As for [`interp`](Self::interp).
+    /// The same errors as [`interp`](Self::interp).
     pub fn interp_like<R: Repr>(
         &self,
         other: &DataArrayBase<R>,
@@ -506,11 +524,12 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Interpolate every numeric data variable with dimension `dim` at `at`; non-numeric
-    /// variables with it are dropped, others kept.
+    /// Interpolate every numeric data variable with dimension `dim` at `at`.
+    /// Variables with the dimension that are not numeric are dropped, and the other variables are
+    /// kept.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::interp`].
+    /// The same errors as [`DataArrayBase::interp`].
     pub fn interp<R: Repr>(
         &self,
         dim: &str,

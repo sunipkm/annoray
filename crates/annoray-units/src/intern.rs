@@ -1,9 +1,12 @@
-//! [`UnitId`]: a `Copy` handle to a [`Unit`] kept, once per spelling, in a process-wide table.
+//! The type [`UnitId`], a `Copy` handle to a [`Unit`] kept once per spelling in a process-wide
+//! table.
 //!
-//! The table only grows: an entry lives as long as the process, so handles never dangle and
-//! reading a unit through one takes no lock. Its size is capped ([`set_intern_cap`]), so input
-//! that names many distinct units (files with ever new epochs, say) cannot exhaust memory:
-//! interning past the cap is [`UnitError::InternFull`], and plain [`Unit`] values keep working.
+//! The table only grows, and an entry lives as long as the process.
+//! Handles therefore never dangle, and reading a unit through one takes no lock.
+//! The size of the table is capped ([`set_intern_cap`]), so input that names many distinct
+//! units, such as files with ever new epochs, cannot exhaust memory.
+//! Interning past the cap returns [`UnitError::InternFull`], and plain [`Unit`] values keep
+//! working.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,21 +18,22 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::{Unit, UnitError};
 
-/// The default [`intern_cap`]: at most about 20 MiB of table, plus the text of the labels.
+/// The default [`intern_cap`], which permits at most about 20 MiB of table, plus the text of
+/// the labels.
 pub const DEFAULT_INTERN_CAP: usize = 65_536;
 
 static CAP: AtomicUsize = AtomicUsize::new(DEFAULT_INTERN_CAP);
 
-/// `1`, outside the table: always available, never counted.
+/// The unit `1`, outside the table, which is always available and never counted.
 static ONE: Unit = Unit::one();
 
 #[derive(Default)]
 struct Table {
-    /// Every spelling of each unit (equal units, different labels).
+    /// Every spelling of each unit: equal units with different labels.
     units: HashMap<Unit, Vec<&'static Unit>>,
-    /// Parsed strings (trimmed), so a string seen before is not parsed again.
+    /// The parsed strings, trimmed, so that a string seen before is not parsed again.
     spellings: HashMap<Box<str>, &'static Unit>,
-    /// Entries made (the spellings of all units).
+    /// The number of entries made, which counts the spellings of all units.
     len: usize,
 }
 
@@ -42,31 +46,34 @@ fn table() -> MutexGuard<'static, Table> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The most units the table holds (all spellings counted).
+/// Return the largest number of units that the table holds, with all spellings counted.
 #[must_use]
 pub fn intern_cap() -> usize {
     CAP.load(Ordering::Relaxed)
 }
 
-/// Sets [`intern_cap`]. Entries already made stay; below their number, nothing new is
-/// interned. Applications that read untrusted files may lower it; the default is
-/// [`DEFAULT_INTERN_CAP`].
+/// Set [`intern_cap`].
+/// Entries already made stay, and below their number, nothing new is interned.
+/// Applications that read untrusted files may lower the cap.
+/// The default is [`DEFAULT_INTERN_CAP`].
 pub fn set_intern_cap(cap: usize) {
     CAP.store(cap, Ordering::Relaxed);
 }
 
-/// The number of units interned so far.
+/// Return the number of units interned so far.
 #[must_use]
 pub fn interned() -> usize {
     table().len
 }
 
-/// A [`Unit`] interned once per spelling: `Copy`, the size of a pointer, and read without a
-/// lock (it dereferences to the unit).
+/// A [`Unit`] interned once per spelling.
+/// It is `Copy`, the size of a pointer, and read without a lock, and it dereferences to the
+/// unit.
 ///
-/// Handles to the same spelling are the same handle ([`same_spelling`](Self::same_spelling)
-/// compares them as pointers). Equality and hashing are the unit's, so they ignore the label
-/// as [`Unit`]'s do: the handles of `km` and `1000 m` differ but compare equal.
+/// Handles to the same spelling are the same handle, and
+/// [`same_spelling`](Self::same_spelling) compares them as pointers.
+/// Equality and hashing are those of the unit, so they ignore the label as those of [`Unit`]
+/// do: the handles of `km` and `1000 m` differ but compare equal.
 ///
 /// ```
 /// use annoray_units::{Unit, UnitId};
@@ -82,16 +89,16 @@ pub fn interned() -> usize {
 pub struct UnitId(&'static Unit);
 
 impl UnitId {
-    /// The dimensionless unit `1` (not counted against the cap).
+    /// Return the dimensionless unit `1`, which is not counted against the cap.
     #[must_use]
     pub fn one() -> Self {
         Self(&ONE)
     }
 
-    /// The handle of `unit`, as spelled (its label).
+    /// Return the handle of `unit`, as spelled by its label.
     ///
     /// # Errors
-    /// [`UnitError::InternFull`] if `unit` is new and the table is at [`intern_cap`].
+    /// Returns [`UnitError::InternFull`] if `unit` is new and the table is at [`intern_cap`].
     pub fn intern(unit: Unit) -> Result<Self, UnitError> {
         if unit.label().is_none() && unit == ONE {
             return Ok(Self::one());
@@ -100,11 +107,11 @@ impl UnitId {
         Ok(Self(insert(&mut t, unit)?))
     }
 
-    /// The handle of a parsed unit string ([`Unit::parse`]); a string seen before is looked up,
-    /// not parsed again.
+    /// Return the handle of a parsed unit string ([`Unit::parse`]).
+    /// A string seen before is looked up, not parsed again.
     ///
     /// # Errors
-    /// As for [`Unit::parse`], and [`UnitError::InternFull`].
+    /// Returns the errors of [`Unit::parse`], and [`UnitError::InternFull`].
     pub fn parse(s: &str) -> Result<Self, UnitError> {
         let key = s.trim();
         if let Some(u) = local_get(key) {
@@ -115,26 +122,28 @@ impl UnitId {
         Ok(Self(u))
     }
 
-    /// The unit, for as long as the process runs.
+    /// Return the unit, which lives as long as the process runs.
     #[must_use]
     pub fn unit(self) -> &'static Unit {
         self.0
     }
 
-    /// Whether both handles name the same unit spelled the same way (one pointer comparison).
+    /// Return whether both handles name the same unit spelled the same way, with one pointer
+    /// comparison.
     #[must_use]
     pub fn same_spelling(self, other: Self) -> bool {
         std::ptr::eq(self.0, other.0)
     }
 }
 
-/// The most spellings a thread's cache holds before it starts again (empty).
+/// The most spellings that the cache of a thread holds before it is emptied.
 const LOCAL_CAP: usize = 64;
 
 thread_local! {
-    /// Spellings this thread parsed recently, mapped to the shared table's entries: found
-    /// without the lock. Entries are only ever made in the shared table, so every thread's
-    /// cache holds the same handle for a spelling.
+    /// The spellings that this thread parsed recently, mapped to the entries of the shared
+    /// table, which are found without the lock.
+    /// Entries are only ever made in the shared table, so the cache of every thread holds the
+    /// same handle for a spelling.
     static LOCAL: RefCell<HashMap<Box<str>, &'static Unit>> = RefCell::new(HashMap::new());
 }
 
@@ -157,7 +166,7 @@ fn local_put(key: &str, unit: &'static Unit) {
     });
 }
 
-/// The shared table's entry for a trimmed unit string, parsed and made if new.
+/// Return the entry of the shared table for a trimmed unit string, parsed and made if new.
 fn shared_parse(key: &str) -> Result<&'static Unit, UnitError> {
     if let Some(u) = table().spellings.get(key) {
         return Ok(u);
@@ -174,7 +183,7 @@ fn shared_parse(key: &str) -> Result<&'static Unit, UnitError> {
     Ok(u)
 }
 
-/// The table's copy of `unit` (with its label), made if new.
+/// Return the copy of `unit` in the table, with its label, made if new.
 fn insert(t: &mut Table, unit: Unit) -> Result<&'static Unit, UnitError> {
     if let Some(found) = t
         .units

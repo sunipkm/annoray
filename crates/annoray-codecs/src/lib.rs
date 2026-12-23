@@ -2,17 +2,22 @@
 //! [annoray-hdf5](https://docs.rs/annoray-hdf5) (HDF5 filters) and
 //! [annoray-zarr](https://docs.rs/annoray-zarr) (Zarr codecs).
 //!
-//! - [`blosc`]: Blosc version-1 frames (BloscLZ, LZ4, zlib, Zstandard; byte and bit shuffle),
-//!   decode and encode.
-//! - [`bzip2`]: bzip2 streams, decode.
-//! - [`zlib`]: zlib and gzip streams (raw deflate inside), decode and encode.
-//! - [`zstd`], [`lz4`]: Zstandard frames and LZ4 blocks, behind the `zstd` and `lz4`
-//!   features (pure Rust: `ruzstd`, `lz4_flex`).
-//! - [`shuffle`], [`bitshuffle`]: byte and bit transpositions; [`crc`]: CRC-32 and CRC-32C.
+//! - [`blosc`]: Blosc version 1 frames (BloscLZ, LZ4, zlib and Zstandard, with byte and bit
+//!   shuffle), for decoding and encoding.
+//! - [`blosc2`]: Blosc2 chunks and frames, as the HDF5 Blosc2 filter stores them, for decoding.
+//! - [`bzip2`]: bzip2 streams, for decoding.
+//! - [`zlib`]: zlib and gzip streams around raw deflate, for decoding and encoding.
+//! - [`zstd`] and [`lz4`]: Zstandard frames and LZ4 blocks, behind the `zstd` and `lz4` features,
+//!   in pure Rust (`ruzstd` and `lz4_flex`).
+//! - [`zfp`], [`sz2`] and [`sz3`]: the ZFP, SZ 2 and SZ3 lossy floating-point compressors, for
+//!   decoding.
+//! - [`shuffle`] and [`bitshuffle`]: byte and bit transpositions.
+//! - [`crc`]: CRC-32 and CRC-32C.
+//! - [`bits`]: bit-level and byte-level readers for decoders.
 //!
-//! Input is untrusted: reads are bounds-checked, size arithmetic is checked, and every decoder
-//! takes a limit on its output so that a corrupt or hostile stream cannot exhaust memory.
-//! Malformed input yields [`Error`], never a panic.
+//! Input is treated as untrusted: reads are bounds-checked, size arithmetic is checked, and every
+//! decoder takes a limit on its output, so that a corrupt or hostile stream cannot exhaust memory.
+//! Malformed input yields an [`Error`], never a panic.
 
 #![deny(missing_docs)]
 
@@ -33,20 +38,20 @@ pub mod zstd;
 
 pub use blosc::{BloscCodec, BloscShuffle};
 
-/// Errors from encoding or decoding.
+/// The errors of encoding or decoding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The input is malformed (or a checksum does not match).
+    /// The input is malformed, or a checksum does not match.
     #[error("{0}: corrupt data")]
     Corrupt(String),
     /// The output would exceed the given limit, or a size does not fit the format.
     #[error("{0}: data larger than expected")]
     TooLarge(String),
-    /// A codec, variant or feature this crate does not provide.
+    /// A codec, variant or feature that this crate does not provide.
     #[error("unsupported: {0}")]
     Unsupported(String),
 }
 
-/// Result type of this crate.
+/// The result type of this crate.
 pub type Result<T, E = Error> = core::result::Result<T, E>;

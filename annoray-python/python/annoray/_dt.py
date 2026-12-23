@@ -1,7 +1,10 @@
-"""``.dt`` methods and timedelta fields beyond the native components: ``strftime``,
-``floor``/``ceil``/``round`` (through pandas, for numpy times), and for durations ``days``,
-``seconds`` (within the day, 0–86399), ``microseconds``, ``nanoseconds`` (as Python's
-``timedelta`` and xarray) and ``total_seconds()``."""
+"""The ``.dt`` methods and timedelta fields that the native components do not provide.
+
+For date-times, these are ``strftime`` and ``floor``, ``ceil`` and ``round``, which use pandas
+for NumPy times.
+For durations, these are ``days``, ``seconds`` (within the day, 0 to 86399),
+``microseconds`` and ``nanoseconds``, as in Python's ``timedelta`` and in xarray, and
+``total_seconds()``."""
 
 from __future__ import annotations
 
@@ -57,7 +60,9 @@ def _durations(da: DataArray) -> Any:
 
 
 def extra(da: DataArray, name: str) -> Any:
-    """The ``.dt`` attribute ``name`` not provided natively, or ``AttributeError``."""
+    """Return the ``.dt`` attribute ``name`` that is not provided natively.
+
+    An unknown name raises ``AttributeError``."""
     if name == "strftime":
         return functools.partial(strftime, da)
     if name in ("floor", "ceil", "round"):

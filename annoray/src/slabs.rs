@@ -1,15 +1,16 @@
-//! Lane-wise operations on lazy data, slab by slab: operations that need every value of a lane
-//! at once (quantiles, `idxmin`, block reductions) read lazy data in slabs along a dimension
-//! they keep, each within the streaming budget ([`set_stream_bytes`](crate::set_stream_bytes)),
-//! and concatenate the results.
+//! Lane-wise operations on lazy data, slab by slab.
+//! Operations that require every value of a lane at once (quantiles, `idxmin`, block reductions)
+//! read lazy data in slabs along a dimension that they keep, each slab within the streaming budget
+//! ([`set_stream_bytes`](crate::set_stream_bytes)), and concatenate the results.
 
 use crate::{
     ConcatOptions, CoreError, DataArray, DataArrayBase, Indexer, PySlice, Repr, Result, concat,
 };
 
-/// `f` of `da`, computed slab by slab along `dim` when `da` is lazy. Slabs are a multiple of
-/// `multiple` long (block reductions keep whole windows together) and hold about the
-/// streaming budget of `f64` values; eager data is passed through in one piece.
+/// Apply `f` to `da`, slab by slab along `dim` when `da` is lazy.
+/// The length of each slab is a multiple of `multiple`, so that block reductions keep whole windows
+/// together, and each slab holds about the streaming budget of `f64` values.
+/// Eager data is passed through in one piece.
 pub(crate) fn by_slabs<S: Repr>(
     da: &DataArrayBase<S>,
     dim: &str,
@@ -50,8 +51,8 @@ pub(crate) fn by_slabs<S: Repr>(
     concat(&refs, dim, &ConcatOptions::default())
 }
 
-/// `f` of `da` lane by lane along `dim` (whole lanes at once): lazy data in slabs along
-/// another dimension, or whole when `dim` is the only one.
+/// Apply `f` to `da` lane by lane along `dim`, with whole lanes at once.
+/// Lazy data is read in slabs along another dimension, or whole when `dim` is the only dimension.
 pub(crate) fn by_lanes<S: Repr>(
     da: &DataArrayBase<S>,
     dim: &crate::Name,

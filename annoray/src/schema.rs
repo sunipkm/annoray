@@ -1,7 +1,7 @@
-//! What a dataset must hold, stated once: its variables (dimensions, element types, units,
-//! sizes, attributes) and attributes. [`Schema::check`] reports every way a dataset differs,
-//! and [`#[derive(Schema)]`](macro@Schema) makes a struct of typed views from a dataset that
-//! matches.
+//! The requirements that a dataset must meet, stated once: its variables (dimensions, element
+//! types, units, sizes, attributes) and its attributes.
+//! [`Schema::check`] reports every difference of a dataset from the schema.
+//! [`#[derive(Schema)]`](macro@Schema) creates a struct of typed views from a dataset that matches.
 //!
 //! ```
 //! use annoray::dims::Length;
@@ -38,12 +38,12 @@ use crate::{AttrValue, Attrs, DType, DatasetBase, Element, Name, Repr, Unit, Var
 
 pub use annoray_macros::Schema;
 
-/// What a variable's unit must be.
+/// The requirement on the unit of a variable.
 #[derive(Debug, Clone, PartialEq)]
 enum UnitRule {
     Any,
     NoUnit,
-    /// Equal to this unit (as units compare: `km` equals `1000 m`).
+    /// Equal to this unit, as units compare: `km` equals `1000 m`.
     Exact(String),
     /// Convertible to this unit.
     Convertible(String),
@@ -51,7 +51,7 @@ enum UnitRule {
     Dimension(Dimension),
 }
 
-/// What an attribute must be.
+/// The requirement on an attribute.
 #[derive(Debug, Clone, PartialEq)]
 enum AttrRule {
     Present,
@@ -67,8 +67,9 @@ enum Size {
     Min(usize),
 }
 
-/// What one variable must be: its dimensions (or only how many), element type, unit, sizes and
-/// attributes. Each is unchecked unless set.
+/// The requirements on one variable: its dimensions (or only their number), element type, unit,
+/// sizes and attributes.
+/// Each requirement is unchecked unless it is set.
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct Var {
@@ -81,7 +82,7 @@ pub struct Var {
 }
 
 impl Var {
-    /// A variable over `dims`, in this order.
+    /// Require a variable over `dims`, in this order.
     pub fn new<D: Into<Name>>(dims: impl IntoIterator<Item = D>) -> Self {
         Self {
             dims: Some(dims.into_iter().map(Into::into).collect()),
@@ -89,12 +90,12 @@ impl Var {
         }
     }
 
-    /// A variable of element type `T` over `dims`.
+    /// Require a variable of element type `T` over `dims`.
     pub fn of<T: Element>(dims: impl IntoIterator<Item = impl Into<Name>>) -> Self {
         Self::new(dims).dtype(T::DTYPE)
     }
 
-    /// Any variable (nothing checked until set).
+    /// Accept any variable; nothing is checked until a requirement is set.
     pub fn any() -> Self {
         Self {
             dims: None,
@@ -106,74 +107,76 @@ impl Var {
         }
     }
 
-    /// Of element type `dtype` (exactly: no casts).
+    /// Require element type `dtype` exactly, without casts.
     pub const fn dtype(mut self, dtype: DType) -> Self {
         self.dtype = Some(dtype);
         self
     }
 
-    /// With `n` dimensions, whatever their names.
+    /// Require `n` dimensions, whatever their names.
     pub const fn ndim(mut self, n: usize) -> Self {
         self.ndim = Some(n);
         self
     }
 
-    /// In unit `unit` (equal as units compare: `km` and `1000 m` are equal; no unit is not
-    /// `1`). A unit that does not parse is a problem of the schema, reported by `check`.
+    /// Require the unit `unit`, equal as units compare: `km` and `1000 m` are equal, and the
+    /// absence of
+    /// a unit is not `1`.
+    /// A unit that does not parse is a problem of the schema, which `check` reports.
     pub fn unit(mut self, unit: &str) -> Self {
         self.unit = UnitRule::Exact(unit.to_owned());
         self
     }
 
-    /// In a unit convertible to `unit`.
+    /// Require a unit convertible to `unit`.
     pub fn convertible(mut self, unit: &str) -> Self {
         self.unit = UnitRule::Convertible(unit.to_owned());
         self
     }
 
-    /// In a unit of dimension `D` ([`dims`](crate::dims): `Length`, `Velocity`, …).
+    /// Require a unit of dimension `D` ([`dims`](crate::dims): `Length`, `Velocity` and others).
     pub fn dimension<D: Dimensional>(self) -> Self {
         self.dimension_of(D::DIMENSION)
     }
 
-    /// In a unit of dimension `dim`.
+    /// Require a unit of dimension `dim`.
     pub fn dimension_of(mut self, dim: Dimension) -> Self {
         self.unit = UnitRule::Dimension(dim);
         self
     }
 
-    /// Without a unit.
+    /// Require the absence of a unit.
     pub fn no_unit(mut self) -> Self {
         self.unit = UnitRule::NoUnit;
         self
     }
 
-    /// Dimension `dim` of length `n`.
+    /// Require dimension `dim` to have length `n`.
     pub fn size(mut self, dim: impl Into<Name>, n: usize) -> Self {
         self.sizes.push((dim.into(), Size::Exact(n)));
         self
     }
 
-    /// Dimension `dim` of length `n` or more.
+    /// Require dimension `dim` to have length `n` or more.
     pub fn min_size(mut self, dim: impl Into<Name>, n: usize) -> Self {
         self.sizes.push((dim.into(), Size::Min(n)));
         self
     }
 
-    /// With attribute `name`.
+    /// Require the attribute `name`.
     pub fn attr(mut self, name: impl Into<Name>) -> Self {
         self.attrs.push((name.into(), AttrRule::Present));
         self
     }
 
-    /// With attribute `name` equal to `value`.
+    /// Require the attribute `name` to equal `value`.
     /// Text compares as text: `Str(s)` and a one-element `Strs([s])` are equal.
     pub fn attr_eq(mut self, name: impl Into<Name>, value: impl Into<AttrValue>) -> Self {
         self.attrs.push((name.into(), AttrRule::Eq(value.into())));
         self
     }
 
-    /// With attribute `name` equal to one of `values`.
+    /// Require the attribute `name` to equal one of `values`.
     pub fn attr_in<V: Into<AttrValue>>(
         mut self,
         name: impl Into<Name>,
@@ -184,8 +187,9 @@ impl Var {
         self
     }
 
-    /// The same, with what `other` sets added (for the derive: the field type's element type
-    /// and dimensionality, then the field's attributes).
+    /// Return the same requirements with those that `other` sets added.
+    /// The derive uses it for the element type and dimensionality of the field type, then for the
+    /// attributes of the field.
     #[doc(hidden)]
     pub fn and(mut self, other: Self) -> Self {
         self.dims = other.dims.or(self.dims);
@@ -333,7 +337,7 @@ fn check_attrs(
     }
 }
 
-/// Whether two attributes are equal, text by its string: `Str(s)` and a one-element
+/// Whether two attributes are equal, with text compared by its string: `Str(s)` and a one-element
 /// `Strs([s])` are the same text (see [`AttrValue::as_text`]).
 fn same_attr(a: &AttrValue, b: &AttrValue) -> bool {
     match (a.as_text(), b.as_text()) {
@@ -342,7 +346,7 @@ fn same_attr(a: &AttrValue, b: &AttrValue) -> bool {
     }
 }
 
-/// An attribute as written in messages: text quoted, numbers as numbers.
+/// Format an attribute as written in messages: text quoted, and numbers as numbers.
 fn show_attr(a: &AttrValue) -> String {
     fn list<T: fmt::Display>(v: &[T]) -> String {
         match v {
@@ -372,7 +376,7 @@ fn show_attr(a: &AttrValue) -> String {
     }
 }
 
-/// A one-value numeric attribute as `f64` (integers exactly up to 2⁵³).
+/// Return a one-value numeric attribute as `f64`, with integers exact up to 2⁵³.
 fn attr_number(a: &AttrValue) -> Option<f64> {
     #[allow(clippy::cast_precision_loss)]
     Some(match a {
@@ -411,8 +415,8 @@ struct Entry {
     var: Var,
 }
 
-/// What a dataset must hold. Variables not named are allowed unless the schema is
-/// [`closed`](Self::closed).
+/// The requirements that a dataset must meet.
+/// Variables not named are permitted unless the schema is [`closed`](Self::closed).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[must_use]
 pub struct Schema {
@@ -422,7 +426,7 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// A schema that any dataset matches.
+    /// Create a schema that every dataset matches.
     pub fn new() -> Self {
         Self::default()
     }
@@ -437,40 +441,42 @@ impl Schema {
         self
     }
 
-    /// A data variable `name`, as `var` says.
+    /// Require a data variable `name`, as `var` states.
     pub fn var(self, name: impl Into<Name>, var: Var) -> Self {
         self.entry(name.into(), Place::Data, true, var)
     }
 
-    /// A data variable `name` that may be absent, as `var` says when present.
+    /// Permit a data variable `name` that may be absent, as `var` states when it is present.
     pub fn optional(self, name: impl Into<Name>, var: Var) -> Self {
         self.entry(name.into(), Place::Data, false, var)
     }
 
-    /// A coordinate `name`, as `var` says.
+    /// Require a coordinate `name`, as `var` states.
     pub fn coord(self, name: impl Into<Name>, var: Var) -> Self {
         self.entry(name.into(), Place::Coord, true, var)
     }
 
-    /// A coordinate `name` that may be absent, as `var` says when present.
+    /// Permit a coordinate `name` that may be absent, as `var` states when it is present.
     pub fn optional_coord(self, name: impl Into<Name>, var: Var) -> Self {
         self.entry(name.into(), Place::Coord, false, var)
     }
 
-    /// Dataset attribute `name` present.
+    /// Require the dataset attribute `name` to be present.
     pub fn attr(mut self, name: impl Into<Name>) -> Self {
         self.attrs.push((name.into(), AttrRule::Present));
         self
     }
 
-    /// Dataset attribute `name` equal to `value`.
+    /// Require the dataset attribute `name` to equal `value`.
     /// Text compares as text: `Str(s)` and a one-element `Strs([s])` are equal.
     pub fn attr_eq(mut self, name: impl Into<Name>, value: impl Into<AttrValue>) -> Self {
         self.attrs.push((name.into(), AttrRule::Eq(value.into())));
         self
     }
 
-    /// Dataset attribute `name` equal to one of `values` (a format's supported versions, …).
+    /// Require the dataset attribute `name` to equal one of `values`, such as the supported
+    /// versions of
+    /// a format.
     pub fn attr_in<V: Into<AttrValue>>(
         mut self,
         name: impl Into<Name>,
@@ -481,29 +487,33 @@ impl Schema {
         self
     }
 
-    /// Dataset attribute `name` present and text (for the derive's `&str` and `String`
-    /// fields).
+    /// Require the dataset attribute `name` to be present and text, for the `&str` and `String`
+    /// fields
+    /// of the derive.
     #[doc(hidden)]
     pub fn attr_text(mut self, name: impl Into<Name>) -> Self {
         self.attrs.push((name.into(), AttrRule::Text));
         self
     }
 
-    /// Dataset attribute `name` present and one number (for the derive's numeric fields).
+    /// Require the dataset attribute `name` to be present and one number, for the numeric fields
+    /// of the derive.
     #[doc(hidden)]
     pub fn attr_number(mut self, name: impl Into<Name>) -> Self {
         self.attrs.push((name.into(), AttrRule::Number));
         self
     }
 
-    /// No variables or coordinates but those named.
+    /// Permit no variables or coordinates other than those named.
     pub fn closed(mut self) -> Self {
         self.closed = true;
         self
     }
 
-    /// Every way `ds` differs from the schema, in the schema's order (empty if it matches).
-    /// Only metadata is read: lazy values stay unread.
+    /// Return every difference of `ds` from the schema, in the order of the schema; the list is
+    /// empty
+    /// if `ds` matches.
+    /// Only metadata is read, and lazy values stay unread.
     #[must_use]
     pub fn problems<S: Repr>(&self, ds: &DatasetBase<S>) -> Vec<Problem> {
         let mut out = Vec::new();
@@ -556,7 +566,7 @@ impl Schema {
         seen
     }
 
-    /// Whether `ds` matches the schema.
+    /// Check whether `ds` matches the schema.
     ///
     /// # Errors
     /// [`SchemaError`] with every problem found.
@@ -570,14 +580,15 @@ impl Schema {
     }
 }
 
-/// One way a dataset differs from a [`Schema`](struct@Schema).
+/// One difference of a dataset from a [`Schema`](struct@Schema).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Problem {
-    /// What it concerns: a variable (`intensity`), a dataset attribute (`attribute format`)
-    /// or a variable's attribute (`intensity attribute long_name`).
+    /// The subject of the problem: a variable (`intensity`), a dataset attribute
+    /// (`attribute format`) or
+    /// an attribute of a variable (`intensity attribute long_name`).
     pub subject: String,
-    /// What is wrong.
+    /// The kind of problem.
     pub kind: ProblemKind,
 }
 
@@ -590,7 +601,7 @@ impl Problem {
     }
 }
 
-/// What is wrong, in a [`Problem`].
+/// The kind of problem in a [`Problem`].
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ProblemKind {
@@ -601,53 +612,53 @@ pub enum ProblemKind {
         /// Whether a coordinate was expected.
         expected_coord: bool,
     },
-    /// A variable a closed schema does not name.
+    /// A variable that a closed schema does not name.
     Unexpected,
-    /// Other dimensions.
+    /// The dimensions differ.
     Dims {
         /// The dimensions expected.
         expected: Vec<Name>,
-        /// The variable's.
+        /// The dimensions of the variable.
         found: Vec<Name>,
     },
-    /// Another number of dimensions.
+    /// The number of dimensions differs.
     Ndim {
         /// The number expected.
         expected: usize,
-        /// The variable's.
+        /// The number of dimensions of the variable.
         found: usize,
     },
-    /// Another element type.
+    /// The element type differs.
     DType {
         /// The type expected.
         expected: DType,
-        /// The variable's.
+        /// The element type of the variable.
         found: DType,
     },
-    /// Another unit, or none.
+    /// The unit differs, or is absent.
     Unit {
-        /// What was expected (`unit km`, `a unit of dimension m`, `no unit`).
+        /// The requirement (`unit km`, `a unit of dimension m`, `no unit`).
         expected: String,
-        /// The variable's unit.
+        /// The unit of the variable.
         found: Option<String>,
     },
-    /// A dimension of another length (or that the variable lacks).
+    /// A dimension has another length, or the variable lacks it.
     BadSize {
         /// The dimension.
         dim: Name,
-        /// The length expected (`10`, `at least 2`).
+        /// The expected length (`10`, `at least 2`).
         expected: String,
-        /// The variable's, if it has the dimension.
+        /// The length in the variable, if it has the dimension.
         found: Option<usize>,
     },
-    /// An attribute of another value or type.
+    /// An attribute has another value or type.
     AttrValue {
-        /// What was expected.
+        /// The requirement.
         expected: String,
-        /// The attribute's value.
+        /// The value of the attribute.
         found: String,
     },
-    /// The schema itself is wrong (a unit that does not parse).
+    /// The schema itself is invalid (a unit that does not parse).
     BadSchema(String),
 }
 
@@ -711,11 +722,11 @@ impl fmt::Display for Problem {
     }
 }
 
-/// A dataset does not match a [`Schema`](struct@Schema): every [`Problem`] found.
+/// A dataset does not match a [`Schema`](struct@Schema); the error holds every [`Problem`] found.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub struct SchemaError {
-    /// The problems, in the schema's order.
+    /// The problems, in the order of the schema.
     pub problems: Vec<Problem>,
 }
 
@@ -731,9 +742,11 @@ impl fmt::Display for SchemaError {
 
 // ----- the derive's field types -----
 
-/// What the type of a variable field of a [`#[derive(Schema)]`](macro@Schema) struct
-/// requires of the variable: an `ArrayView` its element type and dimensionality, a
-/// `&VariableBase` nothing; `Option` of either makes the variable optional.
+/// The requirements that the type of a variable field of a [`#[derive(Schema)]`](macro@Schema)
+/// struct places on the variable.
+/// An `ArrayView` requires its element type and dimensionality, and a `&VariableBase` requires
+/// nothing.
+/// `Option` of either makes the variable optional.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be a variable field of a schema struct",
     label = "not an `ArrayView`, a `&VariableBase` or an `Option` of one",
@@ -743,24 +756,25 @@ pub trait FieldSpec {
     /// Whether the variable may be absent.
     const OPTIONAL: bool = false;
 
-    /// What the type requires of the variable.
+    /// The requirements that the type places on the variable.
     fn spec() -> Var;
 }
 
-/// A variable field of a [`#[derive(Schema)]`](macro@Schema) struct: an `ArrayView` (a
-/// borrowed view of the values), a `&VariableBase` (unit and values together), or `Option` of
-/// either, from a dataset of representation `S`.
+/// A variable field of a [`#[derive(Schema)]`](macro@Schema) struct, from a dataset of
+/// representation `S`: an `ArrayView` (a borrowed view of the values), a `&VariableBase` (unit and
+/// values together), or `Option` of either.
 pub trait VarField<'a, S: Repr>: FieldSpec + Sized {
-    /// The field from the variable (after [`Schema::check`] passed).
+    /// Extract the field from the variable, after [`Schema::check`] has passed.
     ///
     /// # Errors
-    /// [`CoreError`](crate::CoreError) if the values cannot be read (a lazy variable is read here);
-    /// [`SchemaError`] if the variable is absent and the field not optional, or of another
+    /// [`CoreError`](crate::CoreError) if the values cannot be read (a lazy variable is read here),
+    /// and [`SchemaError`] if the variable is absent and the field is not optional, or if it has
+    /// another
     /// type.
     fn extract(v: Option<&'a VariableBase<S>>, name: &str) -> Result<Self, crate::Error>;
 }
 
-/// One problem, as an error.
+/// Return one problem as an error.
 fn one_problem(subject: impl Into<String>, kind: ProblemKind) -> crate::Error {
     crate::Error::Schema(SchemaError {
         problems: vec![Problem::new(subject, kind)],
@@ -836,9 +850,9 @@ impl<'a, S: Repr, F: VarField<'a, S>> VarField<'a, S> for Option<F> {
     }
 }
 
-/// A field of a [`#[derive(Schema)]`](macro@Schema) struct that is a dataset attribute:
-/// `&str` or `String` (text), `f64` or `i64` (one number), `&AttrValue` (any), or `Option`
-/// of one (an optional attribute).
+/// A field of a [`#[derive(Schema)]`](macro@Schema) struct that is a dataset attribute: `&str` or
+/// `String` (text), `f64` or `i64` (one number), `&AttrValue` (any value), or `Option` of one of
+/// these (an optional attribute).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be an attribute field of a schema struct",
     label = "not `&str`, `String`, `f64`, `i64`, `&AttrValue` or an `Option` of one"
@@ -847,13 +861,13 @@ pub trait AttrField<'a>: Sized {
     /// Whether the attribute may be absent.
     const OPTIONAL: bool = false;
 
-    /// The schema with this attribute's requirement added.
+    /// Return the schema with the requirement of this attribute added.
     fn require(schema: Schema, name: &str) -> Schema;
 
-    /// The field from the attribute (after [`Schema::check`] passed).
+    /// Extract the field from the attribute, after [`Schema::check`] has passed.
     ///
     /// # Errors
-    /// [`SchemaError`] if it is absent or of another type.
+    /// [`SchemaError`] if the attribute is absent or of another type.
     fn extract(a: Option<&'a AttrValue>, name: &str) -> Result<Self, crate::Error>;
 }
 

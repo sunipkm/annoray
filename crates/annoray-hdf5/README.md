@@ -1,23 +1,22 @@
 # annoray-hdf5
 
-Pure-Rust HDF5 reader and writer (no libhdf5); the HDF5 layer of
-[annoray](https://docs.rs/annoray)'s netCDF-4 backend, independent of it.
+This document describes the `annoray-hdf5` crate for Rust users.
+The crate is a pure-Rust HDF5 reader and writer, which does not use libhdf5.
+It is the HDF5 layer of the netCDF-4 backend of [annoray](https://docs.rs/annoray), and it is independent of annoray.
 
-- **Format coverage (read):** superblock v0–v3; object header v1/v2; compact, contiguous and
-  chunked layouts with all chunk indexes (v1/v2 B-tree, single chunk, implicit, fixed and
-  extensible array); symbol-table, compact and dense (fractal heap) groups and attributes;
-  fixed/variable-length strings, enums, bit-field integers, object references.
-- **Filters (decode):** deflate, shuffle, fletcher32, LZF, N-bit, scale-offset, bzip2, Blosc
-  (BloscLZ/LZ4/zlib/Zstandard, byte and bit shuffle), Bitshuffle; Zstandard and LZ4 behind the
-  `zstd`/`lz4` features.
-- **Writer:** superblock v2 with v2 object headers; contiguous or chunked datasets (v1 B-tree
-  index) with deflate/shuffle, Zstandard, LZ4 or Blosc; dimension-scale references; values
-  streamed from a `Source`, so datasets need not be memory-resident.
-- **I/O model:** memory-mapped files; hyperslab reads decode only intersecting chunks, in
-  parallel under a memory budget (`rayon`).
-- **Hardened against untrusted input:** bounds-checked reads, checked size arithmetic,
-  depth-limited tree walks and a decode-size limit; malformed files yield `Error`, not
-  panics.
+- **Format coverage (read):** The reader supports superblocks v0 to v3 and object headers v1 and v2.
+  It supports compact, contiguous and chunked layouts with all chunk indexes: v1 and v2 B-trees, single chunk, implicit, fixed array and extensible array.
+  It supports symbol-table, compact and dense (fractal heap) groups and attributes.
+  It supports fixed-length and variable-length strings, enums, bit-field integers and object references.
+- **Filters (decode):** The reader decodes deflate, shuffle, fletcher32, LZF, N-bit, scale-offset, bzip2, Blosc (BloscLZ, LZ4, zlib and Zstandard, with byte and bit shuffle) and Bitshuffle.
+  Zstandard and LZ4 are provided by the `zstd` and `lz4` features.
+- **Writer:** The writer produces superblock v2 with v2 object headers.
+  It writes contiguous or chunked datasets (with a v1 B-tree index), compressed with deflate and shuffle, Zstandard, LZ4 or Blosc, and dimension-scale references.
+  Values are streamed from a `Source`, so datasets are not required to reside in memory.
+- **Input and output:** Files are memory-mapped.
+  A hyperslab read decodes only the chunks that intersect the hyperslab, in parallel under a memory budget (`rayon`).
+- **Hardening against untrusted input:** The reader uses bounds-checked reads, checked size arithmetic, depth-limited tree walks and a limit on decoded sizes.
+  A malformed file gives an `Error`, never a panic.
 
 ```rust,no_run
 use annoray_hdf5::{File, Node};
@@ -47,13 +46,14 @@ assert!(annoray_hdf5::is_hdf5(&bytes));
 # Ok::<(), annoray_hdf5::Error>(())
 ```
 
-| Feature | Default | |
-|---|---|---|
-| `rayon` | no | Parallel chunk decode/encode. |
-| `zstd` | no | Zstandard (filter 32015). |
-| `lz4` | no | LZ4 (filter 32004). |
+The crate has the following Cargo features.
+
+| Feature | Default | Effect                                       |
+| ------- | ------- | -------------------------------------------- |
+| `rayon` | no      | Decoding and encoding of chunks in parallel. |
+| `zstd`  | no      | Zstandard (filter 32015).                    |
+| `lz4`   | no      | LZ4 (filter 32004).                          |
 
 ## License
 
-Dual-licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at the licensee's
-option.
+The crate is dual-licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at the licensee's option.

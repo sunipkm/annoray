@@ -1,22 +1,24 @@
-//! Finding the `annoray` Python package, once, and checking that it can exchange values with
-//! this crate.
+//! Finds the `annoray` Python package, once, and checks that it can exchange values with this
+//! crate.
 
 use pyo3::exceptions::PyImportError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyModule;
 
-/// The version of the exchange format ([`parts`](crate::parts)). The `annoray` package and
-/// this crate exchange values only when both name the same one.
+/// The version of the exchange format ([`parts`](crate::parts)).
+/// The `annoray` package and this crate exchange values only when both name the same version.
 pub const PROTOCOL: u32 = 1;
 
-/// This crate's version, which the `annoray` package's must be compatible with.
+/// The version of this crate, with which the version of the `annoray` package must be
+/// compatible.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// `annoray._annoray`, once checked.
+/// The module `annoray._annoray`, once checked.
 static MODULE: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
-/// The leading `X.Y.Z` of a Cargo (`0.3.0-pre1`) or Python (`0.3.0rc1`, `0.3.1.dev4`) version.
+/// Return the leading `X.Y.Z` of a Cargo version (`0.3.0-pre1`) or a Python version
+/// (`0.3.0rc1`, `0.3.1.dev4`).
 fn release(version: &str) -> Option<[u64; 3]> {
     let mut parts = [0u64; 3];
     let mut rest = version;
@@ -32,8 +34,9 @@ fn release(version: &str) -> Option<[u64; 3]> {
     Some(parts)
 }
 
-/// Whether the package at `python` can serve this crate at `rust`: Cargo's caret rule (the
-/// first non-zero part of `X.Y.Z` agrees, and all parts before it), on the release numbers.
+/// Return whether the package at version `python` can serve this crate at version `rust`.
+/// The test is the caret rule of Cargo on the release numbers: the first non-zero part of
+/// `X.Y.Z`, and all parts before it, agree.
 #[must_use]
 pub fn compatible(rust: &str, python: &str) -> bool {
     match (release(rust), release(python)) {
@@ -72,13 +75,15 @@ fn check(py: Python<'_>) -> PyResult<Py<PyModule>> {
     Ok(module.unbind())
 }
 
-/// `annoray._annoray`, after checking (once per process) that the installed `annoray` is
-/// compatible with this crate. Every conversion calls it; calling it directly makes an
-/// extension fail early, at import, rather than at its first conversion.
+/// Return `annoray._annoray`, after checking, once per process, that the installed `annoray`
+/// package is compatible with this crate.
+/// Every conversion calls this function.
+/// A direct call makes an extension fail early, at import, rather than at its first conversion.
 ///
 /// # Errors
-/// `ImportError` if `annoray` is not installed, or its version or exchange protocol does not
-/// match this crate's. The check runs again on the next call after a failure.
+/// Returns `ImportError` if `annoray` is not installed, or if its version or exchange protocol
+/// does not match those of this crate.
+/// The check runs again on the next call after a failure.
 pub fn annoray_module(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(MODULE.get_or_try_init(py, || check(py))?.bind(py))
 }

@@ -1,12 +1,14 @@
-//! Writing into netCDF-4 files in place: a new file made from a template whose data
-//! variables are filled in as they are produced (streaming), or an existing file appended
-//! to along an unlimited dimension.
+//! Writing into netCDF-4 files in place.
+//! The writer creates a new file from a template and fills in its data variables as they are
+//! produced (streaming), or appends to an existing file along an unlimited dimension.
 //!
-//! Values are CF-encoded with the file's own encoding of each variable (packing, fill
-//! values, time units, on-disk type), after conversion to the variable's unit in the file.
-//! The file is changed through [`annoray_hdf5::Editor`]: see it for the storage that can be
-//! changed (netCDF-C's and this crate's files can; HDF5 files written with
-//! `libver="latest"` mostly cannot). Only the root group is written to.
+//! Values are converted to the unit of the variable in the file, then CF-encoded with the encoding
+//! of that variable in the file: packing, fill values, time units and on-disk type.
+//! The file is changed through [`annoray_hdf5::Editor`], which describes the storage that can be
+//! changed.
+//! Files written by netCDF-C and by this crate can be changed, whereas HDF5 files written with
+//! `libver="latest"` mostly cannot.
+//! Only the root group is written to.
 
 use std::path::{Path, PathBuf};
 
@@ -25,11 +27,13 @@ fn bad(msg: impl Into<String>) -> Error {
     IoError::Unsupported(msg.into()).into()
 }
 
-/// A netCDF-4 file open for writing in place (see the module documentation). Changes are
-/// buffered and written by [`flush`](Self::flush), [`dataset`](Self::dataset) and
-/// [`close`](Self::close); dropping the writer without closing loses what is buffered.
+/// A netCDF-4 file open for writing in place; see the module documentation.
+/// Changes are buffered, and are written by [`flush`](Self::flush), [`dataset`](Self::dataset) and
+/// [`close`](Self::close).
+/// Dropping the writer without closing it loses what is buffered.
 ///
-/// A new file from a template with no time steps yet, filled in step by step:
+/// The following example fills in, step by step, a new file created from a template without time
+/// steps:
 ///
 /// ```
 /// use annoray::io::{NetcdfWriter, WriteOptions};
@@ -67,28 +71,32 @@ pub struct NetcdfWriter {
     path: PathBuf,
     editor: Editor,
     vars: IndexMap<Name, Var>,
-    /// Dimensions without a coordinate variable: their dimension-scale datasets.
+    /// The dimension-scale datasets of the dimensions without a coordinate variable.
     scales: IndexMap<Name, String>,
 }
 
 #[derive(Debug)]
 struct Var {
-    /// The HDF5 dataset.
+    /// The path of the HDF5 dataset.
     h5: String,
-    /// Dimensions on disk (a character dimension last for strings stored as characters).
+    /// The dimensions on disk, with a character dimension last for strings stored as characters.
     dims: Vec<Name>,
     encoding: Encoding,
     unit: Option<Unit>,
 }
 
 impl NetcdfWriter {
-    /// A new netCDF-4 file with `template`'s dimensions, variables, attributes and encodings.
-    /// Coordinates are written; data variables are left to [`write`](Self::write) and
-    /// [`append`](Self::append) (until then they read as fill values). A dimension of
-    /// `template` listed in its encoding's `unlimited_dims` can grow; it may start at 0.
+    /// Create a new netCDF-4 file with the dimensions, variables, attributes and encodings of
+    /// `template`.
+    /// Coordinates are written.
+    /// Data variables are left to [`write`](Self::write) and [`append`](Self::append), and read as
+    /// fill values until then.
+    /// A dimension of `template` listed in the `unlimited_dims` of its encoding can grow, and may
+    /// start at length 0.
     ///
     /// # Errors
-    /// Encoding and I/O errors; [`IoError::Format`] for netCDF-3 formats.
+    /// Encoding and I/O errors.
+    /// [`IoError::Format`] for netCDF-3 formats.
     pub fn create<S: Repr>(
         path: impl AsRef<Path>,
         template: &DatasetBase<S>,
@@ -112,7 +120,8 @@ impl NetcdfWriter {
     /// Open an existing netCDF-4 file for writing in place.
     ///
     /// # Errors
-    /// I/O errors; [`IoError::Unsupported`] for files this writer cannot change.
+    /// I/O errors.
+    /// [`IoError::Unsupported`] for files that this writer cannot change.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let editor = Editor::open(&path).map_err(IoError::from)?;
@@ -161,17 +170,17 @@ impl NetcdfWriter {
         })
     }
 
-    /// The current length of a dimension (with changes not yet flushed).
+    /// Return the current length of a dimension, including changes not yet flushed.
     ///
     /// # Errors
-    /// [`IoError::Unsupported`] for a dimension the file does not have.
+    /// [`IoError::Unsupported`] for a dimension that the file does not have.
     pub fn dim_len(&mut self, dim: &str) -> Result<usize> {
         let (h5, axis) = self.dim_holder(dim)?;
         let shape = self.editor.shape(&h5).map_err(IoError::from)?;
         Ok(shape.get(axis).copied().unwrap_or(0))
     }
 
-    /// A dataset holding `dim` and its axis: a variable along it, else its scale.
+    /// Return a dataset holding `dim`, and its axis: a variable along `dim`, or else its scale.
     fn dim_holder(&self, dim: &str) -> Result<(String, usize)> {
         if let Some(h5) = self.scales.get(dim) {
             return Ok((h5.clone(), 0));
@@ -187,14 +196,18 @@ impl NetcdfWriter {
             .ok_or_else(|| bad(format!("the file has no dimension {dim:?}")))
     }
 
-    /// Write `ds`'s variables into the file: along each dimension in `region`, starting at
-    /// its offset; along the others, from 0. Data variables are written whole; coordinates
-    /// only when they lie along a dimension of `region` (others, such as fixed latitudes,
-    /// are left as they are). Every variable must be in the file, on the same dimensions.
+    /// Write the variables of `ds` into the file.
+    /// Along each dimension in `region` they start at its offset, and along the other dimensions
+    /// they start at 0.
+    /// Data variables are written whole.
+    /// Coordinates are written only when they lie along a dimension of `region`, and others, such
+    /// as fixed latitudes, are left as they are.
+    /// Every variable must exist in the file, on the same dimensions.
     ///
     /// # Errors
-    /// [`IoError::Unsupported`] for variables or dimensions not in the file, values outside
-    /// it, incompatible units or element types; I/O errors.
+    /// [`IoError::Unsupported`] for variables or dimensions not in the file, values outside it, or
+    /// incompatible units or element types.
+    /// I/O errors.
     pub fn write<S: Repr>(&mut self, ds: &DatasetBase<S>, region: &[(Name, usize)]) -> Result<()> {
         let along = |dims: &[Name]| dims.iter().any(|d| region.iter().any(|(r, _)| r == d));
         // Everything is encoded (and checked) before anything is written.
@@ -229,13 +242,15 @@ impl NetcdfWriter {
         Ok(())
     }
 
-    /// Append `ds` along the unlimited dimension `dim` (xarray's `append_dim`): every
-    /// variable of the file along `dim` grows by `ds`'s length of it and is written there,
-    /// so `ds` must hold all of them; its other variables are not written.
+    /// Append `ds` along the unlimited dimension `dim`, as xarray's `append_dim` does.
+    /// Every variable of the file along `dim` grows by the length of `dim` in `ds` and is written
+    /// there, so `ds` must hold all of them.
+    /// The other variables of `ds` are not written.
     ///
     /// # Errors
-    /// [`IoError::Unsupported`] for a dimension that is not unlimited, a variable along it
-    /// that `ds` lacks, and as for [`write`](Self::write).
+    /// [`IoError::Unsupported`] for a dimension that is not unlimited, or for a variable along it
+    /// that `ds` lacks.
+    /// The same errors as [`write`](Self::write).
     pub fn append<S: Repr>(&mut self, ds: &DatasetBase<S>, dim: &str) -> Result<()> {
         let n = ds
             .sizes()
@@ -311,7 +326,8 @@ impl NetcdfWriter {
         Ok(())
     }
 
-    /// A variable's values as the file stores them: its dataset, where they go, the values.
+    /// Return the values of a variable as the file stores them: its dataset, the place where they
+    /// go, and the values.
     fn encoded<R: Repr>(
         &mut self,
         name: &Name,
@@ -381,7 +397,7 @@ impl NetcdfWriter {
         Ok((h5, start, values))
     }
 
-    /// Write what is buffered (chunks, indexes, changed shapes).
+    /// Write what is buffered: chunks, indexes and changed shapes.
     ///
     /// # Errors
     /// I/O errors.
@@ -390,7 +406,7 @@ impl NetcdfWriter {
         Ok(())
     }
 
-    /// The file as it now is, opened lazily ([`flush`](Self::flush)es first).
+    /// Return the file as it is now, opened lazily, after calling [`flush`](Self::flush).
     ///
     /// # Errors
     /// I/O and decoding errors.
@@ -399,7 +415,7 @@ impl NetcdfWriter {
         Ok(super::open_dataset_with(&self.path, &OpenOptions::default())?.dataset)
     }
 
-    /// [`flush`](Self::flush) and close.
+    /// Call [`flush`](Self::flush) and closes the file.
     ///
     /// # Errors
     /// I/O errors.

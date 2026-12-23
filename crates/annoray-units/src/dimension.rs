@@ -4,7 +4,8 @@ use std::fmt;
 
 use crate::UnitError;
 
-/// A base quantity. Angle is first-class (as in whippyunits) rather than dimensionless.
+/// A base quantity.
+/// Angle is a base quantity, as in whippyunits, rather than dimensionless.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(missing_docs)]
 pub enum BaseDim {
@@ -51,28 +52,28 @@ impl BaseDim {
     }
 }
 
-/// Exponents of the base quantities: `kg^a m^b s^c …`.
+/// The exponents of the base quantities, as in `kg^a m^b s^c …`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Dimension([i8; 8]);
 
 impl Dimension {
-    /// Dimensionless.
+    /// The dimension of a dimensionless quantity, with every exponent zero.
     pub const NONE: Self = Self([0; 8]);
 
-    /// From the exponents of the base quantities, in [`BaseDim::ALL`] order (mass, length,
-    /// time, current, temperature, amount, luminosity, angle).
+    /// Create a dimension from the exponents of the base quantities, in [`BaseDim::ALL`]
+    /// order (mass, length, time, current, temperature, amount, luminosity, angle).
     #[must_use]
     pub const fn from_exponents(exponents: [i8; 8]) -> Self {
         Self(exponents)
     }
 
-    /// The exponents of the base quantities, in [`BaseDim::ALL`] order.
+    /// Return the exponents of the base quantities, in [`BaseDim::ALL`] order.
     #[must_use]
     pub const fn exponents(&self) -> [i8; 8] {
         self.0
     }
 
-    /// A single base quantity to the first power.
+    /// Return a single base quantity to the first power.
     #[must_use]
     pub fn of(base: BaseDim) -> Self {
         let mut d = Self::NONE;
@@ -82,19 +83,19 @@ impl Dimension {
         d
     }
 
-    /// The exponent of `base`.
+    /// Return the exponent of `base`.
     #[must_use]
     pub fn exponent(&self, base: BaseDim) -> i8 {
         self.0.get(base.index()).copied().unwrap_or(0)
     }
 
-    /// Whether every exponent is zero.
+    /// Return whether every exponent is zero.
     #[must_use]
     pub fn is_none(&self) -> bool {
         self.0.iter().all(|e| *e == 0)
     }
 
-    /// The same dimension with the angle exponent removed.
+    /// Return the same dimension with the angle exponent removed.
     #[must_use]
     pub fn without_angle(mut self) -> Self {
         if let Some(e) = self.0.get_mut(BaseDim::Angle.index()) {
@@ -111,32 +112,33 @@ impl Dimension {
         Ok(Self(out))
     }
 
-    /// Exponents added (for multiplication of units).
+    /// Add the exponents, as the multiplication of units does.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if an exponent leaves `i8`.
+    /// Returns [`UnitError::Overflow`] if an exponent leaves the range of `i8`.
     pub fn checked_mul(self, rhs: Self) -> Result<Self, UnitError> {
         self.zip_with(rhs, i8::checked_add)
     }
 
-    /// Exponents subtracted (for division of units).
+    /// Subtract the exponents, as the division of units does.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if an exponent leaves `i8`.
+    /// Returns [`UnitError::Overflow`] if an exponent leaves the range of `i8`.
     pub fn checked_div(self, rhs: Self) -> Result<Self, UnitError> {
         self.zip_with(rhs, i8::checked_sub)
     }
 
-    /// Exponents multiplied by `n`.
+    /// Multiply the exponents by `n`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if an exponent leaves `i8`.
+    /// Returns [`UnitError::Overflow`] if an exponent leaves the range of `i8`.
     pub fn powi(self, n: i32) -> Result<Self, UnitError> {
         let n = i8::try_from(n).map_err(|_| UnitError::Overflow)?;
         self.zip_with(Self::NONE, |a, _| a.checked_mul(n))
     }
 
-    /// Exponents divided by `n`, if all are divisible.
+    /// Divide the exponents by `n`, or returns `None` if `n` is not positive or does not
+    /// divide every exponent.
     #[must_use]
     pub fn root(self, n: i32) -> Option<Self> {
         let n = i8::try_from(n).ok().filter(|n| *n > 0)?;
@@ -152,7 +154,8 @@ impl Dimension {
 }
 
 impl fmt::Display for Dimension {
-    /// Canonical CF style: `kg m-2 s-1`; `1` when dimensionless.
+    /// Format the dimension in canonical CF style, such as `kg m-2 s-1`, or as `1` when it is
+    /// dimensionless.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut first = true;
         for (base, e) in BaseDim::ALL.iter().zip(self.0) {

@@ -1,7 +1,7 @@
 //! Reading and writing files.
 //!
-//! netCDF-3, netCDF-4, HDF5 and Zarr (v2 and v3 directory stores) are read and written in
-//! pure Rust; files are memory-mapped.
+//! The formats netCDF-3, netCDF-4, HDF5 and Zarr (v2 and v3 directory stores) are read and written
+//! in pure Rust, and files are memory-mapped.
 //! The optional `netcdf-c` feature adds the C libraries as an alternative backend.
 //!
 //! ```no_run
@@ -41,52 +41,54 @@ pub use nc_writer::NetcdfWriter;
 
 use crate::{DataTree, Dataset, DatasetBase, Error, Repr};
 
-/// Options for opening a dataset.
+/// The options for opening a dataset.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct OpenOptions {
-    /// A `/`-separated group path (netCDF-4); the root group by default.
+    /// A `/`-separated group path, for netCDF-4; the root group by default.
     pub group: Option<String>,
-    /// What to CF-decode.
+    /// The CF decoding steps to apply.
     pub decode: DecodeOptions,
-    /// Ceilings on what the file may make the reader allocate (none by default).
+    /// Ceilings on the memory that the file may make the reader allocate; none by default.
     pub limits: ReadLimits,
 }
 
 impl OpenOptions {
-    /// Open a group instead of the root.
+    /// Open a group instead of the root group.
     #[must_use]
     pub fn group(mut self, path: impl Into<String>) -> Self {
         self.group = Some(path.into());
         self
     }
 
-    /// Read data lazily (the default): opening reads only metadata and dimension coordinates;
-    /// other variables are read on first access, and only the part selected. With `false`,
-    /// everything is read when opening.
+    /// Set whether data is read lazily, the default.
+    /// Lazily, opening reads only the metadata and the dimension coordinates, and other variables
+    /// are read on first access, only in the part selected.
+    /// With `false`, everything is read when the file is opened.
     #[must_use]
     pub fn lazy(mut self, lazy: bool) -> Self {
         self.decode.lazy = lazy;
         self
     }
 
-    /// Choose what to decode.
+    /// Set the decoding steps to apply.
     #[must_use]
     pub fn decode(mut self, decode: DecodeOptions) -> Self {
         self.decode = decode;
         self
     }
 
-    /// Hold the file to `limits`: its metadata is checked before any values are read, and
-    /// every read after that (see [`ReadLimits`]).
+    /// Hold the file to `limits`: its metadata is checked before any values are read, and so is
+    /// every read after that; see [`ReadLimits`].
     #[must_use]
     pub fn limits(mut self, limits: ReadLimits) -> Self {
         self.limits = limits;
         self
     }
 
-    /// A file in memory for these options: read lazily under limits, so that its metadata is
-    /// checked before any values are read (an eager open then reads them while decoding).
+    /// Read a file in memory for these options, lazily and under the limits, so that its metadata
+    /// is checked before any values are read.
+    /// An eager open then reads the values while decoding.
     fn read_bytes(&self, bytes: Vec<u8>) -> Result<RawDataset<'static>> {
         if self.limits.is_unlimited() {
             read_bytes(bytes, self.decode.lazy)
@@ -95,7 +97,7 @@ impl OpenOptions {
         }
     }
 
-    /// `raw`, checked against the limits and with its reads held to them.
+    /// Return `raw`, checked against the limits and with its reads held to them.
     fn limited(&self, raw: RawDataset<'static>) -> Result<RawDataset<'static>> {
         if self.limits.is_unlimited() {
             return Ok(raw);
@@ -108,9 +110,10 @@ impl OpenOptions {
 /// A dataset opened from a file, with any non-fatal decoding warnings.
 #[derive(Debug)]
 pub struct Opened {
-    /// The dataset.
+    /// The decoded dataset.
     pub dataset: Dataset,
-    /// Problems that did not stop decoding (unknown units, undecodable times, skipped types).
+    /// The problems that did not stop decoding, such as unknown units, undecodable times and
+    /// skipped types.
     pub warnings: Vec<String>,
 }
 
@@ -133,16 +136,18 @@ pub fn open_dataset_with_backend(
     decode_opened(&raw, opts)
 }
 
-/// Read a netCDF-3, netCDF-4 or HDF5 file held in memory (its format detected from the
-/// bytes); with `lazy`, values are read from the bytes on demand.
+/// Read a netCDF-3, netCDF-4 or HDF5 file held in memory, detecting its format from the bytes.
+/// With `lazy`, values are read from the bytes on demand.
 ///
 /// # Errors
-/// [`IoError::Unsupported`] for other formats; errors of the format's reader.
+/// [`IoError::Unsupported`] for other formats.
+/// The errors of the reader of the format.
 pub fn read_bytes(bytes: Vec<u8>, lazy: bool) -> Result<RawDataset<'static>> {
     read_bytes_limited(bytes, lazy, None)
 }
 
-/// [`read_bytes`], HDF5 reads (those made while opening included) held to `load_limit`.
+/// Perform [`read_bytes`], with HDF5 reads, including those made while opening, held to
+/// `load_limit`.
 fn read_bytes_limited(
     bytes: Vec<u8>,
     lazy: bool,
@@ -171,18 +176,18 @@ fn read_bytes_limited(
     ))
 }
 
-/// [`open_dataset_with`] for a file held in memory (netCDF-3, netCDF-4 or HDF5).
+/// Perform [`open_dataset_with`] for a netCDF-3, netCDF-4 or HDF5 file held in memory.
 ///
 /// # Errors
-/// As for [`read_bytes`], and decoding errors.
+/// The same errors as [`read_bytes`], and decoding errors.
 pub fn open_dataset_from_bytes(bytes: Vec<u8>, opts: &OpenOptions) -> Result<Opened, Error> {
     decode_opened(&opts.limited(opts.read_bytes(bytes)?)?, opts)
 }
 
-/// [`open_datatree_with`] for a file held in memory (netCDF-3, netCDF-4 or HDF5).
+/// Perform [`open_datatree_with`] for a netCDF-3, netCDF-4 or HDF5 file held in memory.
 ///
 /// # Errors
-/// As for [`read_bytes`], and decoding errors.
+/// The same errors as [`read_bytes`], and decoding errors.
 pub fn open_datatree_from_bytes(bytes: Vec<u8>, opts: &OpenOptions) -> Result<OpenedTree, Error> {
     decode_opened_tree(&opts.limited(opts.read_bytes(bytes)?)?, opts)
 }
@@ -215,7 +220,7 @@ fn not_netcdf(path: &Path) -> IoError {
     IoError::Unsupported(format!("{}: not a netCDF or HDF5 file", path.display()))
 }
 
-/// Whether `path` is a Zarr store (a directory with Zarr metadata).
+/// Return whether `path` is a Zarr store, which is a directory with Zarr metadata.
 fn is_zarr(path: &Path) -> bool {
     path.is_dir()
         && ["zarr.json", ".zgroup", ".zarray"]
@@ -223,7 +228,8 @@ fn is_zarr(path: &Path) -> bool {
             .any(|f| path.join(f).is_file())
 }
 
-/// A format this build leaves out (its Cargo feature is off).
+/// Return the error for a format that this build leaves out, because its Cargo feature is
+/// disabled.
 #[cfg(not(all(feature = "netcdf4", feature = "zarr")))]
 fn without(feature: &str, what: &str) -> IoError {
     IoError::Unsupported(format!(
@@ -231,9 +237,10 @@ fn without(feature: &str, what: &str) -> IoError {
     ))
 }
 
-/// Picks a backend per file, all pure Rust: netCDF-3 via [`netcdf3::Netcdf3`], netCDF-4 and
-/// HDF5 via [`netcdf4::Netcdf4`], Zarr directories via [`zarr`]. Files are memory-mapped, so
-/// opening is cheap.
+/// Selects a backend for each file, all in pure Rust.
+/// NetCDF-3 is read by [`netcdf3::Netcdf3`], netCDF-4 and HDF5 by [`netcdf4::Netcdf4`], and Zarr
+/// directories by [`zarr`].
+/// Files are memory-mapped, so opening is cheap.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AutoBackend;
 
@@ -314,21 +321,21 @@ impl Backend for AutoBackend {
     }
 }
 
-/// The netCDF-C/HDF5 C-library backend, for comparison with the pure-Rust one.
+/// The backend on the netCDF-C and HDF5 C libraries, for comparison with the pure-Rust backend.
 #[cfg(feature = "netcdf-c")]
 #[must_use]
 pub fn c_backend() -> &'static dyn Backend {
     &netcdf_c::NetcdfC
 }
 
-/// The default backend ([`AutoBackend`]).
+/// Return the default backend ([`AutoBackend`]).
 #[must_use]
 pub fn default_backend() -> &'static dyn Backend {
     &AutoBackend
 }
 
-/// Open a netCDF-3, netCDF-4 or HDF5 file and CF-decode it. Data is read lazily: see
-/// [`OpenOptions::lazy`] and [`Dataset::load`].
+/// Open a netCDF-3, netCDF-4 or HDF5 file and decodes it with the CF conventions.
+/// Data is read lazily; see [`OpenOptions::lazy`] and [`Dataset::load`].
 ///
 /// # Errors
 /// I/O or decoding errors.
@@ -336,7 +343,7 @@ pub fn open_dataset(path: impl AsRef<Path>) -> Result<Dataset, Error> {
     Ok(open_dataset_with(path, &OpenOptions::default())?.dataset)
 }
 
-/// Open a netCDF file with options, keeping decoding warnings.
+/// Open a netCDF file with options, keeping the decoding warnings.
 ///
 /// # Errors
 /// I/O or decoding errors.
@@ -344,9 +351,9 @@ pub fn open_dataset_with(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<O
     open_dataset_with_backend(default_backend(), path, opts)
 }
 
-/// Writing datasets to netCDF.
+/// The writing of datasets to netCDF.
 pub trait ToNetcdf {
-    /// Write as netCDF-4 (the default format, as in xarray).
+    /// Write the dataset as netCDF-4, the default format, as in xarray.
     ///
     /// # Errors
     /// Encoding or I/O errors.
@@ -354,7 +361,7 @@ pub trait ToNetcdf {
         self.to_netcdf_with(path, &WriteOptions::format(Format::Netcdf4))
     }
 
-    /// Write with options (e.g. `WriteOptions::format(Format::Netcdf3Offset64)`).
+    /// Write the dataset with options, such as `WriteOptions::format(Format::Netcdf3Offset64)`.
     ///
     /// # Errors
     /// Encoding, format or I/O errors.
@@ -367,10 +374,10 @@ impl<S: Repr> ToNetcdf for DatasetBase<S> {
     }
 }
 
-/// Writing datasets to Zarr stores.
+/// The writing of datasets to Zarr stores.
 #[cfg(feature = "zarr")]
 pub trait ToZarr {
-    /// Write a Zarr v3 store (as zarr-python 3) with consolidated metadata, replacing `path`.
+    /// Write a Zarr v3 store with consolidated metadata, as zarr-python 3 does, replacing `path`.
     ///
     /// # Errors
     /// Encoding or I/O errors.
@@ -378,7 +385,7 @@ pub trait ToZarr {
         self.to_zarr_with(path, &zarr::ZarrOptions::default())
     }
 
-    /// Write with options (format, compressor, consolidated metadata).
+    /// Write a Zarr store with options: the format, the compressor and consolidated metadata.
     ///
     /// # Errors
     /// Encoding or I/O errors.
@@ -394,8 +401,8 @@ impl<S: Repr> ToZarr for DatasetBase<S> {
     }
 }
 
-/// Open a Zarr store (v2 or v3) and CF-decode it, lazily. [`open_dataset`] detects stores
-/// too; this names the intent.
+/// Open a Zarr store, v2 or v3, and decodes it lazily with the CF conventions.
+/// [`open_dataset`] also detects stores, and this function states the intent.
 ///
 /// # Errors
 /// I/O or decoding errors.
@@ -409,9 +416,9 @@ pub fn open_zarr(path: impl AsRef<Path>) -> Result<Dataset, Error> {
 /// A data tree opened from a file, with any non-fatal decoding warnings.
 #[derive(Debug)]
 pub struct OpenedTree {
-    /// The tree.
+    /// The decoded tree.
     pub tree: DataTree,
-    /// Problems that did not stop decoding, prefixed with their group's path.
+    /// The problems that did not stop decoding, each prefixed with the path of its group.
     pub warnings: Vec<String>,
 }
 
@@ -437,10 +444,10 @@ fn decode_tree(
     Ok(tree)
 }
 
-/// Open every group of a file as a [`DataTree`] (with a specific backend).
+/// Open every group of a file as a [`DataTree`], with a specific backend.
 ///
 /// # Errors
-/// I/O or decoding errors, or a group that disagrees with its parent's coordinates.
+/// I/O or decoding errors, or a group that disagrees with the coordinates of its parent.
 pub fn open_datatree_with_backend(
     backend: &dyn Backend,
     path: impl AsRef<Path>,
@@ -466,15 +473,15 @@ fn decode_opened_tree(raw: &RawDataset<'static>, opts: &OpenOptions) -> Result<O
 /// Open every group of a file as a [`DataTree`].
 ///
 /// # Errors
-/// As for [`open_datatree_with_backend`].
+/// The same errors as [`open_datatree_with_backend`].
 pub fn open_datatree(path: impl AsRef<Path>) -> Result<DataTree, Error> {
     Ok(open_datatree_with_backend(default_backend(), path, &OpenOptions::default())?.tree)
 }
 
-/// Open a data tree with options (the `group` option picks the root), keeping warnings.
+/// Open a data tree with options, keeping the warnings; the `group` option selects the root.
 ///
 /// # Errors
-/// As for [`open_datatree_with_backend`].
+/// The same errors as [`open_datatree_with_backend`].
 pub fn open_datatree_with(path: impl AsRef<Path>, opts: &OpenOptions) -> Result<OpenedTree, Error> {
     open_datatree_with_backend(default_backend(), path, opts)
 }
@@ -515,47 +522,50 @@ impl ToNetcdf for DataTree {
 
 // ----- many files -----
 
-/// How [`open_mfdataset`] puts files together.
+/// The method by which [`open_mfdataset`] combines files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Combine {
-    /// Order the files by the one dimension whose coordinates differ, and concatenate along
-    /// it (xarray's `combine="by_coords"`); merge if none differs. The default.
+    /// Orders the files by the one dimension whose coordinates differ, and concatenates them along
+    /// it, as xarray's `combine="by_coords"`.
+    /// If no dimension differs, the files are merged.
+    /// This is the default.
     #[default]
     ByCoords,
-    /// Concatenate in the given order along this dimension, existing or new (xarray's
-    /// `combine="nested"` with one `concat_dim`).
+    /// Concatenates the files in the given order along this dimension, existing or new, as xarray's
+    /// `combine="nested"` with one `concat_dim`.
     Nested(String),
 }
 
-/// Options for [`open_mfdataset`].
+/// The options of [`open_mfdataset`].
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct MfOptions {
-    /// How each file is opened (lazily by default).
+    /// The options for opening each file; lazily by default.
     pub open: OpenOptions,
-    /// How the files are put together.
+    /// The method by which the files are combined.
     pub combine: Combine,
-    /// How to concatenate (xarray's new defaults: exact join, minimal variables).
+    /// The options of concatenation, by default the new defaults of xarray; see
+    /// [`crate::ConcatOptions`].
     pub concat: crate::ConcatOptions,
 }
 
 impl MfOptions {
-    /// Concatenate in the given order along `dim`.
+    /// Concatenate the files in the given order along `dim`.
     #[must_use]
     pub fn concat_dim(mut self, dim: impl Into<String>) -> Self {
         self.combine = Combine::Nested(dim.into());
         self
     }
 
-    /// Options for opening each file.
+    /// Set the options for opening each file.
     #[must_use]
     pub fn open(mut self, open: OpenOptions) -> Self {
         self.open = open;
         self
     }
 
-    /// Options for concatenating.
+    /// Set the options of concatenation.
     #[must_use]
     pub fn concat(mut self, concat: crate::ConcatOptions) -> Self {
         self.concat = concat;
@@ -563,11 +573,13 @@ impl MfOptions {
     }
 }
 
-/// Open many files as one dataset (xarray's `open_mfdataset`). Files are opened lazily, and
-/// the result stays lazy: reading a slice reads only the files (and parts) it covers.
+/// Open many files as one dataset, as xarray's `open_mfdataset` does.
+/// Files are opened lazily, and the result stays lazy: reading a slice reads only the files, and
+/// the parts of them, that it covers.
 ///
 /// # Errors
-/// [`IoError::Unsupported`] for an empty list; I/O, decoding or combining errors.
+/// [`IoError::Unsupported`] for an empty list.
+/// I/O, decoding or combining errors.
 pub fn open_mfdataset<P: AsRef<Path>>(
     paths: impl IntoIterator<Item = P>,
     opts: &MfOptions,
@@ -591,8 +603,8 @@ pub fn open_mfdataset<P: AsRef<Path>>(
     Ok(Opened { dataset, warnings })
 }
 
-/// The paths matching a shell pattern (`data/air_*.nc`, `runs/*/out_[0-9].nc`, `**` for any
-/// depth), sorted.
+/// Return the paths matching a shell pattern, sorted, such as `data/air_*.nc` or
+/// `runs/*/out_[0-9].nc`, with `**` for any depth.
 ///
 /// # Errors
 /// [`IoError::Backend`] for an invalid pattern or a directory that cannot be read.

@@ -1,5 +1,5 @@
-//! Conversions between Python (numpy, cftime, pint-like quantities) and annoray values, and
-//! the mapping of errors to Python exceptions.
+//! Converts values between Python (NumPy, cftime, pint-like quantities) and annoray.
+//! It also maps errors to Python exceptions.
 
 use annoray::ndarray::{ArrayD, IxDyn};
 use annoray::units::Calendar;
@@ -42,8 +42,8 @@ pyo3::create_exception!(
     "A file breaches the read limits it was opened with (`limits=` of `open_dataset`)."
 );
 
-/// An annoray error as the Python exception xarray would raise (or [`UnitError`],
-/// [`ReadLimitError`]).
+/// Convert an annoray error into the Python exception that xarray would raise.
+/// Unit errors become [`UnitError`] and read-limit errors become [`ReadLimitError`].
 pub(crate) fn core_error(e: CoreError) -> PyErr {
     let msg = e.to_string();
     match e {
@@ -59,7 +59,7 @@ pub(crate) fn core_error(e: CoreError) -> PyErr {
     }
 }
 
-/// Map a `Result` from annoray to a Python exception.
+/// Maps a `Result` from annoray to a Python exception.
 pub(crate) trait OrPy<T> {
     fn py_err(self) -> PyResult<T>;
 }
@@ -76,14 +76,15 @@ impl<T> OrPy<T> for Result<T, annoray::UnitError> {
     }
 }
 
-/// A unit error as `annoray.UnitError`.
+/// Convert a unit error into `annoray.UnitError`.
 pub(crate) fn unit_error(e: &annoray::UnitError) -> PyErr {
     UnitError::new_err(e.to_string())
 }
 
 // ----- values: Python → Rust -----
 
-/// A pint-like quantity (`.magnitude` and `.units`): its magnitude and unit string.
+/// Return the magnitude and unit string of a pint-like quantity.
+/// A pint-like quantity has the attributes `.magnitude` and `.units`.
 pub(crate) fn quantity_parts<'py>(
     v: &Bound<'py, PyAny>,
 ) -> PyResult<Option<(Bound<'py, PyAny>, String)>> {
@@ -111,17 +112,18 @@ fn dtype_attr(arr: &Bound<'_, PyAny>, attr: &str) -> PyResult<String> {
     arr.getattr("dtype")?.getattr(attr)?.extract()
 }
 
-/// numpy's `datetime64[ns]` values (`i64::MIN` is NaT, as in an [`Instant`]).
+/// Convert NumPy `datetime64[ns]` values, where `i64::MIN` is NaT, as in an [`Instant`].
 fn datetimes(ns: &ArrayD<i64>) -> ArrayD<Instant> {
     ns.mapv(Instant::from_unix_nanos)
 }
 
-/// numpy's `timedelta64[ns]` values (`i64::MIN` is NaT, as in a [`Duration`]).
+/// Convert NumPy `timedelta64[ns]` values, where `i64::MIN` is NaT, as in a [`Duration`].
 fn timedeltas(ns: &ArrayD<i64>) -> ArrayD<Duration> {
     ns.mapv(Duration::from_nanos)
 }
 
-/// A cftime date (anything with `calendar`, `year`, …, `microsecond`).
+/// Convert a cftime date.
+/// Any object with `calendar`, `year`, …, `microsecond` is accepted.
 pub(crate) fn cfdate_from_py(d: &Bound<'_, PyAny>) -> PyResult<CfDate> {
     let calendar: Calendar = d
         .getattr("calendar")?
@@ -180,8 +182,9 @@ fn objects_from(arr: &Bound<'_, PyAny>) -> PyResult<TypedArray<Owned>> {
     ))
 }
 
-/// Any array-like as typed values, with the time zone that times with one share (whenever's
-/// date-times, timezone-aware `datetime`s and pandas times; see `annoray._time`).
+/// Convert any array-like into typed values, with the time zone shared by times that have one.
+/// Such times are the date-times of whenever, timezone-aware `datetime` objects and pandas times.
+/// See `annoray._time`.
 pub(crate) fn typed_zone_from_py(
     obj: &Bound<'_, PyAny>,
 ) -> PyResult<(TypedArray<Owned>, Option<TimeZone>)> {
@@ -202,7 +205,7 @@ pub(crate) fn typed_zone_from_py(
     Ok((typed_of_array(&np, arr)?, zone))
 }
 
-/// The typed values of a numpy array (or anything `numpy.asarray` accepts).
+/// Return the typed values of a NumPy array, or of anything that `numpy.asarray` accepts.
 fn typed_of_array(np: &Bound<'_, PyModule>, obj: Bound<'_, PyAny>) -> PyResult<TypedArray<Owned>> {
     let mut arr = np.call_method1("asarray", (&obj,))?;
     let kind = dtype_attr(&arr, "kind")?;
@@ -235,7 +238,7 @@ fn typed_of_array(np: &Bound<'_, PyModule>, obj: Bound<'_, PyAny>) -> PyResult<T
     }
 }
 
-/// A unit string as a [`Unit`].
+/// Parse a unit string into a [`Unit`].
 pub(crate) fn parse_unit(s: &str) -> PyResult<Unit> {
     s.parse::<Unit>().py_err()
 }
@@ -262,8 +265,9 @@ fn cftime_to_py<'py>(py: Python<'py>, d: &CfDate) -> PyResult<Bound<'py, PyAny>>
     )
 }
 
-/// The width numpy's fixed-width text type needs for `a`: the most characters (code
-/// points) in an element, at least 1 (as numpy gives `<U1` for empty strings).
+/// Return the width that the fixed-width text type of NumPy requires for `a`.
+/// The width is the largest number of characters (code points) in an element.
+/// It is at least 1, as NumPy gives `<U1` for empty strings.
 pub(crate) fn text_width(a: &ndarray::ArrayViewD<'_, String>) -> usize {
     a.iter()
         .map(|s| s.chars().count())
@@ -272,8 +276,9 @@ pub(crate) fn text_width(a: &ndarray::ArrayViewD<'_, String>) -> usize {
         .max(1)
 }
 
-/// Text as numpy's fixed-width `U{n}` (n the longest element, in characters), as numpy
-/// and xarray make from Python strings: written as UTF-32 code units, then viewed.
+/// Convert text into the fixed-width NumPy type `U{n}`, as NumPy and xarray make it from strings.
+/// `n` is the length of the longest element in characters.
+/// The array is written as UTF-32 code units, then viewed.
 pub(crate) fn text_to_py<'py>(
     py: Python<'py>,
     a: &ndarray::ArrayViewD<'_, String>,
@@ -294,7 +299,7 @@ pub(crate) fn text_to_py<'py>(
         .call_method1("reshape", (dims,))
 }
 
-/// Owned values as a numpy array (moved, not copied, for numbers).
+/// Convert owned values into a NumPy array, moved rather than copied for numbers.
 pub(crate) fn typed_to_py(py: Python<'_>, t: TypedArray<Owned>) -> PyResult<Bound<'_, PyAny>> {
     match t {
         TypedArray::Str(a) => text_to_py(py, &a.view()),
@@ -310,7 +315,7 @@ pub(crate) fn typed_to_py(py: Python<'_>, t: TypedArray<Owned>) -> PyResult<Boun
     }
 }
 
-/// numpy's name for an element type.
+/// Return the NumPy name of an element type.
 pub(crate) fn numpy_dtype_name(d: DType) -> &'static str {
     match d {
         DType::F32 => "float32",
@@ -334,7 +339,7 @@ pub(crate) fn numpy_dtype_name(d: DType) -> &'static str {
 
 // ----- labels and indexers -----
 
-/// A Python value as a coordinate label.
+/// Convert a Python value into a coordinate label.
 pub(crate) fn label_from_py(v: &Bound<'_, PyAny>) -> PyResult<Label> {
     if let Some((mag, unit)) = quantity_parts(v)? {
         return Ok(Label::Quantity(mag.extract()?, parse_unit(&unit)?));
@@ -400,11 +405,11 @@ pub(crate) fn label_from_py(v: &Bound<'_, PyAny>) -> PyResult<Label> {
     }
 }
 
-/// What `isel` was given for one dimension.
+/// Holds the selection that `isel` was given for one dimension.
 pub(crate) enum PosSel {
     /// An index, a slice or `...`.
     Basic(Indexer),
-    /// Integer positions (from a list, integer array or boolean mask).
+    /// Integer positions, from a list, an integer array or a boolean mask.
     Take(Vec<isize>),
 }
 
@@ -449,7 +454,7 @@ pub(crate) fn pos_from_py(v: &Bound<'_, PyAny>) -> PyResult<PosSel> {
     }
 }
 
-/// What `sel` was given for one dimension.
+/// Holds the selection that `sel` was given for one dimension.
 pub(crate) enum LabelSel {
     One(Box<LabelIndexer>),
     Many(Vec<LabelIndexer>),

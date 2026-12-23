@@ -49,6 +49,27 @@ def test_pickle_and_copy_keep_everything():
     assert pickle.loads(pickle.dumps(ds))["temp"].encoding.get("zlib") is True
 
 
+def test_units_and_quantities_pickle():
+    units = [ar.Unit(u) for u in ("km", "m s-1", "degC", "1", "W m-2 sr-1 nm-1", "%")]
+    quantities = [
+        2.5 * ar.Unit("km"),
+        ar.Quantity(3 + 4j, "V"),
+        ar.Quantity(20, "degC"),
+        ar.Quantity(0.5),
+    ]
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        for u in units:
+            back = pickle.loads(pickle.dumps(u, protocol))
+            assert type(back) is ar.Unit and back == u
+            assert hash(back) == hash(u) and str(back) == str(u)
+        for q in quantities:
+            back = pickle.loads(pickle.dumps(q, protocol))
+            assert type(back) is ar.Quantity and back.units == q.units
+            assert back.magnitude == q.magnitude and type(back.magnitude) is type(q.magnitude)
+    assert copy.deepcopy({"d": quantities[0]})["d"] == quantities[0]
+    assert copy.copy(units[1]) == units[1]
+
+
 def test_drop_and_missing_dims():
     da, ds = build(ar)
     xda, xds = build(xr)

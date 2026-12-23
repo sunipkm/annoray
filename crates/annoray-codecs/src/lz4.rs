@@ -1,6 +1,6 @@
-//! LZ4 blocks (pure Rust, `lz4_flex`), behind the `lz4` feature, and numcodecs' `LZ4` framing
-//! (a little-endian `u32` with the decoded size, then one block). Without the feature, every
-//! function reports [`Error::Unsupported`].
+//! LZ4 blocks in pure Rust (`lz4_flex`), behind the `lz4` feature, and the `LZ4` framing of
+//! numcodecs, which is a little-endian `u32` with the decoded size followed by one block.
+//! Without the feature, every function except [`available`] returns [`Error::Unsupported`].
 
 use crate::Error;
 
@@ -9,11 +9,11 @@ fn unsupported() -> Error {
     Error::Unsupported("LZ4 (enable the `lz4` feature)".into())
 }
 
-/// One LZ4 block that decodes to exactly `want` bytes.
+/// Decode one LZ4 block that decodes to exactly `want` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed input or another size; [`Error::Unsupported`] without
-/// the feature.
+/// [`Error::Corrupt`] for malformed input or for another size, and [`Error::Unsupported`] without
+/// the `lz4` feature.
 pub fn block_decompress(src: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     #[cfg(feature = "lz4")]
     {
@@ -32,10 +32,10 @@ pub fn block_decompress(src: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// One LZ4 block of `data`.
+/// Encode `data` as one LZ4 block.
 ///
 /// # Errors
-/// [`Error::Unsupported`] without the feature.
+/// [`Error::Unsupported`] without the `lz4` feature.
 pub fn block_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     #[cfg(feature = "lz4")]
     {
@@ -48,10 +48,11 @@ pub fn block_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// numcodecs' `LZ4`: the decoded size, then one block; at most `limit` bytes.
+/// Decode the `LZ4` framing of numcodecs, the decoded size followed by one block, into at most
+/// `limit` bytes.
 ///
 /// # Errors
-/// As for [`block_decompress`]; [`Error::TooLarge`] beyond `limit`.
+/// As for [`block_decompress`], and [`Error::TooLarge`] beyond `limit`.
 pub fn numcodecs_decompress(src: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let n = usize::try_from(crate::bits::le32(src, 0, "lz4")?)
         .map_err(|_| Error::TooLarge("lz4".into()))?;
@@ -61,10 +62,10 @@ pub fn numcodecs_decompress(src: &[u8], limit: usize) -> Result<Vec<u8>, Error> 
     block_decompress(src.get(4..).unwrap_or_default(), n)
 }
 
-/// numcodecs' `LZ4` framing of `data`.
+/// Encode `data` in the `LZ4` framing of numcodecs.
 ///
 /// # Errors
-/// [`Error::TooLarge`] beyond 4 GiB; [`Error::Unsupported`] without the feature.
+/// [`Error::TooLarge`] beyond 4 GiB, and [`Error::Unsupported`] without the `lz4` feature.
 pub fn numcodecs_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     let n = u32::try_from(data.len()).map_err(|_| Error::TooLarge("lz4".into()))?;
     let block = block_compress(data)?;
@@ -74,7 +75,7 @@ pub fn numcodecs_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Whether LZ4 is compiled in.
+/// Whether the `lz4` feature is enabled.
 #[must_use]
 pub const fn available() -> bool {
     cfg!(feature = "lz4")

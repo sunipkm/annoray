@@ -2,7 +2,8 @@
 //! [`where_`](DataArrayBase::where_), [`dropna`](DataArrayBase::dropna) and
 //! [`reindex`](DataArrayBase::reindex).
 //!
-//! "Missing" is NaN for floats and NaT for times; other types have no missing value.
+//! A missing value is NaN for floats and NaT for times.
+//! Other types have no missing value.
 
 use ndarray::{ArrayD, ArrayViewD, Axis, IxDyn};
 
@@ -14,18 +15,18 @@ use crate::{
     Variable, VariableBase, View,
 };
 
-/// Which positions `dropna` drops.
+/// The positions that `dropna` drops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum How {
-    /// Positions with any missing value (the default).
+    /// The positions with any missing value (the default).
     #[default]
     Any,
-    /// Positions where every value is missing.
+    /// The positions where every value is missing.
     All,
 }
 
-/// Where values are missing.
+/// Return a mask of the missing values.
 fn null_mask(t: &TypedArray<View<'_>>) -> ArrayD<bool> {
     match t {
         TypedArray::F32(a) => a.mapv(f32::is_nan),
@@ -40,7 +41,7 @@ fn null_mask(t: &TypedArray<View<'_>>) -> ArrayD<bool> {
     }
 }
 
-/// `v`'s metadata on new data.
+/// Put the metadata of `v` on new data.
 fn like<S: Repr>(v: &VariableBase<S>, data: TypedArray<Owned>) -> Result<Variable> {
     let mut out = Variable::from_typed(v.dims().iter().cloned(), data)?;
     out.set_unit(v.unit().cloned());
@@ -51,7 +52,7 @@ fn like<S: Repr>(v: &VariableBase<S>, data: TypedArray<Owned>) -> Result<Variabl
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// Where values are missing (NaN or NaT), as booleans.
+    /// Return a boolean mask that is true where values are missing (NaN or NaT).
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -73,7 +74,7 @@ impl<S: Repr> VariableBase<S> {
         Ok(v)
     }
 
-    /// Where values are present.
+    /// Return a boolean mask that is true where values are present.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -97,7 +98,8 @@ impl<S: Repr> VariableBase<S> {
         Ok(v)
     }
 
-    /// NaN replaced by `value` (other types have no NaN and are returned as they are).
+    /// Replace NaN with `value`.
+    /// Other types have no NaN and are returned unchanged.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -109,8 +111,8 @@ impl<S: Repr> VariableBase<S> {
         like(self, data)
     }
 
-    /// 1.0 where the value is present, 0.0 where it is missing, as `f64` (lazy data stays
-    /// lazy); dimensionless.
+    /// Return 1.0 where the value is present and 0.0 where it is missing, as dimensionless `f64`.
+    /// Lazy data stays lazy.
     pub(crate) fn valid_f64(&self) -> Result<Variable> {
         let mask = |t: &TypedArray<View<'_>>| null_mask(t).mapv(|m| if m { 0.0 } else { 1.0 });
         let mut v = if self.is_lazy() {
@@ -126,7 +128,7 @@ impl<S: Repr> VariableBase<S> {
         Ok(v)
     }
 
-    /// `f` applied lazily, box by box (unit and attributes kept).
+    /// Apply `f` lazily, box by box, keeping the unit and the attributes.
     pub(crate) fn lazy_map(
         &self,
         what: &'static str,
@@ -145,7 +147,7 @@ impl<S: Repr> VariableBase<S> {
     }
 }
 
-/// NaNs replaced by `value` (other types unchanged).
+/// Replace NaN with `value`; other types are unchanged.
 fn filled(t: &TypedArray<View<'_>>, value: f64) -> TypedArray<Owned> {
     match t {
         #[allow(clippy::cast_possible_truncation)] // the fill value in the data's type
@@ -168,7 +170,7 @@ fn filled(t: &TypedArray<View<'_>>, value: f64) -> TypedArray<Owned> {
     }
 }
 
-/// Keep `data` where `cond` holds; elsewhere NaN (NaT for times) or `other`.
+/// Keep `data` where `cond` holds, and elsewhere uses NaN (NaT for times) or `other`.
 fn where_data(
     t: TypedArray<View<'_>>,
     cond: &ArrayViewD<'_, bool>,
@@ -243,8 +245,8 @@ fn where_data(
     })
 }
 
-/// `where` computed for whichever box is read: the data's box, and the condition's part of it
-/// (broadcast over dimensions it lacks).
+/// The result of `where` computed for whichever box is read: the box of the data, and the part of
+/// the condition in it, broadcast over the dimensions that the condition lacks.
 #[derive(Debug)]
 struct WhereSource {
     data: std::sync::Arc<dyn crate::LazySource>,
@@ -264,7 +266,7 @@ impl WhereSource {
     }
 }
 
-/// [`WhereSource`] with its element type.
+/// A [`WhereSource`] with its element type.
 #[derive(Debug)]
 struct TypedWhere(WhereSource, DType);
 
@@ -305,7 +307,7 @@ impl crate::LazySource for TypedWhere {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Where values are missing, as booleans (coordinates kept).
+    /// Return a boolean mask that is true where values are missing, with the coordinates kept.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -313,7 +315,7 @@ impl<S: Repr> DataArrayBase<S> {
         self.with_data(self.variable().isnull()?)
     }
 
-    /// Where values are present.
+    /// Return a boolean mask that is true where values are present.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -321,7 +323,7 @@ impl<S: Repr> DataArrayBase<S> {
         self.with_data(self.variable().notnull()?)
     }
 
-    /// NaN replaced by `value`.
+    /// Replace NaN with `value`.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -338,19 +340,21 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), v, coords))
     }
 
-    /// Values where `cond` is true, NaN (NaT for times) elsewhere; integers become `f64`.
-    /// `cond` is aligned with this array (inner join) and broadcast over the dimensions it
+    /// Return the values where `cond` is true, and NaN (NaT for times) elsewhere.
+    /// Integers become `f64`.
+    /// `cond` is aligned with this array (inner join) and broadcast over the dimensions that it
     /// lacks.
     ///
     /// # Errors
-    /// [`CoreError::DTypeMismatch`] if `cond` is not boolean; [`CoreError::InvalidReduction`]
-    /// if `cond` has dimensions this array lacks; [`CoreError::UnsupportedDType`] for strings
-    /// and booleans; alignment errors.
+    /// [`CoreError::DTypeMismatch`] if `cond` is not boolean, [`CoreError::InvalidReduction`] if
+    /// `cond` has dimensions that this array lacks, [`CoreError::UnsupportedDType`] for strings and
+    /// booleans, and alignment errors.
     pub fn where_<R: Repr>(&self, cond: &DataArrayBase<R>) -> Result<DataArray> {
         self.where_impl(cond, None)
     }
 
-    /// Values where `cond` is true, `other` elsewhere (as `f64`, or `f32` for `f32` data).
+    /// Return the values where `cond` is true, and `other` elsewhere, as `f64` (or `f32` for `f32`
+    /// data).
     ///
     /// # Errors
     /// As for [`where_`](Self::where_).
@@ -413,29 +417,32 @@ impl<S: Repr> DataArrayBase<S> {
         data.with_data(out)
     }
 
-    /// Positions along `dim` with missing values dropped (`How::Any`: any missing value at
-    /// that position; `How::All`: all of them).
+    /// Drop the positions along `dim` with missing values.
+    /// With `How::Any`, a position is dropped when any value at it is missing; with `How::All`,
+    /// when
+    /// all of them are.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; read errors for lazy data.
+    /// [`CoreError::NoSuchDim`], and read errors for lazy data.
     pub fn dropna(&self, dim: &str, how: How) -> Result<DataArray> {
         let axis = self.variable().axis(dim)?;
         let keep = keep_positions(&[(null_mask(&self.variable().typed()?), axis)], how);
         self.take(dim, &keep?)
     }
 
-    /// Reindexed onto `labels` along `dim` (a 1-D variable of coordinate values): positions
-    /// for labels it lacks are NaN (NaT for times; integers become `f64`).
+    /// Reindex onto `labels` along `dim`, a 1-D variable of coordinate values.
+    /// Positions for labels that the array lacks are NaN (NaT for times), and integers become
+    /// `f64`.
     ///
     /// # Errors
-    /// Alignment errors (coordinate types or units differ, duplicate labels).
+    /// Alignment errors: the coordinate types or units differ, or labels are duplicated.
     pub fn reindex<R: Repr>(&self, dim: &str, labels: &VariableBase<R>) -> Result<DataArray> {
         let dummy = target(dim, labels)?;
         let p = plan(&[Obj::of_array(self), Obj::of_array(&dummy)], Join::Right)?;
         apply_array(self, &p, 0)
     }
 
-    /// Reindexed onto the dimension coordinates of `other` (for the dimensions both have).
+    /// Reindex onto the dimension coordinates of `other`, for the dimensions that both have.
     ///
     /// # Errors
     /// As for [`reindex`](Self::reindex).
@@ -445,7 +452,7 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// A data array holding only the coordinate `labels` along `dim`.
+/// Build a data array that holds only the coordinate `labels` along `dim`.
 fn target<R: Repr>(dim: &str, labels: &VariableBase<R>) -> Result<DataArray> {
     let n = labels.len();
     if labels.ndim() != 1 {
@@ -461,7 +468,8 @@ fn target<R: Repr>(dim: &str, labels: &VariableBase<R>) -> Result<DataArray> {
     DataArray::new(data).with_coord(dim, coord)
 }
 
-/// Positions along each mask's axis to keep (all masks share that axis's length).
+/// Return the positions to keep along the axis of each mask; all masks share the length of that
+/// axis.
 fn keep_positions(masks: &[(ArrayD<bool>, usize)], how: How) -> Result<Vec<isize>> {
     let n = masks.first().map_or(0, |(m, a)| m.len_of(Axis(*a)));
     let mut keep = Vec::new();
@@ -484,7 +492,7 @@ fn keep_positions(masks: &[(ArrayD<bool>, usize)], how: How) -> Result<Vec<isize
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// NaN replaced by `value` in every data variable.
+    /// Replace NaN with `value` in every data variable.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -501,11 +509,14 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// Positions along `dim` dropped where data variables with that dimension have missing
-    /// values (`How::Any`: any of them; `How::All`: all values of all of them).
+    /// Drop the positions along `dim` where the data variables with that dimension have missing
+    /// values.
+    /// With `How::Any`, a position is dropped when any of them is missing; with `How::All`, when
+    /// all
+    /// values of all of them are.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; read errors for lazy data.
+    /// [`CoreError::NoSuchDim`], and read errors for lazy data.
     pub fn dropna(&self, dim: &str, how: How) -> Result<Dataset> {
         if !self.sizes().contains_key(dim) {
             return Err(CoreError::NoSuchDim(dim.into()));
@@ -522,7 +533,7 @@ impl<S: Repr> DatasetBase<S> {
         self.take(dim, &keep_positions(&masks, how)?)
     }
 
-    /// Reindexed onto `labels` along `dim`.
+    /// Reindex onto `labels` along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::reindex`].

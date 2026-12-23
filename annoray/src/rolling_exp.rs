@@ -1,27 +1,32 @@
-//! Exponentially weighted moving statistics along a dimension (xarray's `rolling_exp`,
-//! numbagg's `move_exp_nan*`).
+//! Exponentially weighted moving statistics along a dimension (`rolling_exp` of xarray, and
+//! `move_exp_nan*` of numbagg).
 //!
-//! Each step decays every earlier weight by `1 − α` and gives the new value weight 1; missing
-//! values (NaN) are skipped, their positions still decaying the others. `α` comes from the
-//! window as in pandas: `span` → `2 / (span + 1)`, `com` → `1 / (1 + com)`, `halflife` →
-//! `1 − exp(ln ½ / halflife)`, or `α` itself. A result is missing until the decayed sum of
-//! the `α` of the values seen reaches `min_weight` (numbagg's rule).
+//! Each step decays every earlier weight by `1 − α` and gives the new value weight 1.
+//! Missing values (NaN) are skipped, and their positions still decay the other weights.
+//! `α` is derived from the window as in pandas: `span` gives `2 / (span + 1)`, `com` gives
+//! `1 / (1 + com)`, `halflife` gives `1 − exp(ln ½ / halflife)`, and `alpha` gives `α` itself.
+//! A result is missing until the decayed sum of the `α` of the values seen reaches `min_weight`
+//! (the rule of numbagg).
 //!
-//! - `mean`, `sum`, `count` follow numbagg's recurrences.
-//! - `var`, `std`, `cov`, `corr` are numbagg's estimators (the weighted variance with the
-//!   bias correction `1 − Σw² / (Σw)²`), computed on values shifted by the lane's first
-//!   valid value (exact for nearby values, Sterbenz's lemma) with West's incremental
-//!   updates of the weighted mean and of the sum of squared deviations — not as
-//!   `E[x²] − E[x]²`, which cancels catastrophically when values are large against their
-//!   spread (temperatures in K, timestamps): there numbagg loses every digit (relative
-//!   errors of 10³ at an offset of 10⁶ times the spread), while these stay at rounding
-//!   level. Equal in exact arithmetic.
-//! - Arithmetic is in `f64` (results in `f32` for `f32` data).
+//! - `mean`, `sum` and `count` follow the recurrences of numbagg.
+//! - `var`, `std`, `cov` and `corr` are the estimators of numbagg: the weighted variance with the
+//!   bias correction `1 − Σw² / (Σw)²`.
+//!   They are computed on values shifted by the first valid value of the lane, which is exact for
+//!   nearby values (the lemma of Sterbenz), with the incremental updates of West for the weighted
+//!   mean and the sum of squared deviations.
+//!   They are not computed as `E[x²] − E[x]²`, which cancels catastrophically when values are large
+//!   against their spread (temperatures in K, timestamps).
+//!   There numbagg loses every digit (relative errors of 10³ at an offset of 10⁶ times the spread),
+//!   while these estimators stay at the level of rounding.
+//!   The two methods are equal in exact arithmetic.
+//! - Arithmetic is in `f64`, with results in `f32` for `f32` data.
 //!
-//! Units: `mean`, `std` keep the unit (`std` of °C is a difference, in K); `var` is its
-//! square; `sum` refuses units that cannot be added (°C); `count` and `corr` have none;
-//! `cov` is the product of the two (difference) units. Lazy data is read in slabs (whole
-//! lanes along the dimension).
+//! Units: `mean` and `std` keep the unit, and `std` of °C is a difference, in K.
+//! `var` has the square of the unit.
+//! `sum` rejects units that cannot be added (°C).
+//! `count` and `corr` have no unit.
+//! `cov` has the product of the two (difference) units.
+//! Lazy data is read in slabs of whole lanes along the dimension.
 
 use ndarray::{ArrayD, ArrayViewMut1, Axis};
 
@@ -30,13 +35,13 @@ use crate::{
     CoreError, DataArray, DataArrayBase, Name, Reduction, Repr, Result, TypedArray, Variable,
 };
 
-/// How the decay of [`DataArrayBase::rolling_exp`] is given.
+/// The form in which the decay of [`DataArrayBase::rolling_exp`] is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WindowType {
     /// `α = 2 / (span + 1)`, `span ≥ 1`.
     Span,
-    /// Centre of mass: `α = 1 / (1 + com)`, `com ≥ 0`.
+    /// The centre of mass: `α = 1 / (1 + com)`, `com ≥ 0`.
     Com,
     /// `α = 1 − exp(ln ½ / halflife)`, `halflife > 0`.
     Halflife,
@@ -63,7 +68,7 @@ fn alpha_of(window: f64, kind: WindowType) -> Result<f64> {
     }
 }
 
-/// Exponentially weighted moving statistics of a data array; see the module notes.
+/// Exponentially weighted moving statistics of a data array; see the module documentation.
 #[derive(Debug)]
 pub struct RollingExp<'a, S: Repr> {
     da: &'a DataArrayBase<S>,
@@ -82,21 +87,21 @@ enum Stat {
     Std,
 }
 
-/// The running state of one lane (numbagg's recurrences; West's updates, on values less the
-/// lane's first valid one, for the spread).
+/// The running state of one lane: the recurrences of numbagg, and, for the spread, the updates of
+/// West on values less the first valid value of the lane.
 #[derive(Clone, Copy, Default)]
 struct State {
-    /// Decayed sum of α (numbagg's `weight`, for `min_weight`).
+    /// The decayed sum of α (`weight` of numbagg, for `min_weight`).
     weight: f64,
-    /// Decayed count, and sum of squared weights.
+    /// The decayed count, and the sum of squared weights.
     w: f64,
     w2: f64,
-    /// Weighted mean and sum of squared deviations, of values less `shift`.
+    /// The weighted mean and the sum of squared deviations, of values less `shift`.
     mean: f64,
     m2: f64,
-    /// Decayed sum (of the values themselves).
+    /// The decayed sum of the values themselves.
     sum: f64,
-    /// The lane's first valid value; `seen` once there is one.
+    /// The first valid value of the lane; `seen` is set once there is one.
     shift: f64,
     seen: bool,
 }
@@ -146,11 +151,12 @@ impl State {
     }
 }
 
-/// Columns per parallel task.
+/// The number of columns per parallel task.
 const BLOCK: usize = 512;
 
-/// `f` over rows of `x` along `axis` (the axis moved first, so each step reads one
-/// contiguous row), in parallel blocks of columns; the result in `x`'s axis order.
+/// Apply `f` over rows of `x` along `axis`, in parallel blocks of columns.
+/// The axis is moved first, so that each step reads one contiguous row.
+/// The result is in the axis order of `x`.
 fn blocked<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     x: &ndarray::ArrayViewD<'_, T>,
     axis: usize,
@@ -208,7 +214,8 @@ fn blocked<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     })
 }
 
-/// `stat` of every lane of `x` along `axis`, in the data's own type (no `f64` copy).
+/// Compute `stat` of every lane of `x` along `axis`, in the element type of the data without an
+/// `f64` copy.
 fn lanes_stat<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     x: &ndarray::ArrayViewD<'_, T>,
     axis: usize,
@@ -229,7 +236,7 @@ fn lanes_stat<T: Copy + Send + Sync, O: Copy + Send + Sync>(
     })
 }
 
-/// The covariance (or correlation) of two lanes, written into `x`.
+/// Compute the covariance, or the correlation, of two lanes, written into `x`.
 fn lane_pair(
     x: &mut ArrayViewMut1<'_, f64>,
     y: ndarray::ArrayView1<'_, f64>,
@@ -299,11 +306,13 @@ fn with_values(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Exponentially weighted moving statistics along `dim` (xarray's `rolling_exp`); see
-    /// the module notes. `min_weight` is numbagg's (0 by default in xarray).
+    /// Compute exponentially weighted moving statistics along `dim` (`rolling_exp` of xarray); see
+    /// the
+    /// module documentation.
+    /// `min_weight` is that of numbagg, 0 by default in xarray.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] for a window out of range.
+    /// [`CoreError::NoSuchDim`], and [`CoreError::InvalidReduction`] for a window out of range.
     pub fn rolling_exp(
         &self,
         dim: &str,
@@ -347,7 +356,7 @@ impl<S: Repr> RollingExp<'_, S> {
     /// The exponentially weighted moving mean.
     ///
     /// # Errors
-    /// Read errors; [`CoreError::UnsupportedDType`] for non-numeric data.
+    /// Read errors, and [`CoreError::UnsupportedDType`] for non-numeric data.
     pub fn mean(&self) -> Result<DataArray> {
         self.stat(Stat::Mean, Reduction::Mean)
     }
@@ -355,7 +364,7 @@ impl<S: Repr> RollingExp<'_, S> {
     /// The exponentially weighted moving sum.
     ///
     /// # Errors
-    /// As for [`mean`](Self::mean); unit errors for units that cannot be added (°C).
+    /// As for [`mean`](Self::mean), and unit errors for units that cannot be added (°C).
     pub fn sum(&self) -> Result<DataArray> {
         self.stat(Stat::Sum, Reduction::Sum)
     }
@@ -376,8 +385,9 @@ impl<S: Repr> RollingExp<'_, S> {
         self.stat(Stat::Var, Reduction::Var)
     }
 
-    /// The exponentially weighted moving standard deviation (the square root of
-    /// [`var`](Self::var), as numbagg and pandas).
+    /// The exponentially weighted moving standard deviation: the square root of [`var`](Self::var),
+    /// as
+    /// in numbagg and pandas.
     ///
     /// # Errors
     /// As for [`mean`](Self::mean).
@@ -416,16 +426,16 @@ impl<S: Repr> RollingExp<'_, S> {
         with_values(a, crate::TypedArray::F64(x), unit)
     }
 
-    /// The exponentially weighted moving covariance with `other` (aligned and broadcast;
-    /// positions where either is missing are skipped).
+    /// The exponentially weighted moving covariance with `other`, aligned and broadcast.
+    /// Positions where either value is missing are skipped.
     ///
     /// # Errors
-    /// Alignment errors; read errors.
+    /// Alignment errors and read errors.
     pub fn cov<R: Repr>(&self, other: &DataArrayBase<R>) -> Result<DataArray> {
         self.pair(other, false)
     }
 
-    /// The exponentially weighted moving correlation with `other`; unitless.
+    /// The exponentially weighted moving correlation with `other`, without a unit.
     ///
     /// # Errors
     /// As for [`cov`](Self::cov).

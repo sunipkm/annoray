@@ -1,5 +1,7 @@
 # Testing
 
+This page is intended for Python users who compare annoray values in tests.
+
 ```{eval-rst}
 .. currentmodule:: annoray
 

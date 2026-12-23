@@ -1,11 +1,12 @@
-//! The xarray backend's Rust side: raw (not CF-decoded) file access, and writing xarray
-//! datasets.
+//! Implements the Rust side of the xarray backend: raw file access and the writing of datasets.
+//! Raw access does not decode CF conventions.
 //!
-//! - [`RawGroup`]: a file opened lazily with our pure-Rust readers, serving **raw** (not
-//!   CF-decoded) variables slice by slice. The Python side wraps it as an xarray backend, so
-//!   xarray's own decoder runs on top and results match xarray's other engines.
-//! - [`write`]: build an annoray `Dataset` from variables handed over by Python and write it
-//!   with our CF encoder and pure-Rust writers.
+//! - [`RawGroup`] is a file opened lazily with the pure-Rust readers of annoray.
+//!   It serves **raw** variables, without CF decoding, slice by slice.
+//!   The Python side wraps it as an xarray backend, so the decoder of xarray runs on top.
+//!   The results therefore match those of the other xarray engines.
+//! - [`write()`] builds an annoray `Dataset` from variables handed over by Python.
+//!   It writes the dataset with the CF encoder and the pure-Rust writers of annoray.
 //!
 //! The GIL is released while files are read and written.
 
@@ -28,7 +29,8 @@ use pyo3::types::{PyDict, PyTuple};
 
 // ----- Rust → Python -----
 
-/// numpy's name for a stored element type (`S1` for netCDF characters, `O` for strings).
+/// Return the NumPy name of a stored element type.
+/// NetCDF characters are `S1` and strings are `O`.
 fn numpy_dtype(d: DType, is_char: bool) -> &'static str {
     match d {
         DType::U8 if is_char => "S1",
@@ -65,7 +67,7 @@ fn compression_name(c: Compression) -> String {
     }
 }
 
-/// A group of a file opened lazily, serving raw variables.
+/// Holds a group of a file opened lazily, serving raw variables.
 #[pyclass(frozen, module = "annoray._annoray")]
 pub(crate) struct RawGroup {
     root: Arc<RawDataset<'static>>,
@@ -87,7 +89,8 @@ impl RawGroup {
 
 #[pymethods]
 impl RawGroup {
-    /// Open a netCDF-3, netCDF-4 or HDF5 file (memory-mapped; data read on demand).
+    /// Open a netCDF-3, netCDF-4 or HDF5 file.
+    /// The file is memory-mapped, and data is read on demand.
     #[staticmethod]
     #[pyo3(signature = (path, group=None))]
     fn open(py: Python<'_>, path: PathBuf, group: Option<String>) -> PyResult<Self> {
@@ -102,7 +105,7 @@ impl RawGroup {
         Ok(g)
     }
 
-    /// Dimensions: name → (length, unlimited).
+    /// The length of each dimension, by name, and whether the dimension is unlimited.
     #[getter]
     fn dims<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = PyDict::new(py);
@@ -112,19 +115,19 @@ impl RawGroup {
         Ok(d)
     }
 
-    /// Group attributes.
+    /// The attributes of the group.
     #[getter]
     fn attrs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         attrs_to_py(py, &self.group()?.attrs)
     }
 
-    /// Variable names, in file order.
+    /// The variable names, in file order.
     #[getter]
     fn variables(&self) -> PyResult<Vec<String>> {
         Ok(self.group()?.vars.keys().map(ToString::to_string).collect())
     }
 
-    /// Child group names.
+    /// The names of the child groups.
     #[getter]
     fn groups(&self) -> PyResult<Vec<String>> {
         Ok(self
@@ -135,13 +138,13 @@ impl RawGroup {
             .collect())
     }
 
-    /// The `/`-separated path of this group (`""` for the root).
+    /// The `/`-separated path of this group, `""` for the root.
     #[getter]
     fn path(&self) -> String {
         self.path.clone()
     }
 
-    /// Variables the reader could not represent, with the reason.
+    /// The variables that the reader could not represent, with the reason for each.
     #[getter]
     fn skipped(&self) -> PyResult<Vec<(String, String)>> {
         Ok(self
@@ -152,7 +155,7 @@ impl RawGroup {
             .collect())
     }
 
-    /// A child group.
+    /// Open a child group.
     fn child(&self, name: &str) -> PyResult<Self> {
         let path = format!("{}/{name}", self.path);
         let g = Self {
@@ -163,7 +166,7 @@ impl RawGroup {
         Ok(g)
     }
 
-    /// A variable's dims, shape, numpy dtype, attributes and storage details.
+    /// Return the dimensions, shape, NumPy dtype, attributes and storage details of a variable.
     fn info<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyDict>> {
         let v = self.var(name)?;
         let d = PyDict::new(py);
@@ -181,7 +184,8 @@ impl RawGroup {
         Ok(d)
     }
 
-    /// Read the box `[start, start + count)` of a variable (only that part is read).
+    /// Read the box `[start, start + count)` of a variable.
+    /// Only that part of the variable is read.
     fn read(
         &self,
         py: Python<'_>,
@@ -209,7 +213,7 @@ fn i64_array(data: &Bound<'_, PyAny>) -> PyResult<ArrayD<i64>> {
         .to_owned())
 }
 
-/// A variable's values from what the Python side prepared.
+/// Build the values of a variable from what the Python side prepared.
 fn values_from_py(v: &Bound<'_, PyDict>) -> PyResult<TypedArray<Owned>> {
     let get = |k: &str| -> PyResult<Bound<'_, PyAny>> {
         v.get_item(k)?
@@ -287,8 +291,8 @@ pub(crate) fn dtype_from_name(name: &str) -> Option<DType> {
     })
 }
 
-/// Our `Encoding` as xarray's encoding dict (netCDF4-python names); settings left at their
-/// defaults are omitted.
+/// Convert an annoray `Encoding` into the encoding dict of xarray, with netCDF4-python names.
+/// Settings left at their defaults are omitted.
 pub(crate) fn encoding_to_py<'py>(
     py: Python<'py>,
     enc: &annoray::Encoding,
@@ -401,7 +405,8 @@ fn quantize_mode_name(m: annoray::cf::QuantizeMode) -> &'static str {
     }
 }
 
-/// Encoding keys (xarray's, netCDF4-python names) a netCDF write understands.
+/// Lists the encoding keys that a netCDF write accepts.
+/// The keys are those of xarray, with netCDF4-python names.
 pub(crate) const NETCDF_ENCODING_KEYS: &[&str] = &[
     "dtype",
     "_FillValue",
@@ -443,8 +448,8 @@ pub(crate) const NETCDF_ENCODING_KEYS: &[&str] = &[
     "formula_terms",
 ];
 
-/// Refuse keys of an explicit `encoding=` that are unknown, or that `format` cannot honour
-/// (as xarray refuses unknown ones; netCDF4-python would silently drop the rest).
+/// Reject keys of an explicit `encoding=` that are unknown, or that `format` cannot honor.
+/// Unknown keys are rejected as xarray rejects them; netCDF4-python would drop the others silently.
 pub(crate) fn check_encoding(
     var: &str,
     e: &Bound<'_, PyDict>,
@@ -509,7 +514,7 @@ pub(crate) fn check_encoding(
     Ok(())
 }
 
-/// Reset the setting under xarray's encoding key `key` to its default.
+/// Reset the setting under the xarray encoding key `key` to its default.
 pub(crate) fn clear_encoding_key(enc: &mut annoray::Encoding, key: &str) -> PyResult<()> {
     match key {
         "dtype" => {
@@ -544,14 +549,15 @@ pub(crate) fn clear_encoding_key(enc: &mut annoray::Encoding, key: &str) -> PyRe
     Ok(())
 }
 
-/// xarray's encoding dict (netCDF4-python names) as our `Encoding`.
+/// Convert the encoding dict of xarray, with netCDF4-python names, into an annoray `Encoding`.
 pub(crate) fn encoding_from_py(e: &Bound<'_, PyDict>) -> PyResult<annoray::Encoding> {
     let mut enc = annoray::Encoding::default();
     update_encoding(&mut enc, e)?;
     Ok(enc)
 }
 
-/// Apply the settings in `e` (netCDF4-python names) to `enc`; settings not given are kept.
+/// Apply the settings in `e`, with netCDF4-python names, to `enc`.
+/// Settings that `e` does not give are kept.
 pub(crate) fn update_encoding(enc: &mut annoray::Encoding, e: &Bound<'_, PyDict>) -> PyResult<()> {
     for key in annoray::cf::CF_RELATED {
         if let Some(v) = e.get_item(key)? {
@@ -773,7 +779,7 @@ pub(crate) fn update_encoding(enc: &mut annoray::Encoding, e: &Bound<'_, PyDict>
     Ok(())
 }
 
-/// The keys of a `compress=` dict: an encoding's compression keys, and `min_elements`.
+/// Lists the keys of a `compress=` dict: the compression keys of an encoding, and `min_elements`.
 const COMPRESS_KEYS: &[&str] = &[
     "zlib",
     "complevel",
@@ -783,9 +789,12 @@ const COMPRESS_KEYS: &[&str] = &[
     "min_elements",
 ];
 
-/// `compress=` of `to_netcdf`: `None`/`False` for none, `True` for deflate level 4, a deflate
-/// level, or a dict of an encoding's compression keys (`compression`, `complevel`, `zlib`,
-/// `shuffle`, `blosc_shuffle`) and `min_elements`. Shuffle is on unless the dict turns it off.
+/// Read the `compress=` argument of `to_netcdf`.
+/// `None` or `False` disables compression, and `True` selects deflate at level 4.
+/// An integer is a deflate level.
+/// A dict holds compression keys of an encoding and `min_elements`.
+/// The compression keys are `compression`, `complevel`, `zlib`, `shuffle` and `blosc_shuffle`.
+/// Shuffle is enabled unless the dict disables it.
 pub(crate) fn compress_from_py(c: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Compress>> {
     let Some(c) = c.filter(|c| !c.is_none()) else {
         return Ok(None);
@@ -845,7 +854,6 @@ pub(crate) fn format_from_name(name: &str) -> PyResult<Format> {
     })
 }
 
-/// Write variables prepared by `annoray.to_netcdf` with annoray's CF encoder and writers.
 /// Validate the explicit `encoding` of variable `var` for a netCDF write in `format`.
 #[pyfunction]
 #[pyo3(name = "_check_encoding")]
@@ -862,6 +870,7 @@ pub(crate) fn check_encoding_py(
     )
 }
 
+/// Write variables prepared by `annoray.to_netcdf` with the CF encoder and writers of annoray.
 #[pyfunction]
 #[pyo3(signature = (path, format, attrs, variables, unlimited_dims, compress=None))]
 pub(crate) fn write(

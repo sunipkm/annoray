@@ -1,9 +1,11 @@
-//! Covariance and Pearson correlation of two data arrays (xarray's `cov` and `corr`).
+//! Covariance and Pearson correlation of two data arrays, as xarray's `cov` and `corr`.
 //!
-//! As in xarray: the arrays are aligned (inner join) and broadcast; a position counts only
-//! where both are present; the means are taken over the valid positions; `cov` divides by
-//! the number of valid positions less `ddof`. Units follow the arithmetic: `cov` of metres
-//! and seconds is in m·s; `corr` has no unit. Lazy data is read.
+//! As in xarray, the arrays are aligned by an inner join and broadcast.
+//! A position counts only where both arrays have a value.
+//! The means are taken over the valid positions, and `cov` divides by the number of valid positions
+//! less `ddof`.
+//! Units follow the arithmetic: the `cov` of metres and seconds is in m·s, and `corr` has no unit.
+//! Lazy data is read.
 
 use crate::{BinOp, DataArray, DataArrayBase, Join, Name, ReduceOptions, Reduction, Repr, Result};
 use annoray_units::UnitPolicy;
@@ -37,8 +39,9 @@ fn demeaned<S: Repr>(a: &DataArrayBase<S>, dims: Option<&[Name]>) -> Result<Data
     a.binary(BinOp::Sub, &mean, UnitPolicy::Strict)
 }
 
-/// Whether `a` may hold a missing value (NaN; never for integers). Lazy data is not read
-/// for this: it may (the masked computation streams).
+/// Return whether `a` may hold a missing value, which is NaN and never occurs in integers.
+/// Lazy data is not read for this test and is assumed to hold one, because the masked computation
+/// streams.
 fn has_nan<S: Repr>(a: &DataArrayBase<S>) -> Result<bool> {
     if a.variable().is_lazy() {
         return Ok(true);
@@ -50,7 +53,8 @@ fn has_nan<S: Repr>(a: &DataArrayBase<S>) -> Result<bool> {
     })
 }
 
-/// The covariance of aligned `a` and `b`, with the standard deviations corr needs.
+/// Return the covariance of the aligned `a` and `b`, with the standard deviations that `corr`
+/// requires.
 fn moments<S: Repr, R: Repr>(
     a: &DataArrayBase<S>,
     b: &DataArrayBase<R>,
@@ -130,11 +134,13 @@ fn finish<S: Repr, R: Repr>(
     Ok((c, stds))
 }
 
-/// The covariance of `a` and `b` over `dims` (all shared dimensions when `None`), divided by
-/// the count of valid pairs less `ddof` (xarray's default `ddof` is 1).
+/// Return the covariance of `a` and `b` over `dims`, or over all shared dimensions when `None`.
+/// It is divided by the number of valid pairs less `ddof`; the default `ddof` of xarray is 1.
 ///
 /// # Errors
-/// Alignment errors; unit errors (none arise for numbers); errors for non-numeric data.
+/// Alignment errors.
+/// Unit errors, which do not arise for plain numbers.
+/// Errors for data that is not numeric.
 pub fn cov<S: Repr, R: Repr>(
     a: &DataArrayBase<S>,
     b: &DataArrayBase<R>,
@@ -145,10 +151,11 @@ pub fn cov<S: Repr, R: Repr>(
     Ok(without_name(c))
 }
 
-/// The Pearson correlation of `a` and `b` over `dims` (all when `None`); unitless.
+/// Return the unitless Pearson correlation of `a` and `b` over `dims`, or over all shared
+/// dimensions when `None`.
 ///
 /// # Errors
-/// As for [`cov`].
+/// The same errors as [`cov`].
 pub fn corr<S: Repr, R: Repr>(
     a: &DataArrayBase<S>,
     b: &DataArrayBase<R>,

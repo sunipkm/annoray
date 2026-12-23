@@ -1,4 +1,4 @@
-//! Parser for UDUNITS-2 / CF unit strings (and the UCUM-style `kg.m2/s2` spelling).
+//! The parser of UDUNITS-2 and CF unit strings, and of the UCUM-style spelling `kg.m2/s2`.
 //!
 //! ```text
 //! unit     := product [ SHIFT ( date | number ) ]          SHIFT: @ since after from ref
@@ -17,21 +17,21 @@ use crate::{Dimension, Rational, Scale, Unit, UnitError};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
-    /// `mantissa · 10^exp10`, with the integer value when it is a plain integer.
+    /// The number `mantissa · 10^exp10`, with the integer value when it is a plain integer.
     Num {
         mantissa: i128,
         exp10: i32,
         int: Option<i32>,
     },
     Id(String),
-    /// An integer written directly after a unit or `)`: `m2`, `s-1`.
+    /// An integer written directly after a unit or `)`, such as `m2` or `s-1`.
     Exp(i32),
     Mul,
     Div,
     Pow,
     LParen,
     RParen,
-    /// Around an exponent, as LaTeX spells it: `cm^{-3}`.
+    /// A brace around an exponent, as LaTeX writes it in `cm^{-3}`.
     LBrace,
     RBrace,
 }
@@ -199,15 +199,16 @@ fn next_is_digit(input: &str, pos: usize, c: char) -> bool {
         .is_some_and(|d| d.is_ascii_digit())
 }
 
-/// After an `e`, is there an exponent (`e3`, `e-3`) rather than a unit (`eV`)?
+/// Return whether an exponent (`e3`, `e-3`), rather than a unit (`eV`), follows an `e`.
 fn exponent_follows(_input: &str, it: &mut Peekable<CharIndices<'_>>) -> bool {
     it.next(); // the `e`
     it.next_if(|(_, c)| *c == '-' || *c == '+');
     it.peek().is_some_and(|(_, c)| c.is_ascii_digit())
 }
 
-/// The deepest parentheses nest: the parser recurses into each, so a bound keeps hostile
-/// input (`((((…`) from exhausting the stack.
+/// The deepest nesting of parentheses.
+/// The parser recurses into each pair, so the bound keeps hostile input (`((((…`) from
+/// exhausting the stack.
 const MAX_NESTING: usize = 64;
 
 struct Parser<'a, 'f> {
@@ -215,7 +216,7 @@ struct Parser<'a, 'f> {
     toks: Vec<Lexed>,
     i: usize,
     lookup: &'f dyn Fn(&str) -> Option<Unit>,
-    /// Parentheses open around the current position.
+    /// The number of parentheses open around the current position.
     depth: usize,
 }
 
@@ -238,7 +239,7 @@ impl Parser<'_, '_> {
         err(self.input, self.pos(), reason)
     }
 
-    /// A product inside parentheses, one level deeper.
+    /// Parse a product inside parentheses, one level deeper.
     fn nested(&mut self) -> Result<Unit, UnitError> {
         if self.depth >= MAX_NESTING {
             return Err(self.err(format!("parentheses nest deeper than {MAX_NESTING} levels")));
@@ -351,7 +352,7 @@ impl Parser<'_, '_> {
     }
 }
 
-/// Split off a top-level shift clause: `@ 273.15`, `since 1970-01-01`, ….
+/// Split off a top-level shift clause, such as `@ 273.15` or `since 1970-01-01`.
 fn split_shift(input: &str) -> Option<(&str, &str)> {
     let mut depth = 0i32;
     let lower = input.to_ascii_lowercase();
@@ -375,7 +376,8 @@ fn split_shift(input: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Parse `input`, resolving identifiers with `lookup`. The result carries no label.
+/// Parse `input`, resolving identifiers with `lookup`.
+/// The result carries no label.
 pub(crate) fn parse_with(
     input: &str,
     lookup: &dyn Fn(&str) -> Option<Unit>,
@@ -425,7 +427,7 @@ pub(crate) fn parse_with(
     ))
 }
 
-/// Whether `name` reads back as one unit name (not `m2`, which is `m` squared).
+/// Return whether `name` reads back as one unit name, which `m2` (`m` squared) does not.
 pub(crate) fn is_unit_name(name: &str) -> bool {
     matches!(lex(name).as_deref(), Ok([Lexed { tok: Tok::Id(id), .. }]) if id == name)
 }

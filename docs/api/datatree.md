@@ -7,7 +7,9 @@ kernelspec:
 
 # DataTree
 
-A tree of datasets; a node is a view of the shared tree at a path.
+This page is intended for Python users who work with trees of datasets.
+A `DataTree` is a tree of datasets.
+Each node is a view of the shared tree at a path.
 
 ```{eval-rst}
 .. currentmodule:: annoray
@@ -18,7 +20,7 @@ A tree of datasets; a node is a view of the shared tree at a path.
    DataTree
 ```
 
-Each section has a short example; the examples share this setup:
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import numpy as np
@@ -31,7 +33,7 @@ tree = ar.DataTree.from_dict({
 })
 ```
 
-## Tree structure
+## Tree Structure
 
 ```{code-cell} python
 print(tree.groups)
@@ -69,7 +71,7 @@ print(tree["surface"].path, tree["surface"].parent.path, tree["surface"].is_leaf
    DataTree.isomorphic
 ```
 
-## Node contents
+## Node Contents
 
 ```{code-cell} python
 print(tree["surface"].dataset["t"].units)
@@ -114,7 +116,7 @@ print(list(tree2.data_vars), list(tree.data_vars))
    DataTree.rename_vars
 ```
 
-## Selecting nodes
+## Selecting Nodes
 
 ```{code-cell} python
 print(tree.match("surf*").groups)
@@ -131,7 +133,7 @@ print(tree.filter(lambda node: node.has_data).groups)
    DataTree.prune
 ```
 
-## Mapping over nodes
+## Mapping over Nodes
 
 ```{code-cell} python
 celsius = tree.map_over_datasets(lambda ds: ds.map(lambda v: v.to("degC")))
@@ -146,7 +148,7 @@ print(celsius["surface"]["t"].values)
    DataTree.pipe
 ```
 
-## Memory and copying
+## Memory and Copying
 
 ```{code-cell} python
 print(tree.astype("float32")["surface"]["t"].dtype)
@@ -182,7 +184,7 @@ print(tree.isel(time=0)["upper"]["t"].values)
    DataTree.interp
 ```
 
-## Missing values
+## Missing Values
 
 ```{code-cell} python
 print(tree.where(tree > ar.Quantity(249.0, "K"))["upper"]["t"].values)
@@ -268,7 +270,7 @@ print(tree.diff("time")["surface"]["t"].values)
    DataTree.roll
 ```
 
-## Reshaping and renaming
+## Reshaping and Renaming
 
 ```{code-cell} python
 print(tree.isel(time=slice(0, 1)).squeeze()["surface"]["t"].values)
@@ -281,7 +283,7 @@ print(tree.isel(time=slice(0, 1)).squeeze()["surface"]["t"].values)
    DataTree.squeeze
 ```
 
-## Input and output
+## Input and Output
 
 ```{code-cell} python
 import os, tempfile

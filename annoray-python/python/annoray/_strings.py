@@ -1,14 +1,17 @@
-"""``DataArray.str``: vectorised string methods on text data (xarray's ``StringAccessor``).
+"""The ``DataArray.str`` accessor: vectorised string methods on text data.
 
-Results keep the array's dimensions, coordinates, name and attributes; methods that produce
-several values per element (``split`` with ``dim=``, ``partition``, ``extract`` and
-``extractall``, ``get_dummies``) add a dimension, padded with ``""`` as in xarray. Text has
-no bytes form in annoray, so ``encode``/``decode`` are refused, and so are results that are
-lists per element (``findall``, ``split(dim=None)``). Data is read.
+The accessor follows the ``StringAccessor`` of xarray.
+Results keep the dimensions, coordinates, name and attributes of the array.
+Methods that produce several values per element (``split`` with ``dim=``, ``partition``,
+``extract``, ``extractall`` and ``get_dummies``) add a dimension, padded with ``""`` as in
+xarray.
+Text has no bytes form in annoray, so ``encode`` and ``decode`` are rejected.
+Results that are lists per element (``findall``, ``split(dim=None)``) are rejected too.
+The data is read.
 
-Deviation: ``extractall`` labels its dimensions by what they index — ``group_dim`` the
-capture groups, ``match_dim`` the matches. xarray swaps the two (its ``group_dim`` axis
-indexes matches).
+Departure from xarray: ``extractall`` labels its dimensions by what they index.
+``group_dim`` indexes the capture groups, and ``match_dim`` the matches.
+In xarray, the two are swapped: its ``group_dim`` axis indexes matches.
 """
 
 from __future__ import annotations
@@ -58,8 +61,9 @@ class StringAccessor:
         return self._wrap(out)
 
     def _spread(self, f: Callable[[str], list[str]], dim: str, right: bool = False) -> DataArray:
-        """A new trailing dimension ``dim`` holding ``f``'s list per element, padded with
-        ``""`` (on the left when ``right``-aligned)."""
+        """Return a new trailing dimension ``dim`` that holds the list of ``f`` per element.
+
+        The lists are padded with ``""``, on the left when ``right`` is true."""
         v = self._values()
         parts = {i: f(s) for i, s in np.ndenumerate(v)}
         n = max((len(p) for p in parts.values()), default=0)

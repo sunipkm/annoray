@@ -1,8 +1,10 @@
-//! Resolving [`LabelIndexer`]s against a dimension coordinate, producing positional [`Indexer`]s.
+//! Resolution of [`LabelIndexer`]s against a dimension coordinate, producing positional
+//! [`Indexer`]s.
 //!
-//! The coordinate's values are mapped into one of three key spaces (numbers as `f64`, strings,
-//! or times as `i128` nanoseconds), and a single generic algorithm handles exact, nearest,
-//! pad and backfill lookups and inclusive slices on ascending, descending or unsorted keys.
+//! The values of the coordinate are mapped into one of three key spaces: numbers as `f64`,
+//! strings, or times as `i128` nanoseconds.
+//! A single generic algorithm handles exact, nearest, pad and backfill lookups, and inclusive
+//! slices, on ascending, descending or unsorted keys.
 
 use std::cmp::Ordering;
 
@@ -19,7 +21,7 @@ use crate::{
 const NS_PER_SEC: i128 = 1_000_000_000;
 const NS_PER_DAY: i128 = 86_400 * NS_PER_SEC;
 
-/// What a time key counts nanoseconds from.
+/// The origin from which a time key counts nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimeKind {
     DateTime,
@@ -33,7 +35,7 @@ pub(crate) enum Keys {
     Ns(Vec<i128>, TimeKind),
 }
 
-/// A query point, or the half-open range `[lo, hi)` a partial date string covers.
+/// A query point, or the half-open range `[lo, hi)` that a partial date string covers.
 #[derive(Debug, Clone)]
 enum Q<K> {
     Point(K),
@@ -50,7 +52,7 @@ enum Order {
 struct Ctx<'a> {
     dim: &'a Name,
     unit: Option<&'a Unit>,
-    /// The zone whose wall-clock times date strings are in (UTC when `None`).
+    /// The time zone whose wall-clock times date strings are in; UTC when `None`.
     zone: Option<&'a TimeZone>,
 }
 
@@ -78,7 +80,7 @@ fn datetime_ns(dt: &Instant) -> Option<i128> {
     (!dt.is_nat()).then(|| i128::from(dt.unix_nanos()))
 }
 
-/// 1970-01-01 on the nanosecond scale of `kind`'s keys (time deltas: zero).
+/// Return 1970-01-01 on the nanosecond scale of the keys of `kind`, or zero for time deltas.
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn unix_origin_ns(kind: &TimeKind) -> Option<i128> {
     match kind {
@@ -98,10 +100,11 @@ fn delta_ns(td: &Duration) -> Option<i128> {
     (!td.is_nat()).then(|| i128::from(td.nanos()))
 }
 
-/// A date (and its period end, for partial strings) from `PartialDate` fields, as
-/// nanoseconds since 1970-01-01 UTC: wall-clock times in `zone` (UTC when `None`). A period
-/// runs from the first instant of its first wall-clock time to the first instant of the next
-/// period's, so a day across a daylight-saving change is 23 or 25 hours long.
+/// Convert the fields of a `PartialDate` to a date, and the end of its period for a partial
+/// string, as nanoseconds since 1970-01-01 UTC.
+/// The fields are wall-clock times in `zone`, or in UTC when `zone` is `None`.
+/// A period runs from the first instant of its first wall-clock time to the first instant of the
+/// next period, so a day across a daylight saving change is 23 or 25 hours long.
 fn partial_to_instant(p: &PartialDate, zone: Option<&TimeZone>) -> Option<Q<i128>> {
     let wall = partial_to_cf(p, Calendar::ProlepticGregorian)?;
     let Some(z) = zone else {
@@ -220,7 +223,7 @@ fn keys_of<S: Repr>(coord: &VariableBase<S>, ctx: &Ctx<'_>) -> Result<Keys> {
     })
 }
 
-/// The labels of a dimension coordinate as comparable keys.
+/// Return the labels of a dimension coordinate as comparable keys.
 pub(crate) fn index_keys<S: Repr>(coord: &VariableBase<S>, dim: &Name) -> Result<Keys> {
     keys_of(
         coord,
@@ -285,7 +288,7 @@ fn time_key(l: &Label, kind: TimeKind, ctx: &Ctx<'_>) -> Result<Q<i128>> {
     }
 }
 
-/// A duration label (`TimeDelta`, or a quantity with a time unit) in nanoseconds.
+/// Convert a duration label (`TimeDelta`, or a quantity with a time unit) to nanoseconds.
 fn duration_ns(l: &Label, ctx: &Ctx<'_>) -> Result<i128> {
     match l {
         Label::TimeDelta(td) => delta_ns(td).ok_or_else(|| ctx.overflow()),
@@ -377,8 +380,9 @@ impl<K: PartialOrd> Search<'_, K> {
             })
     }
 
-    /// pandas semantics: `pad` takes the previous position in index order (on a descending
-    /// coordinate, the smallest value at or above `q`); `backfill` the next one.
+    /// Follow the semantics of pandas: `pad` takes the previous position in index order, which on
+    /// a descending coordinate is the smallest value at or above `q`.
+    /// `backfill` takes the next position.
     fn pad(&self, q: &K) -> Option<usize> {
         match self.order {
             Order::Asc => self.le(q).checked_sub(1),
@@ -396,7 +400,7 @@ impl<K: PartialOrd> Search<'_, K> {
         (i < self.keys.len()).then_some(i)
     }
 
-    /// Positions `[i0, i1)` covered by the half-open key range `[lo, hi)`.
+    /// Return the positions `[i0, i1)` covered by the half-open key range `[lo, hi)`.
     fn range(&self, lo: &K, hi: &K) -> Option<(usize, usize)> {
         match self.order {
             Order::Asc => Some((self.lt(lo), self.lt(hi))),
@@ -431,7 +435,8 @@ fn to_isize(i: usize, ctx: &Ctx<'_>) -> Result<isize> {
     isize::try_from(i).map_err(|_| ctx.overflow())
 }
 
-/// The positional slice `[i0, i1)` with an optional step (negative steps walk it backwards).
+/// Build the positional slice `[i0, i1)` with an optional step; a negative step traverses it
+/// backwards.
 fn positional_slice(i0: usize, i1: usize, step: Option<isize>, ctx: &Ctx<'_>) -> Result<Indexer> {
     let i1 = i1.max(i0);
     let s = match step {

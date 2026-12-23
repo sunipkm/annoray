@@ -7,7 +7,7 @@ use crate::ck::Ck;
 use crate::cursor::{Cursor, enc_size};
 use crate::{File, bad};
 
-/// Recursion limit for tree traversals (guards against cycles in corrupt files).
+/// The recursion limit for tree traversals, which guards against cycles in corrupt files.
 const MAX_DEPTH: usize = 64;
 
 fn log2_floor(n: u64) -> u32 {
@@ -36,7 +36,8 @@ fn heap_str(seg: &[u8], off: u64) -> Result<String, Error> {
 
 // ----- v1 B-trees -----
 
-/// Every `(name, target)` of an old-style group: object header addresses, or soft links.
+/// Every `(name, target)` pair of an old-style group, where each target is an object header address
+/// or a soft link.
 pub(crate) fn group_btree(
     file: &File,
     addr: u64,
@@ -102,12 +103,12 @@ fn group_node(
 /// One stored chunk.
 #[derive(Debug, Clone)]
 pub(crate) struct ChunkRef {
-    /// Offset of the chunk's first element, per dimension.
+    /// The offset of the first element of the chunk, per dimension.
     pub(crate) offset: Vec<u64>,
     pub(crate) addr: u64,
-    /// Stored (possibly compressed) size in bytes.
+    /// The stored size of the chunk in bytes, possibly compressed.
     pub(crate) size: u64,
-    /// Filters skipped for this chunk (bit i = filter i).
+    /// The filters skipped for this chunk, with bit i set for filter i.
     pub(crate) mask: u32,
 }
 
@@ -163,7 +164,7 @@ fn chunk_node(
 
 // ----- v2 B-trees -----
 
-/// All records of a v2 B-tree: `(type, records)`.
+/// All records of a v2 B-tree, as `(type, records)`.
 pub(crate) fn btree2(file: &File, addr: u64) -> Result<(u8, Vec<Vec<u8>>), Error> {
     let mut c = file.cursor(addr)?;
     c.expect(b"BTHD")?;
@@ -278,7 +279,7 @@ fn bt2_node(
 
 // ----- fractal heap -----
 
-/// A fractal heap (dense link and attribute storage).
+/// A fractal heap, the dense storage of links and attributes.
 pub(crate) struct FractalHeap {
     width: u64,
     start_block: u64,
@@ -380,8 +381,9 @@ impl FractalHeap {
         }
     }
 
-    /// A huge object: stored outside the heap's blocks, at an address the heap ID holds
-    /// (when it is long enough) or a v2 B-tree maps the ID's key to (H5HF__huge_init).
+    /// Read a huge object, which is stored outside the blocks of the heap (`H5HF__huge_init`).
+    /// Its address is held in the heap ID when the ID is long enough, and is otherwise found by
+    /// looking up the key of the ID in a v2 B-tree.
     fn huge(&self, file: &File, c: &mut Cursor<'_>) -> Result<Vec<u8>, Error> {
         if self.filtered {
             return Err(Error::Unsupported("filtered fractal heap objects".into()));
@@ -472,7 +474,8 @@ impl FractalHeap {
 
 // ----- fixed and extensible arrays (version 4 chunk indexes) -----
 
-/// One chunk-index element: address (undefined = not allocated), stored size, filter mask.
+/// One element of a chunk index: the address (undefined when the chunk is not allocated), the
+/// stored size and the filter mask.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Element {
     pub(crate) addr: Option<u64>,
@@ -512,7 +515,7 @@ fn bit(bitmap: &[u8], i: u64) -> bool {
     byte & (0x80u8 >> (i % 8)) != 0
 }
 
-/// All elements of a fixed array (index = linear chunk number).
+/// All elements of a fixed array, indexed by linear chunk number.
 pub(crate) fn fixed_array(file: &File, addr: u64) -> Result<Vec<Element>, Error> {
     let so = usize::from(file.sizes.offset);
     let mut c = file.cursor(addr)?;
@@ -573,7 +576,7 @@ pub(crate) fn fixed_array(file: &File, addr: u64) -> Result<Vec<Element>, Error>
     Ok(out)
 }
 
-/// Elements of an extensible array, up to `n` (index = linear chunk number).
+/// The elements of an extensible array, up to `n`, indexed by linear chunk number.
 pub(crate) fn extensible_array(file: &File, addr: u64, n: u64) -> Result<Vec<Element>, Error> {
     let so = usize::from(file.sizes.offset);
     let mut c = file.cursor(addr)?;

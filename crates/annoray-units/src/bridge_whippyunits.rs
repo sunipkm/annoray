@@ -1,10 +1,11 @@
-//! [`StaticUnit`] for `whippyunits` quantities (feature `whippyunits`).
+//! The implementation of [`StaticUnit`] for `whippyunits` quantities (feature `whippyunits`).
 //!
-//! whippyunits is the model of this crate's runtime units: the same eight dimensions (SI plus
-//! angle) and the same `2^a · 3^b · 5^c · π^d` scales, so units map one to one, values stay in
-//! their declared unit, and arrays whose unit matches exactly are viewed without copying
-//! (`Quantity` is `repr(transparent)`). Only the default brand `()` is bridged: brands have
-//! no runtime counterpart.
+//! The `whippyunits` crate is the model of the runtime units of this crate.
+//! It has the same eight dimensions (SI plus angle) and the same `2^a · 3^b · 5^c · π^d`
+//! scales, so units map one to one and values stay in their declared unit.
+//! Arrays whose unit matches exactly are viewed without copying, because `Quantity` is
+//! `repr(transparent)`.
+//! Only the default brand `()` is bridged, because brands have no runtime counterpart.
 
 use whippyunits::Quantity;
 use whippyunits::quantity::{_2, _3, _5, _A, _I, _J, _L, _M, _N, _Pi, _T, _Θ};

@@ -1,17 +1,21 @@
-"""``query``: select along dimensions by boolean expressions over variables
-(xarray's ``Dataset.query`` / ``DataArray.query``): ``ds.query(x="a > 2 & lab == 'q'")``.
+"""The ``query`` method: selection along dimensions by boolean expressions over variables.
 
-Expressions are evaluated by a small restricted evaluator (no ``eval``, no pandas): names
-of variables and coordinates (and, for a DataArray, its own name), numbers, strings,
-arithmetic, comparisons (chained ones too, and ``in``/``not in`` with a list), ``and``,
-``or``, ``not``, ``&``, ``|``, ``~``, attribute access on arrays and their accessors
-(``time.dt.month``), ``.str`` methods (``lab.str.startswith('p')``), and ``Q(value,
-unit)`` for quantities. With the default ``parser="pandas"``, ``&`` and ``|`` bind like
-``and`` and ``or`` (``a > 2 & x < 2`` is ``(a > 2) & (x < 2)``), as in pandas.
+The method follows ``Dataset.query`` and ``DataArray.query`` of xarray, as in
+``ds.query(x="a > 2 & lab == 'q'")``.
 
-The expression is evaluated on annoray arrays, so comparisons are units-aware: a bare
-number beside data with a unit is refused unless it is 0 (``temp > 280`` on data in K is a
-``UnitError``; write ``temp > Q(280, 'K')``). xarray compares the stored numbers.
+Expressions are evaluated by a small restricted evaluator, without ``eval`` or pandas.
+It supports the names of variables and coordinates (and, for a DataArray, its own name),
+numbers, strings, arithmetic, comparisons, ``and``, ``or``, ``not``, ``&``, ``|`` and ``~``.
+Comparisons may be chained, and ``in`` and ``not in`` take a list.
+It also supports attribute access on arrays and their accessors (``time.dt.month``),
+``.str`` methods (``lab.str.startswith('p')``), and ``Q(value, unit)`` for quantities.
+With the default ``parser="pandas"``, ``&`` and ``|`` bind like ``and`` and ``or``, as in
+pandas: ``a > 2 & x < 2`` is ``(a > 2) & (x < 2)``.
+
+The expression is evaluated on annoray arrays, so comparisons are units-aware.
+A bare number beside data with a unit is rejected unless it is 0: ``temp > 280`` on data in
+K raises ``UnitError``, and ``temp > Q(280, 'K')`` is the correct form.
+By contrast, xarray compares the stored numbers.
 """
 
 from __future__ import annotations
@@ -47,7 +51,9 @@ _CMPOPS: dict[type, Any] = {
 
 
 def _pandas_precedence(expr: str) -> str:
-    """``&`` → ``and``, ``|`` → ``or`` (pandas' parser), so they bind below comparisons."""
+    """Replace ``&`` with ``and`` and ``|`` with ``or``, as the parser of pandas does.
+
+    The operators then bind below comparisons."""
     out = []
     for tok in tokenize.generate_tokens(io.StringIO(expr).readline):
         if tok.type == tokenize.OP and tok.string in ("&", "|"):
@@ -166,8 +172,10 @@ def query(
     missing_dims: str = "raise",
     **queries_kwargs: str,
 ) -> Any:
-    """Positions along each dimension where its expression holds: ``ds.query(x="a > 2")``;
-    see the module notes."""
+    """Select the positions along each dimension where its expression holds.
+
+    An example is ``ds.query(x="a > 2")``; the module documentation describes the
+    expressions."""
     if parser not in ("pandas", "python"):
         raise ValueError(f"parser must be 'pandas' or 'python', not {parser!r}")
     qs = {**(queries or {}), **queries_kwargs}

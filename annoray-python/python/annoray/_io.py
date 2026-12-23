@@ -1,4 +1,4 @@
-"""xarray's opening and writing options on top of annoray's readers and writers."""
+"""The opening and writing options of xarray, on top of the readers and writers of annoray."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _check(engine: Any, kwargs: dict[str, Any]) -> None:
 
 
 def _use_cftime(ds: Dataset) -> Dataset:
-    """Standard-calendar time coordinates as CF dates (``use_cftime=True``)."""
+    """Return standard-calendar time coordinates as CF dates (``use_cftime=True``)."""
     for d in ds.dims:
         c = ds.coords.get(d)
         if c is not None and c.dims == (d,) and c.dtype.kind == "M":
@@ -56,17 +56,24 @@ def open_dataset(
     limits: str | Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Dataset:
-    """Open a netCDF-3/4, HDF5 file or Zarr store lazily and CF-decode it (xarray's
-    ``open_dataset``). ``decode_cf=False`` turns every decoding step off; ``chunks`` and the
-    other dask options are accepted and have no effect (data is read lazily, chunk by
-    chunk, without dask); ``use_cftime=True`` gives CF dates for standard-calendar time
-    coordinates; ``decode_units`` (annoray) parses ``units`` attributes into units.
-    ``limits`` (annoray) holds the file to read limits, for files from untrusted sources:
-    ``"untrusted"``, or a dict of ``max_read_bytes``, ``max_total_bytes``, ``max_elements``,
-    ``max_rank``, ``max_variables`` and ``max_attributes`` (``None`` for no limit; with
-    ``"preset": "untrusted"``, the others override that preset's). The file's metadata is
-    checked before any values are read, and every read after that; a breach is
-    ``ReadLimitError``."""
+    """Open a netCDF-3, netCDF-4 or HDF5 file or a Zarr store lazily and CF-decode it.
+
+    The function follows the ``open_dataset`` of xarray.
+    ``decode_cf=False`` disables every decoding step.
+    ``chunks`` and the other dask options are accepted and have no effect, because data is
+    read lazily, chunk by chunk, without dask.
+    ``use_cftime=True`` gives CF dates for standard-calendar time coordinates.
+    ``decode_units``, an annoray option, parses ``units`` attributes into units.
+    ``limits``, an annoray option, holds the file to read limits, for files from untrusted
+    sources.
+    It is ``"untrusted"``, or a dict of ``max_read_bytes``, ``max_total_bytes``,
+    ``max_elements``, ``max_rank``, ``max_variables`` and ``max_attributes``, where ``None``
+    means no limit.
+    With ``"preset": "untrusted"`` in the dict, the other keys override the limits of that
+    preset.
+    The metadata of the file is checked before any values are read, and every later read is
+    checked too.
+    A breach raises ``ReadLimitError``."""
     _check(engine, kwargs)
     if decode_timedelta is False:
         raise NotImplementedError("decode_timedelta=False")
@@ -94,12 +101,12 @@ def open_dataset(
 
 
 def load_dataset(filename_or_obj: Any, **kwargs: Any) -> Dataset:
-    """``open_dataset`` with every variable read into memory."""
+    """Return ``open_dataset`` with every variable read into memory."""
     return open_dataset(filename_or_obj, **kwargs).load()
 
 
 def load_dataarray(filename_or_obj: Any, **kwargs: Any) -> DataArray:
-    """``open_dataarray`` with the data read into memory."""
+    """Return ``open_dataarray`` with the data read into memory."""
     from annoray._functions import open_dataarray
 
     return open_dataarray(filename_or_obj, **kwargs).load()
@@ -118,12 +125,14 @@ def open_mfdataset(
     limits: str | Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Dataset:
-    """Open several files as one dataset (xarray's ``open_mfdataset``): a glob pattern or
-    a list of paths, combined by their coordinates (``combine="by_coords"``) or
-    concatenated along ``concat_dim`` in the order given (``combine="nested"``).
-    ``preprocess`` is applied to each dataset first; ``parallel`` and the dask options are
-    accepted with no effect. ``limits`` holds each file to read limits, as in
-    ``open_dataset``."""
+    """Open several files as one dataset, as the ``open_mfdataset`` of xarray does.
+
+    The files are a glob pattern or a list of paths.
+    They are combined by their coordinates (``combine="by_coords"``), or concatenated along
+    ``concat_dim`` in the order given (``combine="nested"``).
+    ``preprocess`` is applied to each dataset first.
+    ``parallel`` and the dask options are accepted and have no effect.
+    ``limits`` holds each file to read limits, as in ``open_dataset``."""
     _check(engine, {k: v for k, v in kwargs.items() if k not in ("data_vars", "coords", "compat")})
     if combine not in ("by_coords", "nested"):
         raise ValueError(f"combine must be 'by_coords' or 'nested', not {combine!r}")
@@ -148,9 +157,11 @@ def open_mfdataset(
 
 
 def append_netcdf(ds: Dataset, path: Any, **kwargs: Any) -> None:
-    """``to_netcdf(mode="a")``: the file's variables, with ``ds``'s added or replaced (and
-    its attributes updated), written to a temporary file next to it, then moved over it, so
-    a failed write leaves the file as it was."""
+    """Write ``ds`` into an existing file, as ``to_netcdf(mode="a")``.
+
+    The variables of the file, with those of ``ds`` added or replaced and the attributes
+    updated, are written to a temporary file next to it, which is then moved over it.
+    A failed write therefore leaves the file as it was."""
     path = Path(path)
     if not path.exists():
         ds.to_netcdf(path, **kwargs)

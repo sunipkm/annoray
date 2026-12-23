@@ -1,89 +1,100 @@
-//! How variables are stored on disk, kept alongside them so files round-trip (xarray's
-//! `.encoding`).
+//! The on-disk storage of variables, kept alongside them so that files round-trip, as xarray's
+//! `.encoding`.
 
 use annoray_hdf5::Compression;
 
 use crate::{AttrValue, DType, Name};
 
-/// Storage details of one variable. Filled in when a file is decoded and consulted when it is
-/// written; everything is optional, and writers pick sensible defaults for what is unset.
+/// The storage details of one variable.
+/// They are filled in when a file is decoded and consulted when it is written.
+/// Every field is optional, and writers choose suitable defaults for the fields that are unset.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Encoding {
-    /// Element type on disk, when it differs from the in-memory type (packed integers,
-    /// encoded times, booleans, strings as char arrays).
+    /// The element type on disk, when it differs from the in-memory type, as for packed integers,
+    /// encoded times, booleans, and strings stored as character arrays.
     pub dtype: Option<DType>,
     /// `_FillValue`, in the on-disk type.
     pub fill_value: Option<AttrValue>,
     /// `missing_value`, in the on-disk type.
     pub missing_value: Option<AttrValue>,
-    /// `scale_factor` for packed data.
+    /// The `scale_factor` of packed data.
     pub scale_factor: Option<AttrValue>,
-    /// `add_offset` for packed data.
+    /// The `add_offset` of packed data.
     pub add_offset: Option<AttrValue>,
-    /// Signed integers on disk hold unsigned values (`_Unsigned = "true"`).
+    /// Whether signed integers on disk hold unsigned values (`_Unsigned = "true"`).
     pub unsigned: bool,
-    /// The `units` string of encoded times (`days since 2000-01-01`).
+    /// The `units` string of encoded times, such as `days since 2000-01-01`.
     pub time_units: Option<String>,
     /// The `calendar` of encoded times.
     pub calendar: Option<String>,
-    /// For strings stored as char arrays: the name of the string-length dimension.
+    /// The name of the string-length dimension, for strings stored as character arrays.
     pub char_dim: Option<Name>,
-    /// Chunk shape (netCDF-4 / HDF5).
+    /// The chunk shape, for netCDF-4 and HDF5.
     pub chunks: Option<Vec<usize>>,
-    /// Deflate (zlib) level, 1–9 (netCDF-4 / HDF5).
+    /// The deflate (zlib) level, 1–9, for netCDF-4 and HDF5.
     pub deflate: Option<u8>,
-    /// Byte-shuffle filter (netCDF-4 / HDF5).
+    /// Whether the byte-shuffle filter is applied, for netCDF-4 and HDF5.
     pub shuffle: bool,
-    /// A compression codec other than deflate (netCDF-4 / HDF5 filter plugins).
+    /// A compression codec other than deflate, as netCDF-4 and HDF5 filter plugins.
     pub compression: Option<Compression>,
-    /// Fletcher-32 checksums on chunks (netCDF-4 / HDF5; forces chunking).
+    /// Whether chunks carry Fletcher-32 checksums, for netCDF-4 and HDF5; checksums require
+    /// chunking.
     pub fletcher32: bool,
-    /// Store numbers big-endian (netCDF-4 / HDF5; netCDF-3 is big-endian anyway).
+    /// Whether numbers are stored big-endian, for netCDF-4 and HDF5; netCDF-3 is always big-endian.
     pub big_endian: bool,
-    /// Store contiguously, unchunked (netCDF-4 / HDF5). Gives way to a chunk shape, filters
-    /// or an unlimited dimension (it is often only how a file being rewritten was stored).
+    /// Whether the variable is stored contiguously, without chunks, for netCDF-4 and HDF5.
+    /// A chunk shape, filters or an unlimited dimension take precedence, because this flag often
+    /// only records how a file being rewritten was stored.
     pub contiguous: bool,
-    /// Write no `_FillValue` (xarray's `_FillValue: None`); otherwise floats get NaN.
+    /// Whether `_FillValue` is omitted, as xarray's `_FillValue: None`; otherwise floats receive
+    /// NaN.
     pub no_fill_value: bool,
-    /// netCDF-C's lossy quantization of floats before compression ([`crate::cf::Quantize`]).
+    /// The lossy quantization of floats before compression, as netCDF-C performs it
+    /// ([`crate::cf::Quantize`]).
     pub quantize: Option<crate::cf::Quantize>,
-    /// netCDF4-python's `least_significant_digit` rounding of floats.
+    /// The rounding of floats by netCDF4-python's `least_significant_digit`.
     pub least_significant_digit: Option<i32>,
-    /// Floats stored as IEEE half precision (`float16`). Read as `f32` (exactly); written back
-    /// rounded to nearest, ties to even. HDF5 only: netCDF-C cannot read such variables.
+    /// Whether floats are stored as IEEE half precision (`float16`).
+    /// They are read as `f32`, exactly, and written back rounded to nearest, ties to even.
+    /// The flag applies to HDF5 only, because netCDF-C cannot read such variables.
     pub float16: bool,
-    /// For the values of a CF contiguous ragged array read from a netCDF-4/HDF5 variable-length
-    /// variable: its count variable. Writing the dataset to netCDF-4 rebuilds the
-    /// variable-length variable from the two (both must be written).
+    /// The count variable, for the values of a CF contiguous ragged array read from a netCDF-4 or
+    /// HDF5 variable-length variable.
+    /// Writing the dataset to netCDF-4 rebuilds the variable-length variable from the two, which
+    /// must both be written.
     pub ragged: Option<Name>,
-    /// For a field of a compound (record) variable read from netCDF-4/HDF5: the variable,
-    /// member and record type. Writing the dataset to netCDF-4 packs the fields back into one
-    /// compound variable when all of them are written.
+    /// The variable, member and record type, for a field of a compound (record) variable read from
+    /// netCDF-4 or HDF5.
+    /// Writing the dataset to netCDF-4 packs the fields back into one compound variable when all of
+    /// them are written.
     pub compound: Option<crate::io::CompoundField>,
-    /// An enumeration type (netCDF-4/HDF5): names for the values of an integer variable.
-    /// Writing to netCDF-4 defines the type and stores the variable as that type (its base
-    /// type the on-disk `dtype`).
+    /// An enumeration type, for netCDF-4 and HDF5: names for the values of an integer variable.
+    /// Writing to netCDF-4 defines the type and stores the variable as that type, with the on-disk
+    /// `dtype` as its base type.
     pub enumeration: Option<crate::io::EnumType>,
-    /// CF attributes naming other variables (`bounds`, `grid_mapping`, `cell_measures`, …:
-    /// [`CF_RELATED`](crate::cf::CF_RELATED)) that `decode_coords_all` took off the variable
-    /// when it made those variables coordinates: `(attribute, value)`. Writing puts them back.
+    /// The CF attributes that name other variables, such as `bounds`, `grid_mapping` and
+    /// `cell_measures` ([`CF_RELATED`](crate::cf::CF_RELATED)), as `(attribute, value)` pairs.
+    /// `decode_coords_all` removes them from the variable when it makes those variables
+    /// coordinates, and writing puts them back.
     pub cf_related: Vec<(String, String)>,
-    /// For a level of a stacked dimension (`stack`): that dimension and the level's
-    /// position, which `unstack` reads back.
+    /// The stacked dimension and the position of the level in it, for a level of a dimension
+    /// created by `stack`; `unstack` reads them back.
     pub level_of: Option<(Name, usize)>,
 }
 
-/// Compression for every variable of a netCDF-4 / HDF5 file whose own [`Encoding`] sets
-/// none (no `deflate`, no `compression`), given when writing
-/// ([`WriteOptions::compress`](crate::io::WriteOptions::compress)) instead of in each
-/// variable's encoding. Neither the dataset nor its values are changed or copied.
+/// The compression of every variable of a netCDF-4 or HDF5 file whose own [`Encoding`] sets none,
+/// with neither `deflate` nor `compression`.
+/// It is given when writing ([`WriteOptions::compress`](crate::io::WriteOptions::compress)) instead
+/// of in the encoding of each variable.
+/// Neither the dataset nor its values are changed or copied.
 ///
-/// Variables with fewer than [`min_elements`](Self::min_elements) values (scalars and small
-/// coordinates, where filters cost more than they save), strings and variable-length
-/// variables, which netCDF-C cannot filter, are written as they are. Chunk shapes come from each
-/// variable's encoding, or netCDF-C's defaults. netCDF-3 files have no compression: the
-/// option is ignored for them.
+/// Variables with fewer than [`min_elements`](Self::min_elements) values, such as scalars and small
+/// coordinates, where filters cost more than they save, are written as they are.
+/// Strings and variable-length variables, which netCDF-C cannot filter, are also written as they
+/// are.
+/// Chunk shapes come from the encoding of each variable, or from the defaults of netCDF-C.
+/// NetCDF-3 files have no compression, so the option is ignored for them.
 ///
 /// ```
 /// use annoray::Compress;
@@ -95,14 +106,14 @@ pub struct Encoding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Compress {
-    /// Deflate (zlib) level, 1–9; `None` when [`codec`](Self::codec) is set.
+    /// The deflate (zlib) level, 1–9, or `None` when [`codec`](Self::codec) is set.
     pub deflate: Option<u8>,
-    /// A codec other than deflate (filter plugins: Zstandard, LZ4, Blosc).
+    /// A codec other than deflate, from the filter plugins: Zstandard, LZ4 or Blosc.
     pub codec: Option<Compression>,
-    /// The byte-shuffle filter before compressing (on by default).
+    /// Whether the byte-shuffle filter is applied before compression; enabled by default.
     pub shuffle: bool,
-    /// The fewest values a variable needs to be compressed (default
-    /// [`DEFAULT_MIN_ELEMENTS`](Self::DEFAULT_MIN_ELEMENTS)).
+    /// The smallest number of values for which a variable is compressed, by default
+    /// [`DEFAULT_MIN_ELEMENTS`](Self::DEFAULT_MIN_ELEMENTS).
     pub min_elements: usize,
 }
 
@@ -110,7 +121,7 @@ impl Compress {
     /// The default [`min_elements`](Self::min_elements).
     pub const DEFAULT_MIN_ELEMENTS: usize = 256;
 
-    /// Deflate at `level` (1–9; clamped), with shuffle.
+    /// Return deflate compression at `level`, clamped to 1–9, with shuffle.
     #[must_use]
     pub const fn deflate(level: u8) -> Self {
         Self {
@@ -127,7 +138,7 @@ impl Compress {
         }
     }
 
-    /// Compress with `codec`, with shuffle.
+    /// Return compression with `codec`, with shuffle.
     #[must_use]
     pub const fn codec(codec: Compression) -> Self {
         Self {
@@ -138,7 +149,7 @@ impl Compress {
         }
     }
 
-    /// With or without the shuffle filter.
+    /// Enable or disables the shuffle filter.
     #[must_use]
     pub const fn shuffle(mut self, shuffle: bool) -> Self {
         self.shuffle = shuffle;
@@ -153,10 +164,10 @@ impl Compress {
     }
 }
 
-/// Storage details of a whole dataset.
+/// The storage details of a whole dataset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DatasetEncoding {
-    /// Dimensions stored as unlimited (record) dimensions.
+    /// The dimensions stored as unlimited (record) dimensions.
     pub unlimited_dims: Vec<Name>,
 }

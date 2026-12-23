@@ -1,13 +1,15 @@
-//! HDF5's szip filter (4), decoded as libaec decodes it: Adaptive Entropy Coding (CCSDS
-//! 121.0-B) behind the szip library's interface. A chunk is its decoded size (`u32`,
-//! little-endian) followed by the coded stream. The filter's parameters: the szip options
-//! mask, pixels per block, bits per pixel and pixels per scanline.
+//! The SZIP filter of HDF5 (4), decoded as libaec decodes it: Adaptive Entropy Coding (CCSDS
+//! 121.0-B) behind the interface of the szip library.
+//! A chunk is its decoded size (`u32`, little-endian) followed by the coded stream.
+//! The parameters of the filter are the szip options mask, the pixels per block, the bits per pixel
+//! and the pixels per scanline.
 //!
-//! The stream is a sequence of coded data sets (CDS), one per block of samples; a reference
-//! sample interval (RSI) groups `ceil(pixels per scanline / pixels per block)` blocks. With
-//! the nearest-neighbour option, the first sample of each RSI is a reference and the others
-//! are mapped prediction differences. Pixels of 32 or 64 bits are coded as bytes, the bytes
-//! of each position in a pixel together; scanlines that do not fill whole blocks are padded.
+//! The stream is a sequence of coded data sets (CDS), one per block of samples.
+//! A reference sample interval (RSI) groups `ceil(pixels per scanline / pixels per block)` blocks.
+//! With the nearest-neighbour option, the first sample of each RSI is a reference, and the other
+//! samples are mapped prediction differences.
+//! Pixels of 32 or 64 bits are coded as bytes, with the bytes of each position in a pixel together.
+//! Scanlines that do not fill whole blocks are padded.
 
 use crate::Error;
 
@@ -15,26 +17,27 @@ use super::corrupt;
 
 const CODEC: &str = "szip";
 
-/// The szip options-mask bits libaec honours (`szlib.h`).
+/// The bits of the szip options mask that libaec honours (`szlib.h`).
 const MSB: u32 = 16;
 const NN: u32 = 32;
 
-/// A zero-block count of 5 stands for "to the end of the segment" (Remainder Of Segment).
+/// The zero-block count that stands for the remainder of the segment (ROS).
 const ROS: u32 = 5;
 
-/// The second-extension option codes pairs `(a, b)` as `(a + b)(a + b + 1) / 2 + b`, for
-/// `a + b` up to 12: entries up to this index.
+/// The number of entries of the second-extension table.
+/// The second-extension option codes a pair `(a, b)` as `(a + b)(a + b + 1) / 2 + b`, for `a + b`
+/// up to 12.
 const SE_TABLE_SIZE: u32 = 90;
 
 fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// Bits, most significant first, through a 64-bit window.
+/// A reader of bits, most significant first, through a 64-bit window.
 struct Bits<'a> {
     data: &'a [u8],
     next: usize,
-    /// Valid bits at the top of `acc`.
+    /// The number of valid bits at the top of `acc`.
     acc: u64,
     n: u32,
 }
@@ -60,7 +63,7 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// `k` bits (at most 32) as a number.
+    /// Read `k` bits, at most 32, as a number.
     fn get(&mut self, k: u32) -> Result<u32, Error> {
         if k == 0 {
             return Ok(0);
@@ -77,7 +80,7 @@ impl<'a> Bits<'a> {
         u32::try_from(v).map_err(|_| err())
     }
 
-    /// A fundamental sequence: the number of zeros before the next one.
+    /// Read a fundamental sequence: the number of zeros before the next one bit.
     fn fs(&mut self) -> Result<u32, Error> {
         let mut count: u32 = 0;
         loop {
@@ -102,8 +105,9 @@ impl<'a> Bits<'a> {
     }
 }
 
-/// The second-extension table: for each code `m`, the pair's sum and the code of its first
-/// pair (`(sum, first)`), as libaec builds it.
+/// The second-extension table, as libaec builds it.
+/// For each code `m`, the entry holds the sum of the pair and the code of the first pair with that
+/// sum, as `(sum, first)`.
 fn se_table() -> Vec<(u32, u32)> {
     let mut t = Vec::with_capacity(91);
     let mut k: u32 = 0;
@@ -117,9 +121,10 @@ fn se_table() -> Vec<(u32, u32)> {
     t
 }
 
-/// Decode `samples` samples of `bps` bits (at most 32) from an AEC stream; blocks of
-/// `block` samples, `rsi` blocks per reference sample interval, `pp`: the samples are
-/// prediction-coded. Each RSI is undone as it completes.
+/// Decode `samples` samples of `bps` bits (at most 32) from an AEC stream.
+/// Blocks hold `block` samples, a reference sample interval holds `rsi` blocks, and `pp` states
+/// that the samples are prediction-coded.
+/// Each RSI is undone as soon as it is complete.
 fn aec_decode(
     input: &[u8],
     bps: u32,
@@ -238,8 +243,9 @@ fn aec_decode(
     Ok(out)
 }
 
-/// Undo the unit-delay predictor and its mapping on one RSI (unsigned samples, libaec's
-/// `FLUSH` with `xmin == 0`): the first sample is the reference.
+/// Undo the unit-delay predictor and its mapping on one RSI of unsigned samples, as libaec's
+/// `FLUSH` does with `xmin == 0`.
+/// The first sample is the reference.
 fn undo_prediction(rsi: &mut [u32], xmax: u32) {
     let Some((first, rest)) = rsi.split_first_mut() else {
         return;
@@ -260,8 +266,9 @@ fn undo_prediction(rsi: &mut [u32], xmax: u32) {
     }
 }
 
-/// Decode an szip chunk into at most `limit` bytes. `cd`: options mask, pixels per block,
-/// bits per pixel, pixels per scanline (`H5Z_SZIP_PARM_*`).
+/// Decode an SZIP chunk into at most `limit` bytes.
+/// The client values `cd` are the options mask, the pixels per block, the bits per pixel and the
+/// pixels per scanline (`H5Z_SZIP_PARM_*`).
 pub(crate) fn decompress(data: &[u8], cd: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let param = |i: usize| cd.get(i).copied().ok_or_else(err);
     let (mask, ppb, bpp, ppsl) = (param(0)?, param(1)?, param(2)?, param(3)?);

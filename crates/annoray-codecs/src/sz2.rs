@@ -1,21 +1,23 @@
-//! SZ 2 (2.1, as the HDF5 SZ filter bundled with hdf5plugin writes it) decoding of `float`
-//! and `double` data, bit for bit as the reference decodes.
+//! Decoding of SZ 2 (version 2.1, as the HDF5 SZ filter bundled with hdf5plugin writes it) for
+//! `float` and `double` data, bit for bit as the reference implementation decodes.
 //!
-//! A buffer (usually Zstandard- or zlib-compressed as a whole) starts with the version, a
-//! flags byte, the compressor's parameters and the value count. Then one of:
+//! A buffer, usually compressed as a whole with Zstandard or zlib, starts with the version, a flags
+//! byte, the parameters of the compressor and the value count.
+//! One of the following then follows:
 //!
-//! - the values themselves (stored losslessly when that was smaller), or one value for all;
-//! - blocked prediction (2-D to 4-D data): per block, a first-order Lorenzo predictor or a
+//! - The values themselves, stored losslessly when that was smaller, or one value for all.
+//! - Blocked prediction, for 2-D to 4-D data: per block, a first-order Lorenzo predictor or a
 //!   linear regression whose coefficients are themselves predicted and quantized, then
-//!   Huffman-coded quantization indexes and the values that could not be predicted;
-//! - 1-D Lorenzo prediction, the unpredictable values packed by their leading bytes shared
-//!   with the previous one, significant bytes and residual bits;
-//! - point-wise relative bounds (the "accelerated" logarithmic scheme of the MSST'19 paper):
-//!   multiplicative prediction, quantization by a table of powers, signs restored at the end.
+//!   Huffman-coded quantization indexes and the values that could not be predicted.
+//! - 1-D Lorenzo prediction, with the unpredictable values packed as the leading bytes shared with
+//!   the previous value, the significant bytes and the residual bits.
+//! - Point-wise relative error bounds, in the accelerated logarithmic scheme of the MSST'19 paper:
+//!   multiplicative prediction, quantization by a table of powers, and signs restored at the end.
 //!
-//! Not supported: the non-regression 2-D/3-D Lorenzo path, point-wise relative bounds without
-//! acceleration, and time-based compression. Multiply-adds are fused where the plugin's build
-//! fuses them (see [`crate::sz3`]); the power table uses the platform's `pow`.
+//! The non-regression 2-D and 3-D Lorenzo path, point-wise relative bounds without acceleration,
+//! and time-based compression are not supported.
+//! Multiply-adds are fused where the build of the plugin fuses them (see [`crate::sz3`]), and the
+//! power table uses the `pow` of the platform.
 
 use crate::Error;
 use crate::bits::{BitReader, corrupt};
@@ -29,9 +31,10 @@ fn err() -> Error {
 
 /// The value types, as SZ 2 serializes them.
 pub trait SzReal: Real {
-    /// Bytes of the compressor's parameters in the header (28 for `float`, 36 for `double`).
+    /// The number of bytes of the parameters of the compressor in the header (28 for `float`, 36
+    /// for `double`).
     const META: usize;
-    /// From big-endian bytes.
+    /// Read a value from big-endian bytes.
     fn from_be(bytes: &[u8]) -> Option<Self>;
     /// The value with its sign bit set.
     fn negative(self) -> Self;
@@ -57,7 +60,7 @@ impl SzReal for f64 {
     }
 }
 
-/// Fields of a buffer, read in order.
+/// The fields of a buffer, read in order.
 struct Rd<'a> {
     b: &'a [u8],
     at: usize,
@@ -111,7 +114,7 @@ impl<'a> Rd<'a> {
         ))
     }
 
-    /// `n` native-endian values (after checking the buffer holds them).
+    /// Read `n` native-endian values, after checking that the buffer holds them.
     fn ne_reals<T: SzReal>(&mut self, n: usize) -> Result<Vec<T>, Error> {
         let b = self.bytes(n.checked_mul(T::SIZE).ok_or_else(err)?)?;
         b.chunks_exact(T::SIZE)
@@ -119,7 +122,7 @@ impl<'a> Rd<'a> {
             .collect()
     }
 
-    /// A Huffman tree as SZ 2 stores it: the node count, another word, the tree.
+    /// Read a Huffman tree as SZ 2 stores it: the node count, another word, and the tree.
     fn tree(&mut self) -> Result<Huffman, Error> {
         let count = usize::try_from(self.be_u32()?).map_err(|_| err())?;
         self.bytes(4)?;
@@ -131,7 +134,7 @@ impl<'a> Rd<'a> {
     }
 }
 
-/// What the decoders need of the header and the flat bytes after it.
+/// The parts of the header and of the flat bytes after it that the decoders require.
 struct Tdps<'a> {
     pw_rel: bool,
     accelerate: bool,
@@ -149,8 +152,8 @@ struct Tdps<'a> {
     min_log: f64,
 }
 
-/// Unpredictable values: leading bytes shared with the previous one, the significant bytes,
-/// the residual bits of a last byte.
+/// The unpredictable values: the leading bytes shared with the previous value, the significant
+/// bytes, and the residual bits of a last byte.
 struct Exact<'a> {
     lead: Vec<u8>,
     next_lead: usize,
@@ -212,7 +215,7 @@ impl<'a> Exact<'a> {
     }
 }
 
-/// The quantization indexes of the values (the type array: its tree, then the code).
+/// The quantization indexes of the values, from the type array (its tree, then the code).
 fn types(type_array: &[u8], n: usize) -> Result<Vec<i32>, Error> {
     let mut rd = Rd {
         b: type_array,
@@ -235,7 +238,8 @@ fn set<T>(v: &mut [T], i: usize, x: T) -> Result<(), Error> {
     Ok(())
 }
 
-/// 1-D data, absolute bounds: each value its predecessor plus a multiple of twice the bound.
+/// Decode 1-D data with absolute error bounds, where each value is its predecessor plus a multiple
+/// of twice the bound.
 fn one_d<T: SzReal>(t: &Tdps<'_>, n: usize) -> Result<Vec<T>, Error> {
     let radius = i32::try_from(t.intervals.checked_div(2).unwrap_or(0)).map_err(|_| err())?;
     let interval = T::from_f64(t.real_precision * 2.0);
@@ -258,8 +262,9 @@ fn one_d<T: SzReal>(t: &Tdps<'_>, n: usize) -> Result<Vec<T>, Error> {
     Ok(out)
 }
 
-/// The accelerated point-wise relative scheme (MSST'19), 1 to 3 dimensions (`dims`, slowest
-/// first): multiplicative Lorenzo predictions, scaled by a table of powers of the bound.
+/// Decode the accelerated point-wise relative scheme (MSST'19) for 1 to 3 dimensions (`dims`,
+/// slowest first).
+/// The scheme uses multiplicative Lorenzo predictions, scaled by a table of powers of the bound.
 fn msst19<T: SzReal>(t: &Tdps<'_>, dims: &[usize]) -> Result<Vec<T>, Error> {
     let n = dims
         .iter()
@@ -419,7 +424,7 @@ fn msst19<T: SzReal>(t: &Tdps<'_>, dims: &[usize]) -> Result<Vec<T>, Error> {
     Ok(d)
 }
 
-/// A Huffman tree stored with its size: the size, the node count, the tree.
+/// Read a Huffman tree stored with its size: the size, the node count, and the tree.
 fn sized_tree(rd: &mut Rd<'_>) -> Result<Huffman, Error> {
     let size = usize::try_from(rd.be_u32()?).map_err(|_| err())?;
     let count = usize::try_from(rd.be_u32()?).map_err(|_| err())?;
@@ -430,8 +435,8 @@ fn sized_tree(rd: &mut Rd<'_>) -> Result<Huffman, Error> {
     Ok(tree)
 }
 
-/// SZ 2's block partition of `len`: as many blocks as fit whole (at least one), the first
-/// `len % blocks` of them one longer.
+/// The block partition of `len` in SZ 2: as many blocks as fit whole (at least one), of which the
+/// first `len % blocks` are one longer.
 fn blocks(len: usize, size: usize) -> Vec<(usize, usize)> {
     let num = if len <= size {
         1
@@ -456,8 +461,8 @@ fn blocks(len: usize, size: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Blocked Lorenzo/regression prediction (2-D, or 3-D with 4-D data's leading dimensions
-/// merged): `dims` slowest first.
+/// Decode blocked Lorenzo or regression prediction, in 2-D, or in 3-D with the leading dimensions
+/// of 4-D data merged; `dims` is slowest first.
 fn blocked<T: SzReal>(ra: &[u8], dims: &[usize], wide: bool) -> Result<Vec<T>, Error> {
     let nd = dims.len();
     if nd != 2 && nd != 3 {
@@ -659,12 +664,12 @@ fn blocked<T: SzReal>(ra: &[u8], dims: &[usize], wide: bool) -> Result<Vec<T>, E
     Ok(out)
 }
 
-/// Decode an SZ 2 buffer of `T`s with extents `dims` (slowest first) into native-endian
+/// Decode an SZ 2 buffer of `T` values with extents `dims` (slowest first) into native-endian
 /// bytes, at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed buffers; [`Error::Unsupported`] for the features listed
-/// in the module documentation.
+/// [`Error::Corrupt`] for malformed buffers, and [`Error::Unsupported`] for the features that the
+/// module documentation lists.
 pub fn decompress<T: SzReal>(data: &[u8], dims: &[usize], limit: usize) -> Result<Vec<u8>, Error> {
     let n = dims
         .iter()

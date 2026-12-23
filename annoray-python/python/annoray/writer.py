@@ -1,4 +1,4 @@
-"""``annoray.to_netcdf``: write an xarray Dataset with annoray's CF encoder and writers."""
+"""The function ``annoray.to_netcdf``, which writes an xarray Dataset with annoray."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ _ENCODING_KEYS = {
 
 
 def _values(var: xr.Variable) -> dict[str, Any]:
-    """A variable's (decoded) values in a form the Rust side takes without copying twice."""
+    """Return the decoded values of a variable in a form that Rust takes without a second copy."""
     data = np.asarray(var.values)
     kind = data.dtype.kind
     if kind == "M":
@@ -121,14 +121,16 @@ def to_netcdf(
     unlimited_dims: Iterable[Hashable] | None = None,
     compress: bool | int | Mapping[str, Any] | None = None,
 ) -> None:
-    """Write ``ds`` to ``path`` as netCDF-4 (default) or netCDF-3.
+    """Write ``ds`` to ``path`` as netCDF-4 (the default) or netCDF-3.
 
-    Values are CF-encoded (times, packing, fill values) by annoray, not by xarray; the
-    file is written by pure-Rust writers with the GIL released. Encodings follow xarray's
-    (netCDF4-python) names, taken from each variable's ``.encoding`` and ``encoding``; codecs
-    annoray can write: zlib (deflate), zstd, lz4 and blosc_{lz4, lz4hc, zlib, zstd}.
-    ``compress`` compresses every variable without compression of its own, as for
-    ``annoray.Dataset.to_netcdf``.
+    Values are CF-encoded (times, packing, fill values) by annoray, not by xarray.
+    The file is written by pure-Rust writers with the GIL released.
+    Encodings use the names of xarray, which are those of netCDF4-python, and are taken from
+    the ``.encoding`` of each variable and from the ``encoding`` argument.
+    The codecs that annoray writes are zlib (deflate), zstd, lz4, and blosc with lz4, lz4hc,
+    zlib or zstd.
+    ``compress`` compresses every variable that has no compression of its own, as
+    ``annoray.Dataset.to_netcdf`` does.
     """
     encoding = encoding or {}
     for name, given in encoding.items():

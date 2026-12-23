@@ -1,4 +1,4 @@
-"""Small multiples: one subplot per value of a ``row`` and/or ``col`` dimension."""
+"""Small multiples: one subplot per value of a ``row`` dimension, a ``col`` dimension, or both."""
 
 from __future__ import annotations
 
@@ -21,12 +21,13 @@ _CMAP_ARGS = ("vmin", "vmax", "cmap", "center", "robust", "extend", "levels", "n
 
 
 class FacetGrid:
-    """A grid of axes with one subplot per value of ``row`` and/or ``col``, sharing axes
-    and colour scale (as ``xarray.plot.FacetGrid``).
+    """A grid of axes with one subplot per value of ``row``, ``col``, or both.
 
-    Attributes: ``fig`` (also ``figure``), ``axs`` (also ``axes``; a 2-D array),
-    ``name_dicts`` (per subplot, ``{dim: value}``, ``None`` for unused cells),
-    ``row_names``/``col_names``, ``cbar``, ``figlegend``.
+    The subplots share axes and colour scale, as in ``xarray.plot.FacetGrid``.
+
+    The attributes are ``fig`` (also ``figure``), ``axs`` (also ``axes``, a 2-D array),
+    ``name_dicts`` (``{dim: value}`` per subplot, and ``None`` for unused cells),
+    ``row_names``, ``col_names``, ``cbar`` and ``figlegend``.
     """
 
     def __init__(
@@ -153,8 +154,9 @@ class FacetGrid:
     def map_dataarray(
         self, func: Callable[..., Any], x: str | None = None, y: str | None = None, **kwargs: Any
     ) -> FacetGrid:
-        """Apply a 2-D plotting function (``pcolormesh``, ``contourf``, …) to each facet,
-        with one colour scale for all of them and one colorbar."""
+        """Apply a 2-D plotting function (``pcolormesh``, ``contourf`` and others) to each facet.
+
+        All facets share one colour scale and one colorbar."""
         name = getattr(func, "__name__", "")
         cbar_kwargs = dict(kwargs.pop("cbar_kwargs", None) or {})
         kwargs.pop("cbar_ax", None)
@@ -218,7 +220,7 @@ class FacetGrid:
         add_legend: bool = True,
         **kwargs: Any,
     ) -> FacetGrid:
-        """Apply :func:`~annoray.plot.line` (or ``step``) to each facet, with one legend."""
+        """Apply :func:`~annoray.plot.line` or ``step`` to each facet, with one legend."""
         from annoray.plot._dataarray import _line_data
 
         handles = None
@@ -280,8 +282,9 @@ class FacetGrid:
         return self
 
     def map_dataset(self, func: Callable[..., Any], **kwargs: Any) -> FacetGrid:
-        """Apply a Dataset plot (``scatter``, ``quiver``, ``streamplot``) to each facet with a
-        shared ``hue`` colour scale."""
+        """Apply a Dataset plot (``scatter``, ``quiver``, ``streamplot``) to each facet.
+
+        All facets share the colour scale of ``hue``."""
         hue = kwargs.get("hue")
         name = getattr(func, "__name__", "")
         add_guide = kwargs.pop("add_guide", None)
@@ -339,8 +342,9 @@ class FacetGrid:
         return self
 
     def map(self, func: Callable[..., Any], *args: str, **kwargs: Any) -> FacetGrid:
-        """Call ``func(*values, **kwargs)`` with the current axes set to each facet, where
-        ``values`` are the named variables/coordinates of that facet's subset."""
+        """Call ``func(*values, **kwargs)`` with the current axes set to each facet.
+
+        ``values`` are the named variables and coordinates of the subset of that facet."""
         plt = u.import_pyplot()
         for ax, sub in self._cells():
             plt.sca(ax)
@@ -368,7 +372,7 @@ class FacetGrid:
         self._finalized = True
 
     def set_axis_labels(self, x_var: str | None = None, y_var: str | None = None) -> None:
-        """Label the outer axes from the coordinates' metadata (or with the given text)."""
+        """Label the outer axes from the metadata of the coordinates, or with the given text."""
         for var, axes, setter in (
             (x_var, self._bottom_axes, "set_xlabel"),
             (y_var, self._left_axes, "set_ylabel"),
@@ -383,14 +387,14 @@ class FacetGrid:
                 getattr(ax, setter)(text)
 
     def set_xlabels(self, label: str | None = None, **kwargs: Any) -> None:
-        """Label the bottom x axes (default: from the x coordinate)."""
+        """Label the bottom x axes, by default from the x coordinate."""
         if label is None and self._x_var is not None:
             label = u.label(u.coord(self.data, self._x_var))
         for ax in self._bottom_axes:
             ax.set_xlabel(label or "", **kwargs)
 
     def set_ylabels(self, label: str | None = None, **kwargs: Any) -> None:
-        """Label the left y axes (default: from the y coordinate)."""
+        """Label the left y axes, by default from the y coordinate."""
         if label is None and self._y_var is not None:
             label = u.label(u.coord(self.data, self._y_var))
         for ax in self._left_axes:
@@ -403,8 +407,10 @@ class FacetGrid:
         size: float | None = None,
         **kwargs: Any,
     ) -> None:
-        """Title each facet with its ``row``/``col`` value; with both, column values head the
-        top row and row values annotate the right column."""
+        """Title each facet with its ``row`` or ``col`` value.
+
+        With both, the column values head the top row, and the row values annotate the right
+        column."""
         plt = u.import_pyplot()
         if size is None:
             size = plt.rcParams["axes.labelsize"]
@@ -435,7 +441,7 @@ class FacetGrid:
             )
 
     def set_ticks(self, max_xticks: int = 4, max_yticks: int = 4, fontsize: Any = None) -> None:
-        """At most ``max_xticks``/``max_yticks`` ticks per facet."""
+        """Limit each facet to at most ``max_xticks`` and ``max_yticks`` ticks."""
         from matplotlib.ticker import MaxNLocator
 
         for ax in self.axs.flat:
@@ -446,7 +452,7 @@ class FacetGrid:
                     t.set_fontsize(fontsize)
 
     def add_colorbar(self, **kwargs: Any) -> None:
-        """One colorbar for all facets, from the last mappable."""
+        """Add one colorbar for all facets, from the last mappable."""
         kwargs = dict(kwargs)
         if self._cmap_extend is not None:
             kwargs.setdefault("extend", self._cmap_extend)
@@ -458,7 +464,7 @@ class FacetGrid:
         self.cbar = self.fig.colorbar(self._mappables[-1], ax=list(self.axs.flat), **kwargs)
 
     def add_legend(self, **kwargs: Any) -> None:
-        """One figure legend, to the right of the facets."""
+        """Add one figure legend, to the right of the facets."""
         kwargs.setdefault("loc", "center right")
         self.figlegend = self.fig.legend(**kwargs)
         self.fig.subplots_adjust(right=0.85)

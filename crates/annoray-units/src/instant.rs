@@ -1,13 +1,16 @@
-//! Instants on the UTC time line and signed durations, each a 64-bit count of nanoseconds:
-//! the memory layout of numpy's `datetime64[ns]` and `timedelta64[ns]`.
+//! Instants on the UTC time line and signed durations, each a 64-bit count of nanoseconds,
+//! the memory layout of NumPy's `datetime64[ns]` and `timedelta64[ns]`.
 //!
-//! [`Instant`] counts nanoseconds since 1970-01-01T00:00:00Z, so its range is
-//! 1677-09-21T00:12:43.145224193Z to 2262-04-11T23:47:16.854775807Z, as numpy's. Dates outside
-//! that range are [`CfDate`]s in the `proleptic_gregorian` calendar. [`Duration`] spans about
-//! ±292 years. In both, `i64::MIN` is the missing value ("not a time", `NaT`).
+//! An [`Instant`] counts nanoseconds since 1970-01-01T00:00:00Z.
+//! Its range is 1677-09-21T00:12:43.145224193Z to 2262-04-11T23:47:16.854775807Z, as in
+//! NumPy.
+//! Dates outside that range are [`CfDate`] values in the `proleptic_gregorian` calendar.
+//! A [`Duration`] spans about ±292 years.
+//! In both types, `i64::MIN` is the missing value ("not a time", `NaT`).
 //!
-//! Both types are `#[repr(transparent)]` over `i64`; that layout is part of their contract,
-//! so slices of them may be reinterpreted as slices of `i64` (and handed to numpy) in place.
+//! Both types are `#[repr(transparent)]` over `i64`, and that layout is part of their contract.
+//! Slices of them may therefore be reinterpreted in place as slices of `i64`, and handed to
+//! NumPy.
 
 use std::fmt;
 use std::str::FromStr;
@@ -22,51 +25,53 @@ const NS_PER_MIN: i64 = 60 * NS_PER_SEC;
 const NS_PER_HOUR: i64 = 60 * NS_PER_MIN;
 const NS_PER_DAY: i64 = 24 * NS_PER_HOUR;
 
-/// A point on the UTC time line, in nanoseconds since 1970-01-01T00:00:00Z (numpy's
-/// `datetime64[ns]`). [`Instant::NAT`] is the missing value; it orders before every instant.
+/// A point on the UTC time line, in nanoseconds since 1970-01-01T00:00:00Z (NumPy's
+/// `datetime64[ns]`).
+/// The missing value is [`Instant::NAT`], which orders before every instant.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct Instant(i64);
 
-/// A signed span of time in nanoseconds (numpy's `timedelta64[ns]`). [`Duration::NAT`] is the
-/// missing value; it orders before every duration.
+/// A signed span of time in nanoseconds (NumPy's `timedelta64[ns]`).
+/// The missing value is [`Duration::NAT`], which orders before every duration.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct Duration(i64);
 
 impl Instant {
-    /// "Not a time": the missing value (numpy's `NaT`).
+    /// The missing value, "not a time" (NumPy's `NaT`).
     pub const NAT: Self = Self(i64::MIN);
-    /// 1970-01-01T00:00:00Z.
+    /// The Unix epoch, 1970-01-01T00:00:00Z.
     pub const UNIX_EPOCH: Self = Self(0);
     /// The earliest instant, 1677-09-21T00:12:43.145224193Z.
     pub const MIN: Self = Self(i64::MIN + 1);
     /// The latest instant, 2262-04-11T23:47:16.854775807Z.
     pub const MAX: Self = Self(i64::MAX);
 
-    /// The instant `ns` nanoseconds after the Unix epoch; `i64::MIN` gives [`NAT`](Self::NAT).
+    /// Return the instant `ns` nanoseconds after the Unix epoch.
+    /// The value `i64::MIN` gives [`NAT`](Self::NAT).
     #[must_use]
     pub const fn from_unix_nanos(ns: i64) -> Self {
         Self(ns)
     }
 
-    /// Nanoseconds since the Unix epoch (`i64::MIN` for [`NAT`](Self::NAT)).
+    /// Return the nanoseconds since the Unix epoch, or `i64::MIN` for [`NAT`](Self::NAT).
     #[must_use]
     pub const fn unix_nanos(self) -> i64 {
         self.0
     }
 
-    /// Whether this is [`NAT`](Self::NAT).
+    /// Return whether this instant is [`NAT`](Self::NAT).
     #[must_use]
     pub const fn is_nat(self) -> bool {
         self.0 == i64::MIN
     }
 
-    /// Midnight UTC on a proleptic Gregorian date (astronomical year numbering).
+    /// Return midnight UTC on a proleptic Gregorian date, in astronomical year numbering.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`] if the date does not exist; [`UnitError::InstantRange`] if
-    /// it is outside the range of an instant.
+    /// Returns [`UnitError::InvalidDate`] if the date does not exist.
+    /// Returns [`UnitError::InstantRange`] if it is outside the range of an instant.
     pub fn from_ymd(year: i64, month: u8, day: u8) -> Result<Self, UnitError> {
         Self::try_from(CfDate::from_ymd(
             Calendar::ProlepticGregorian,
@@ -76,11 +81,11 @@ impl Instant {
         )?)
     }
 
-    /// A UTC date and time of day on the proleptic Gregorian calendar.
+    /// Return a UTC date and time of day on the proleptic Gregorian calendar.
     ///
     /// # Errors
-    /// As for [`from_ymd`](Self::from_ymd), and [`UnitError::InvalidDate`] for a time of day
-    /// out of range.
+    /// Returns the errors of [`from_ymd`](Self::from_ymd), and [`UnitError::InvalidDate`] for a
+    /// time of day out of range.
     pub fn from_ymd_hms_nano(
         (year, month, day): (i64, u8, u8),
         (hour, minute, second): (u8, u8, u8),
@@ -92,19 +97,20 @@ impl Instant {
         )
     }
 
-    /// The date and time of day in UTC, as a `proleptic_gregorian` [`CfDate`].
+    /// Return the date and time of day in UTC, as a `proleptic_gregorian` [`CfDate`].
     ///
     /// # Errors
-    /// [`UnitError::InstantRange`] for [`NAT`](Self::NAT).
+    /// Returns [`UnitError::InstantRange`] for [`NAT`](Self::NAT).
     pub fn to_utc(self) -> Result<CfDate, UnitError> {
         self.in_calendar(Calendar::ProlepticGregorian)
     }
 
-    /// The date and time of day in UTC shifted by `offset_seconds` (the wall-clock time of a
-    /// place that far ahead of UTC), as a `proleptic_gregorian` [`CfDate`].
+    /// Return the date and time of day in UTC shifted by `offset_seconds`, as a
+    /// `proleptic_gregorian` [`CfDate`].
+    /// The result is the wall-clock time of a place that far ahead of UTC.
     ///
     /// # Errors
-    /// [`UnitError::InstantRange`] for [`NAT`](Self::NAT).
+    /// Returns [`UnitError::InstantRange`] for [`NAT`](Self::NAT).
     pub fn to_local(self, offset_seconds: i32) -> Result<CfDate, UnitError> {
         if self.is_nat() {
             return Err(UnitError::InstantRange("NaT".to_owned()));
@@ -117,12 +123,14 @@ impl Instant {
         )
     }
 
-    /// This instant as a date in `calendar`. Real-world calendars keep the instant (so a
-    /// `julian` date may differ in its fields); idealized calendars (`noleap`, `360_day`, …)
-    /// keep the proleptic Gregorian fields, and fail if the date does not exist in them.
+    /// Return this instant as a date in `calendar`.
+    /// Real-world calendars keep the instant, so a `julian` date may differ in its fields.
+    /// Idealized calendars (`noleap`, `360_day`, …) keep the proleptic Gregorian fields, and
+    /// fail if the date does not exist in them.
     ///
     /// # Errors
-    /// [`UnitError::InvalidDate`]; [`UnitError::InstantRange`] for [`NAT`](Self::NAT).
+    /// Returns [`UnitError::InvalidDate`], or [`UnitError::InstantRange`] for
+    /// [`NAT`](Self::NAT).
     pub fn in_calendar(self, calendar: Calendar) -> Result<CfDate, UnitError> {
         if self.is_nat() {
             return Err(UnitError::InstantRange("NaT".to_owned()));
@@ -139,7 +147,7 @@ impl Instant {
         )
     }
 
-    /// `self + d`, or `None` on overflow or if either is missing.
+    /// Return `self + d`, or `None` on overflow or if either is missing.
     #[must_use]
     pub fn checked_add(self, d: Duration) -> Option<Self> {
         if self.is_nat() || d.is_nat() {
@@ -148,13 +156,13 @@ impl Instant {
         self.0.checked_add(d.0).map(Self).filter(|t| !t.is_nat())
     }
 
-    /// `self - d`, or `None` on overflow or if either is missing.
+    /// Return `self - d`, or `None` on overflow or if either is missing.
     #[must_use]
     pub fn checked_sub(self, d: Duration) -> Option<Self> {
         self.checked_add(d.checked_neg()?)
     }
 
-    /// The time from `earlier` to `self`, or `None` on overflow or if either is missing.
+    /// Return the time from `earlier` to `self`, or `None` on overflow or if either is missing.
     #[must_use]
     pub fn duration_since(self, earlier: Self) -> Option<Duration> {
         if self.is_nat() || earlier.is_nat() {
@@ -170,9 +178,11 @@ impl Instant {
 impl TryFrom<CfDate> for Instant {
     type Error = UnitError;
 
-    /// Real-world calendars convert exactly (the same instant); idealized calendars convert
-    /// field by field and fail for dates the Gregorian calendar lacks (`360_day` Feb 30).
-    /// `NaT` converts to [`Instant::NAT`].
+    /// Convert a date to an instant.
+    /// Real-world calendars convert exactly, to the same instant.
+    /// Idealized calendars convert field by field, and fail for dates that the Gregorian
+    /// calendar lacks, such as 30 February in `360_day`.
+    /// A `NaT` date converts to [`Instant::NAT`].
     fn try_from(d: CfDate) -> Result<Self, UnitError> {
         if d.is_nat() {
             return Ok(Self::NAT);
@@ -197,8 +207,8 @@ impl TryFrom<CfDate> for Instant {
 impl FromStr for Instant {
     type Err = UnitError;
 
-    /// Parse `YYYY-MM-DD[( |T)hh[:mm[:ss[.fff]]]][ ][Z|UTC|GMT|±hh[:mm]]`; a time without an
-    /// offset is in UTC, one with an offset is converted to UTC.
+    /// Parse `YYYY-MM-DD[( |T)hh[:mm[:ss[.fff]]]][ ][Z|UTC|GMT|±hh[:mm]]`.
+    /// A time without an offset is in UTC, and one with an offset is converted to UTC.
     fn from_str(s: &str) -> Result<Self, UnitError> {
         Self::try_from(
             s.parse::<RefDate>()?
@@ -207,8 +217,8 @@ impl FromStr for Instant {
     }
 }
 
-/// `2000-01-02 03:04:05`, with a fraction of a second when there is one (3, 6 or 9 digits),
-/// or `NaT`.
+/// Formats an instant as `2000-01-02 03:04:05`, with a fraction of a second when there is one
+/// (3, 6 or 9 digits), or as `NaT`.
 impl fmt::Display for Instant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_nat() {
@@ -219,7 +229,7 @@ impl fmt::Display for Instant {
     }
 }
 
-/// `YYYY-MM-DD hh:mm:ss[.fff]` for a date's fields.
+/// Write `YYYY-MM-DD hh:mm:ss[.fff]` for the fields of a date.
 pub(crate) fn write_civil(f: &mut fmt::Formatter<'_>, d: &CfDate) -> fmt::Result {
     if d.year() < 0 {
         write!(f, "-{:04}", d.year().unsigned_abs())?;
@@ -238,7 +248,7 @@ pub(crate) fn write_civil(f: &mut fmt::Formatter<'_>, d: &CfDate) -> fmt::Result
     write_fraction(f, d.nanosecond())
 }
 
-/// `.fff`, `.ffffff` or `.fffffffff`: the fewest groups of three digits that hold `ns`.
+/// Write `.fff`, `.ffffff` or `.fffffffff`, the fewest groups of three digits that hold `ns`.
 fn write_fraction(f: &mut fmt::Formatter<'_>, ns: u32) -> fmt::Result {
     if ns == 0 {
         Ok(())
@@ -252,28 +262,29 @@ fn write_fraction(f: &mut fmt::Formatter<'_>, ns: u32) -> fmt::Result {
 }
 
 impl Duration {
-    /// "Not a time": the missing value (numpy's `NaT`).
+    /// The missing value, "not a time" (NumPy's `NaT`).
     pub const NAT: Self = Self(i64::MIN);
-    /// No time at all.
+    /// The duration of zero length.
     pub const ZERO: Self = Self(0);
     /// The shortest duration, about −292 years.
     pub const MIN: Self = Self(i64::MIN + 1);
     /// The longest duration, about 292 years.
     pub const MAX: Self = Self(i64::MAX);
 
-    /// `ns` nanoseconds; `i64::MIN` gives [`NAT`](Self::NAT).
+    /// Return a duration of `ns` nanoseconds.
+    /// The value `i64::MIN` gives [`NAT`](Self::NAT).
     #[must_use]
     pub const fn from_nanos(ns: i64) -> Self {
         Self(ns)
     }
 
-    /// The length in nanoseconds (`i64::MIN` for [`NAT`](Self::NAT)).
+    /// Return the length in nanoseconds, or `i64::MIN` for [`NAT`](Self::NAT).
     #[must_use]
     pub const fn nanos(self) -> i64 {
         self.0
     }
 
-    /// Whether this is [`NAT`](Self::NAT).
+    /// Return whether this duration is [`NAT`](Self::NAT).
     #[must_use]
     pub const fn is_nat(self) -> bool {
         self.0 == i64::MIN
@@ -283,43 +294,43 @@ impl Duration {
         n.checked_mul(ns).map(Self).filter(|d| !d.is_nat())
     }
 
-    /// `n` microseconds, or `None` if out of range.
+    /// Return a duration of `n` microseconds, or `None` if it is out of range.
     #[must_use]
     pub fn from_micros(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_MICRO)
     }
 
-    /// `n` milliseconds, or `None` if out of range.
+    /// Return a duration of `n` milliseconds, or `None` if it is out of range.
     #[must_use]
     pub fn from_millis(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_MILLI)
     }
 
-    /// `n` seconds, or `None` if out of range.
+    /// Return a duration of `n` seconds, or `None` if it is out of range.
     #[must_use]
     pub fn from_secs(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_SEC)
     }
 
-    /// `n` minutes, or `None` if out of range.
+    /// Return a duration of `n` minutes, or `None` if it is out of range.
     #[must_use]
     pub fn from_minutes(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_MIN)
     }
 
-    /// `n` hours, or `None` if out of range.
+    /// Return a duration of `n` hours, or `None` if it is out of range.
     #[must_use]
     pub fn from_hours(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_HOUR)
     }
 
-    /// `n` days of 86 400 s, or `None` if out of range.
+    /// Return a duration of `n` days of 86 400 s, or `None` if it is out of range.
     #[must_use]
     pub fn from_days(n: i64) -> Option<Self> {
         Self::scaled(n, NS_PER_DAY)
     }
 
-    /// `self + d`, or `None` on overflow or if either is missing.
+    /// Return `self + d`, or `None` on overflow or if either is missing.
     #[must_use]
     pub fn checked_add(self, d: Self) -> Option<Self> {
         if self.is_nat() || d.is_nat() {
@@ -328,20 +339,20 @@ impl Duration {
         self.0.checked_add(d.0).map(Self).filter(|d| !d.is_nat())
     }
 
-    /// `self - d`, or `None` on overflow or if either is missing.
+    /// Return `self - d`, or `None` on overflow or if either is missing.
     #[must_use]
     pub fn checked_sub(self, d: Self) -> Option<Self> {
         self.checked_add(d.checked_neg()?)
     }
 
-    /// `-self`, or `None` if missing.
+    /// Return `-self`, or `None` if it is missing.
     #[must_use]
     pub fn checked_neg(self) -> Option<Self> {
         // `NAT` is `i64::MIN`, the one value without a negation.
         self.0.checked_neg().map(Self)
     }
 
-    /// `self × n`, or `None` on overflow or if missing.
+    /// Return `self × n`, or `None` on overflow or if it is missing.
     #[must_use]
     pub fn checked_mul(self, n: i64) -> Option<Self> {
         if self.is_nat() {
@@ -350,7 +361,7 @@ impl Duration {
         self.0.checked_mul(n).map(Self).filter(|d| !d.is_nat())
     }
 
-    /// The length in seconds, as a float (`NaN` for [`NAT`](Self::NAT)).
+    /// Return the length in seconds as a float, or `NaN` for [`NAT`](Self::NAT).
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn as_secs_f64(self) -> f64 {
@@ -362,9 +373,10 @@ impl Duration {
     }
 }
 
-/// `1 days 02:03:04`, pandas' spelling, with a fraction of a second when there is one (3, 6 or
-/// 9 digits); a negative duration has a leading `-` (`-0 days 01:00:00` is minus one hour), and
-/// the missing value is `NaT`.
+/// Formats a duration as `1 days 02:03:04`, the spelling of pandas, with a fraction of a second
+/// when there is one (3, 6 or 9 digits).
+/// A negative duration has a leading `-`, so `-0 days 01:00:00` is minus one hour.
+/// The missing value is formatted as `NaT`.
 impl fmt::Display for Duration {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_nat() {

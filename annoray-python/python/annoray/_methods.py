@@ -1,9 +1,10 @@
-"""DataArray and Dataset methods written on top of the native operations (xarray's
-``head``/``tail``/``thin``, ``drop_isel``, ``drop_dims``, ``reset_coords``,
-``filter_by_attrs``, ``to_dataarray``, ``to_dataset(dim=)``, ``interp_like``,
-``reindex_like``, ``combine_first``, ``fillna`` with arrays, ``pad``, ``rank``,
-``cumulative``, ``reduce``, ``nbytes``, ``indexes``/``get_index``, ``put``/``put_sel``, and
-the no-op ``chunk`` of an engine without dask).
+"""DataArray and Dataset methods implemented on top of the native operations.
+
+The methods follow those of xarray: ``head``, ``tail``, ``thin``, ``drop_isel``,
+``drop_dims``, ``reset_coords``, ``filter_by_attrs``, ``to_dataarray``, ``to_dataset(dim=)``,
+``interp_like``, ``reindex_like``, ``combine_first``, ``fillna`` with arrays, ``pad``,
+``rank``, ``cumulative``, ``reduce``, ``nbytes``, ``indexes``, ``get_index``, ``put`` and
+``put_sel``, and ``chunk``, which has no effect in an engine without dask.
 """
 
 from __future__ import annotations
@@ -25,12 +26,12 @@ def _indexers(obj: Any, indexers: Any, kwargs: dict[str, Any], default: int) -> 
 
 
 def head(obj: Any, indexers: Any = None, **kwargs: int) -> Any:
-    """The first ``n`` positions along each dimension (5 by default)."""
+    """Return the first ``n`` positions along each dimension (5 by default)."""
     return obj.isel({d: slice(None, n) for d, n in _indexers(obj, indexers, kwargs, 5).items()})
 
 
 def tail(obj: Any, indexers: Any = None, **kwargs: int) -> Any:
-    """The last ``n`` positions along each dimension (5 by default)."""
+    """Return the last ``n`` positions along each dimension (5 by default)."""
     sel = {}
     for d, n in _indexers(obj, indexers, kwargs, 5).items():
         sel[d] = slice(-n, None) if n else slice(0, 0)
@@ -38,7 +39,7 @@ def tail(obj: Any, indexers: Any = None, **kwargs: int) -> Any:
 
 
 def thin(obj: Any, indexers: Any = None, **kwargs: int) -> Any:
-    """Every ``n``-th position along each dimension."""
+    """Return every ``n``-th position along each dimension."""
     sel = {}
     for d, n in _indexers(obj, indexers, kwargs, 5).items():
         if n <= 0:
@@ -48,7 +49,7 @@ def thin(obj: Any, indexers: Any = None, **kwargs: int) -> Any:
 
 
 def drop_isel(obj: Any, indexers: Any = None, **kwargs: Any) -> Any:
-    """Drop positions along dimensions: ``da.drop_isel(x=[0, 2])``."""
+    """Drop positions along dimensions, as in ``da.drop_isel(x=[0, 2])``."""
     sel = {}
     for d, drop in {**(indexers or {}), **kwargs}.items():
         n = obj.sizes[d]
@@ -60,8 +61,10 @@ def drop_isel(obj: Any, indexers: Any = None, **kwargs: Any) -> Any:
 def _put_at(
     da: DataArray, indexers: Mapping[Any, Any], pick: Callable[[DataArray, Any], Any]
 ) -> list[tuple[str, Any]]:
-    """Each indexer resolved to positions by selecting from an array of positions labelled
-    like ``da`` along that dimension: keys mean exactly what they mean to ``isel``/``sel``."""
+    """Resolve each indexer to positions.
+
+    Each indexer selects from an array of positions labelled like ``da`` along that
+    dimension, so keys mean exactly what they mean to ``isel`` and ``sel``."""
     at: list[tuple[str, Any]] = []
     for d, key in indexers.items():
         if d not in da.dims:
@@ -79,8 +82,10 @@ def _put_at(
 def da_put(
     da: DataArray, value: Any, indexers: Mapping[Any, Any] | None = None, **indexers_kwargs: Any
 ) -> DataArray:
-    """A copy with the values at positions (``isel`` keys) replaced by ``value``; the
-    original is unchanged. See ``DataArray.put``."""
+    """Return a copy with the values at positions (``isel`` keys) replaced by ``value``.
+
+    The original is unchanged.
+    See ``DataArray.put``."""
     ix = {**(indexers or {}), **indexers_kwargs}
     return da._put(_put_at(da, ix, lambda p, k: p.isel(k)), value)
 
@@ -93,8 +98,11 @@ def da_put_sel(
     tolerance: Any = None,
     **indexers_kwargs: Any,
 ) -> DataArray:
-    """A copy with the values at labels (``sel`` keys, ``method``, ``tolerance``) replaced
-    by ``value``; the original is unchanged. See ``DataArray.put_sel``."""
+    """Return a copy with the values at labels (``sel`` keys) replaced by ``value``.
+
+    The labels are resolved with ``method`` and ``tolerance``, as in ``sel``.
+    The original is unchanged.
+    See ``DataArray.put_sel``."""
     ix = {**(indexers or {}), **indexers_kwargs}
     opts: dict[str, Any] = {}
     if method is not None:
@@ -105,7 +113,7 @@ def da_put_sel(
 
 
 def drop_dims(ds: Dataset, drop_dims: Any, *, errors: str = "raise") -> Dataset:
-    """The dataset without every variable that has one of ``drop_dims``."""
+    """Return the dataset without every variable that has one of ``drop_dims``."""
     dims = [drop_dims] if isinstance(drop_dims, str) else list(drop_dims)
     missing = [d for d in dims if d not in ds.dims]
     if missing and errors == "raise":
@@ -129,8 +137,9 @@ def _coord_names(obj: Any, names: Any) -> list[str]:
 
 
 def reset_coords(obj: Any, names: Any = None, drop: bool = False) -> Any:
-    """Non-index coordinates turned into data variables (or dropped with ``drop=True``); a
-    DataArray becomes a Dataset unless ``drop=True``."""
+    """Turn non-index coordinates into data variables, or drops them with ``drop=True``.
+
+    A DataArray becomes a Dataset unless ``drop=True``."""
     names = _coord_names(obj, names)
     if drop:
         return obj.drop_vars(names)
@@ -147,8 +156,10 @@ def reset_coords(obj: Any, names: Any = None, drop: bool = False) -> Any:
 
 
 def filter_by_attrs(ds: Dataset, **kwargs: Any) -> Dataset:
-    """The data variables whose attributes match every keyword: equal to a value, or a
-    callable returning true for the attribute (``None`` if absent)."""
+    """Return the data variables whose attributes match every keyword.
+
+    An attribute matches when it equals the value, or when the value is a callable that
+    returns true for the attribute (``None`` if the attribute is absent)."""
     keep = []
     for name, v in ds.data_vars.items():
         attrs = dict(v.attrs)
@@ -167,8 +178,11 @@ def filter_by_attrs(ds: Dataset, **kwargs: Any) -> Dataset:
 
 
 def to_dataarray(ds: Dataset, dim: str = "variable", name: Hashable | None = None) -> DataArray:
-    """The data variables stacked along a new first dimension ``dim`` (labelled by the
-    variable names), broadcast against each other; they must share a unit kind."""
+    """Stack the data variables along a new first dimension ``dim``.
+
+    The dimension is labelled by the variable names, and the variables are broadcast against
+    each other.
+    The variables must have units of one kind."""
     from annoray import broadcast, concat
 
     arrays = broadcast(*ds.data_vars.values())
@@ -181,9 +195,11 @@ def to_dataarray(ds: Dataset, dim: str = "variable", name: Hashable | None = Non
 def da_to_dataset(
     da: DataArray, dim: str | None = None, *, name: str | None = None, promote_attrs: bool = False
 ) -> Dataset:
-    """A dataset of one variable (``name``, or the array's), or of one variable per label of
-    ``dim`` (split along it; variables are named by the labels as strings, where xarray
-    keeps them as they are, e.g. the float ``10.0``)."""
+    """Return a dataset of one variable, or of one variable per label of ``dim``.
+
+    The single variable is named ``name``, or by the name of the array.
+    With ``dim``, the array is split along it, and the variables are named by the labels as
+    strings; xarray keeps the labels as they are, such as the float ``10.0``."""
     if dim is not None:
         if name is not None:
             raise TypeError("give dim or name, not both")
@@ -215,19 +231,21 @@ def _index_coords(obj: Any, other: Any) -> dict[str, Any]:
 
 
 def interp_like(obj: Any, other: Any, method: str = "linear", **kwargs: Any) -> Any:
-    """``obj`` interpolated onto ``other``'s dimension coordinates (for shared dimensions)."""
+    """Interpolate ``obj`` onto the dimension coordinates of ``other`` (shared dimensions)."""
     return obj.interp(_index_coords(obj, other), method=method, **kwargs)
 
 
 def reindex_like(obj: Any, other: Any, **kwargs: Any) -> Any:
-    """``obj`` reindexed onto ``other``'s dimension coordinates (for shared dimensions);
-    positions with no label are missing."""
+    """Reindex ``obj`` onto the dimension coordinates of ``other`` (shared dimensions).
+
+    Positions without a label are missing."""
     return obj.reindex(_index_coords(obj, other), **kwargs)
 
 
 def combine_first(obj: Any, other: Any) -> Any:
-    """``obj``'s values, with gaps (and labels it lacks) filled from ``other`` (outer
-    join; ``other`` converted into ``obj``'s unit)."""
+    """Return the values of ``obj``, with gaps and missing labels filled from ``other``.
+
+    The join is outer, and ``other`` is converted into the unit of ``obj``."""
     from annoray import align, where
 
     if isinstance(obj, Dataset):
@@ -245,9 +263,13 @@ def combine_first(obj: Any, other: Any) -> Any:
 
 
 def fillna(obj: Any, value: Any) -> Any:
-    """Missing values replaced by ``value``: a number, real or complex (in the data's unit;
-    beside data with a unit, only 0), a quantity (converted), a DataArray (aligned, left
-    join), or for a Dataset a Dataset or a mapping of variable names to values."""
+    """Replace missing values with ``value``.
+
+    The value is a number, real or complex, in the unit of the data; beside data with a
+    unit, only 0 is accepted.
+    It may also be a quantity, which is converted, or a DataArray, which is aligned with a
+    left join.
+    For a Dataset, it may also be a Dataset or a mapping of variable names to values."""
     from annoray import align, where
 
     if isinstance(obj, Dataset):
@@ -322,11 +344,16 @@ def pad(
     keep_attrs: bool | None = None,
     **pad_width_kwargs: Any,
 ) -> Any:
-    """Pad along dimensions: ``da.pad(y=(1, 2))``. ``mode`` is numpy's (``"constant"``,
-    ``"edge"``, ``"reflect"``, ``"symmetric"``, ``"wrap"``); constant padding is missing
-    values (integers become floats) unless ``constant_values`` is given (a number in the
-    data's unit, or a quantity). Coordinates are padded alike (with missing values for
-    ``"constant"``; text with ``""``, where xarray uses NaN objects). Data is read."""
+    """Pad along dimensions, as in ``da.pad(y=(1, 2))``.
+
+    ``mode`` is that of NumPy (``"constant"``, ``"edge"``, ``"reflect"``, ``"symmetric"``,
+    ``"wrap"``).
+    Constant padding uses missing values, and integers become floats, unless
+    ``constant_values`` is given as a number in the unit of the data or as a quantity.
+    Coordinates are padded in the same way.
+    With ``"constant"``, they are padded with missing values, and text with ``""``, where
+    xarray uses NaN objects.
+    The data is read."""
     if isinstance(obj, Dataset):
         widths = _widths(obj, pad_width, pad_width_kwargs)
         out = Dataset(attrs=dict(obj.attrs) if keep_attrs is not False else None)
@@ -404,8 +431,12 @@ def _rank_1d(x: np.ndarray, pct: bool) -> np.ndarray:
 
 
 def rank(obj: Any, dim: str, *, pct: bool = False, keep_attrs: bool | None = None) -> Any:
-    """Ranks along ``dim`` (1 for the smallest; ties share the average rank; missing values
-    stay missing); ``pct=True`` divides by the number of valid values. Unitless."""
+    """Return the ranks along ``dim``.
+
+    The smallest value has rank 1, ties share the average rank, and missing values stay
+    missing.
+    ``pct=True`` divides the ranks by the number of valid values.
+    The result is dimensionless."""
     if isinstance(obj, Dataset):
         return obj.map(
             lambda v: rank(v, dim, pct=pct, keep_attrs=keep_attrs) if dim in v.dims else v
@@ -431,8 +462,9 @@ def _strip_unit(da: DataArray, keep_attrs: bool | None) -> DataArray:
 
 
 def cumulative(obj: Any, dim: Any, min_periods: int = 1) -> Any:
-    """Cumulative reductions along ``dim``: ``da.cumulative("t").mean()`` (a rolling window
-    as long as the dimension, as in xarray)."""
+    """Return cumulative reductions along ``dim``, as in ``da.cumulative("t").mean()``.
+
+    As in xarray, this is a rolling window as long as the dimension."""
     dims = [dim] if isinstance(dim, str) else list(dim)
     if len(dims) != 1:
         raise NotImplementedError("cumulative along several dimensions")
@@ -450,9 +482,11 @@ def reduce(
     output_units: Any = None,
     **kwargs: Any,
 ) -> Any:
-    """``func(values, axis=…, **kwargs)`` over ``dim`` (all dimensions by default), through
-    ``apply_ufunc``: the unit is kept unless ``output_units`` gives another (``func`` sees
-    plain numbers)."""
+    """Apply ``func(values, axis=…, **kwargs)`` over ``dim`` through ``apply_ufunc``.
+
+    By default, the reduction is over all dimensions.
+    The function receives plain numbers.
+    The unit is kept unless ``output_units`` gives another."""
     from annoray import apply_ufunc
 
     if isinstance(obj, Dataset):
@@ -495,15 +529,19 @@ def reduce(
 
 
 def nbytes(obj: Any) -> int:
-    """Bytes of the data (all variables, for a Dataset), without reading lazy data. Text
-    counts as numpy object arrays (8 bytes per element)."""
+    """Return the size of the data in bytes, without reading lazy data.
+
+    For a Dataset, the size covers all variables.
+    Text counts as a NumPy object array, at 8 bytes per element."""
     if isinstance(obj, Dataset):
         return sum(nbytes(v) for v in [*obj.data_vars.values(), *obj.coords.values()])
     return int(obj.size * obj.dtype.itemsize)
 
 
 def get_index(obj: Any, key: str) -> Any:
-    """The pandas index of dimension ``key`` (a RangeIndex without a coordinate)."""
+    """Return the pandas index of dimension ``key``.
+
+    A dimension without a coordinate gives a ``RangeIndex``."""
     import pandas as pd
 
     if key not in obj.dims:
@@ -515,19 +553,19 @@ def get_index(obj: Any, key: str) -> Any:
 
 
 def indexes(obj: Any) -> dict[str, Any]:
-    """Dimension name → pandas index, for dimensions with a coordinate."""
+    """A mapping of dimension names to pandas indexes, for dimensions with a coordinate."""
     return {
         d: get_index(obj, d) for d in obj.dims if d in obj.coords and obj.coords[d].dims == (d,)
     }
 
 
 def chunk(obj: Any, *args: Any, **kwargs: Any) -> Any:
-    """No-op: annoray reads files lazily without dask; returns ``obj``."""
+    """Return ``obj``; annoray reads files lazily without dask, so this has no effect."""
     return obj
 
 
 def persist(obj: Any, **kwargs: Any) -> Any:
-    """No-op without dask; returns ``obj``."""
+    """Return ``obj``; without dask, this method has no effect."""
     return obj
 
 
@@ -535,28 +573,33 @@ _UNNAMED = "__xarray_dataarray_variable__"
 
 
 def da_to_netcdf(da: DataArray, *args: Any, **kwargs: Any) -> None:
-    """Write as a one-variable netCDF file (an unnamed array under xarray's placeholder
-    name, which ``open_dataarray`` reads back as unnamed)."""
+    """Write the array as a netCDF file of one variable.
+
+    An unnamed array is written under the placeholder name of xarray, which
+    ``open_dataarray`` reads back as unnamed."""
     da.to_dataset(name=da.name if da.name is not None else _UNNAMED).to_netcdf(*args, **kwargs)
 
 
 def da_to_zarr(da: DataArray, *args: Any, **kwargs: Any) -> None:
-    """Write as a one-variable Zarr store (see ``to_netcdf``)."""
+    """Write the array as a Zarr store of one variable (see ``to_netcdf``)."""
     da.to_dataset(name=da.name if da.name is not None else _UNNAMED).to_zarr(*args, **kwargs)
 
 
 def map_blocks(
     obj: Any, func: Callable[..., Any], args: Any = (), kwargs: Any = None, template: Any = None
 ) -> Any:
-    """``func(obj, *args, **kwargs)``: a single block without dask, as xarray for unchunked
-    data."""
+    """Return ``func(obj, *args, **kwargs)``.
+
+    Without dask, the object is a single block, as xarray treats data without chunks."""
     return func(obj, *args, **(kwargs or {}))
 
 
 def argsort(obj: DataArray, axis: int = -1, kind: Any = None, order: Any = None) -> DataArray:
-    """Positions that sort the values along numpy axis ``axis`` (NaN last), as numpy's
-    ``argsort``; dimensions, coordinates, name and attributes kept, no unit. Data is
-    read."""
+    """Return the positions that sort the values along the NumPy axis ``axis``.
+
+    As in the ``argsort`` of NumPy, NaN sorts last.
+    The dimensions, coordinates, name and attributes are kept, and the result has no unit.
+    The data is read."""
     if order is not None:
         raise ValueError("argsort: order= applies to structured arrays, which annoray lacks")
     idx = np.argsort(np.asarray(obj.values), axis=axis, kind=kind)
@@ -566,7 +609,9 @@ def argsort(obj: DataArray, axis: int = -1, kind: Any = None, order: Any = None)
 
 
 def reduce_pickle(obj: Any) -> Any:
-    """``__reduce__``: rebuilt from a plain-data state (lazy data is read)."""
+    """Implement ``__reduce__``: the object is rebuilt from a plain-data state.
+
+    Lazy data is read."""
     from annoray import _state
 
     if isinstance(obj, Dataset):
@@ -575,17 +620,17 @@ def reduce_pickle(obj: Any) -> Any:
 
 
 def deepcopy(obj: Any, memo: Any = None) -> Any:
-    """``copy.deepcopy``: a copy with data of its own."""
+    """Implement ``copy.deepcopy``: return a copy with data of its own."""
     return obj.copy(deep=True)
 
 
 def shallow_copy(obj: Any) -> Any:
-    """``copy.copy``: a copy sharing the data, with attributes of its own."""
+    """Implement ``copy.copy``: return a copy that shares the data and owns its attributes."""
     return obj.copy(deep=False)
 
 
 def close(obj: Any) -> None:
-    """No-op: a file is released when the data read from it is dropped."""
+    """Do nothing; a file is released when the data read from it is dropped."""
 
 
 def enter(obj: Any) -> Any:
@@ -597,27 +642,27 @@ def exit_(obj: Any, *exc: Any) -> None:
 
 
 def variables(obj: Dataset) -> dict[str, DataArray]:
-    """Every variable (data variables and coordinates), by name."""
+    """Every variable, data variables and coordinates, by name."""
     return {**dict(obj.coords), **dict(obj.data_vars)}
 
 
 def real(obj: Any) -> Any:
-    """The real part (of real numbers: the data itself), in the data's unit."""
+    """The real part, in the unit of the data; for real numbers, the data itself."""
     return obj._math("real")
 
 
 def imag(obj: Any) -> Any:
-    """The imaginary part (of real numbers: zeros), in the data's unit."""
+    """The imaginary part, in the unit of the data; for real numbers, zeros."""
     return obj._math("imag")
 
 
 def conj(obj: Any) -> Any:
-    """The complex conjugate (of real numbers: the data itself)."""
+    """Return the complex conjugate; for real numbers, the data itself."""
     return obj._math("conjugate")
 
 
 def repr_html(obj: Any) -> str:
-    """The text repr, escaped, for notebooks."""
+    """Return the text representation, escaped, for notebooks."""
     import html
 
     return f"<pre>{html.escape(repr(obj))}</pre>"
@@ -631,7 +676,9 @@ def _cdl_value(v: Any) -> str:
 
 
 def info(ds: Dataset, buf: Any = None) -> None:
-    """A netCDF CDL-like summary (``ncdump -h``), as xarray's ``Dataset.info``."""
+    """Write a summary like netCDF CDL (``ncdump -h``), as the ``Dataset.info`` of xarray.
+
+    The summary goes to ``buf``, or to standard output."""
     import sys
 
     lines = ["annoray.Dataset {", "dimensions:"]
@@ -650,21 +697,23 @@ def info(ds: Dataset, buf: Any = None) -> None:
 
 
 def groupby_reduce(gb: Any, func: Callable[..., Any], dim: Any = None, **kwargs: Any) -> Any:
-    """``func(values, axis=…)`` over each group (over the grouped dimension by default)."""
+    """Apply ``func(values, axis=…)`` over each group (by default, the grouped dimension)."""
     d = gb._dim if dim is None else dim
     return gb.map(lambda g: g.reduce(func, d, **kwargs))
 
 
 def groupby_quantile(gb: Any, q: Any, dim: Any = None, **kwargs: Any) -> Any:
-    """Quantiles of each group (over the grouped dimension by default)."""
+    """Return the quantiles of each group (by default, over the grouped dimension)."""
     d = gb._dim if dim is None else dim
     return gb.map(lambda g: g.quantile(q, dim=d, **kwargs))
 
 
 def drop_duplicates(obj: Any, dim: Any, *, keep: Any = "first") -> Any:
-    """Positions whose label along ``dim`` (a name, names, or ``...`` for all) repeats an
-    earlier one dropped (``keep="last"``: a later one; ``keep=False``: every repeated
-    label)."""
+    """Drop the positions whose label along ``dim`` repeats an earlier label.
+
+    ``dim`` is a name, several names, or ``...`` for all dimensions.
+    With ``keep="last"``, the positions that repeat a later label are dropped instead.
+    With ``keep=False``, every repeated label is dropped."""
     dims = list(obj.dims) if dim is ... else ([dim] if isinstance(dim, str) else list(dim))
     sel = {}
     for d in dims:
@@ -694,10 +743,12 @@ def reindex_method(
     fill_value: Any = None,
     **kwargs: Any,
 ) -> Any:
-    """``reindex`` with ``method`` (``"nearest"``, ``"pad"``/``"ffill"``,
-    ``"backfill"``/``"bfill"``), ``tolerance`` or ``fill_value``: positions from pandas'
-    ``Index.get_indexer`` (as xarray); labels with no match are missing (``fill_value``
-    where given; text coordinates get ``""``)."""
+    """Reindex with ``method``, ``tolerance`` or ``fill_value``.
+
+    ``method`` is ``"nearest"``, ``"pad"`` or ``"ffill"``, or ``"backfill"`` or ``"bfill"``.
+    As in xarray, the positions come from ``Index.get_indexer`` of pandas.
+    Labels without a match are missing, or ``fill_value`` where it is given; text
+    coordinates receive ``""``."""
     import pandas as pd
 
     from annoray import DataArray
@@ -732,9 +783,11 @@ _ONE_INDEX = (
 
 
 def set_index(obj: Any, indexes: Any = None, append: bool = False, **indexes_kwargs: Any) -> Any:
-    """Make a coordinate the index of a dimension: ``ds.set_index(x="lab")`` (as xarray: the
-    old ``x`` coordinate is dropped and ``lab``'s values become the coordinate ``x``). One
-    coordinate per dimension; MultiIndexes are refused."""
+    """Make a coordinate the index of a dimension, as in ``ds.set_index(x="lab")``.
+
+    As in xarray, the old coordinate ``x`` is dropped, and the values of ``lab`` become the
+    coordinate ``x``.
+    Each dimension takes one coordinate; MultiIndexes are rejected."""
     if append:
         raise NotImplementedError(f"set_index(append=True) builds a MultiIndex: {_ONE_INDEX}")
     out = obj
@@ -756,10 +809,13 @@ def set_index(obj: Any, indexes: Any = None, append: bool = False, **indexes_kwa
 
 
 def reset_index(obj: Any, dims_or_levels: Any, *, drop: bool = False) -> Any:
-    """Remove dimension indexes: with ``drop=True``, their coordinates go too (the
-    dimensions stay, unlabelled). Keeping such a coordinate without its index is not
-    representable in annoray (a coordinate named after its dimension is its index); rename
-    it first (``rename_vars``) to keep its values as a plain coordinate."""
+    """Remove dimension indexes.
+
+    With ``drop=True``, their coordinates are removed too, and the dimensions remain without
+    labels.
+    Keeping such a coordinate without its index cannot be represented in annoray, because a
+    coordinate named after its dimension is its index.
+    To keep its values as a plain coordinate, rename it first with ``rename_vars``."""
     names = [dims_or_levels] if isinstance(dims_or_levels, str) else list(dims_or_levels)
     for n in names:
         if n not in obj.coords or obj.coords[n].dims != (n,):
@@ -774,8 +830,10 @@ def reset_index(obj: Any, dims_or_levels: Any, *, drop: bool = False) -> Any:
 
 
 def set_xindex(obj: Any, coord_names: Any, index_cls: Any = None, **options: Any) -> Any:
-    """Not supported: annoray selects by dimension coordinates only. Use
-    ``set_index(dim=name)`` or ``swap_dims`` to make the coordinate a dimension's index."""
+    """Raise ``NotImplementedError``, because annoray selects by dimension coordinates only.
+
+    Use ``set_index(dim=name)`` or ``swap_dims`` to make the coordinate the index of a
+    dimension."""
     raise NotImplementedError(
         "set_xindex: annoray selects by dimension coordinates only; use set_index(dim=coord) "
         "or swap_dims({dim: coord})"
@@ -783,17 +841,17 @@ def set_xindex(obj: Any, coord_names: Any, index_cls: Any = None, **options: Any
 
 
 def to_stacked_array(obj: Any, *args: Any, **kwargs: Any) -> Any:
-    """Not supported: the result is indexed by a MultiIndex."""
+    """Raise ``NotImplementedError``, because the result is indexed by a MultiIndex."""
     raise NotImplementedError(f"to_stacked_array: {_ONE_INDEX}")
 
 
 def where_array(ds: Dataset, cond: Any, other: Any = None) -> Dataset:
-    """``ds.where`` with a plain boolean array, broadcast onto each variable by position."""
+    """Apply ``ds.where`` with a plain boolean array, broadcast onto each variable by position."""
     return ds.assign({k: v.where(cond, other) for k, v in ds.data_vars.items()})
 
 
 def where_drop(obj: Any, cond: Any, other: Any = None) -> Any:
-    """``obj.where(cond, drop=True)``: positions where ``cond`` holds nowhere are removed."""
+    """Apply ``obj.where(cond, drop=True)``: positions where ``cond`` never holds are removed."""
     if other is not None:
         raise ValueError("cannot set `other` if drop=True")
     if callable(cond) and not isinstance(cond, DataArray | Dataset):

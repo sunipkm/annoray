@@ -1,6 +1,8 @@
-//! zlib (RFC 1950) and gzip (RFC 1952) streams around raw deflate (RFC 1951), via
-//! `miniz_oxide`. Decoding is bounded by a limit; gzip members may be concatenated, and
-//! their CRCs and lengths are checked.
+//! The zlib ([RFC 1950](https://www.rfc-editor.org/rfc/rfc1950)) and gzip ([RFC
+//! 1952](https://www.rfc-editor.org/rfc/rfc1952)) streams around raw deflate ([RFC
+//! 1951](https://www.rfc-editor.org/rfc/rfc1951)), through `miniz_oxide`.
+//! Decoding is bounded by a limit.
+//! Gzip members may be concatenated, and their CRCs and lengths are checked.
 
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
@@ -12,7 +14,7 @@ use crate::crc::crc32;
 /// Decompress a zlib stream into at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed input; [`Error::TooLarge`] beyond `limit`.
+/// [`Error::Corrupt`] for malformed input, and [`Error::TooLarge`] beyond `limit`.
 pub fn zlib_decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, limit).map_err(|e| {
         if e.status == TINFLStatus::HasMoreOutput {
@@ -23,14 +25,14 @@ pub fn zlib_decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// A zlib stream of `data` at `level` (0–9).
+/// Encode `data` as a zlib stream at `level`, from 0 to 9.
 #[must_use]
 pub fn zlib_compress(data: &[u8], level: u8) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(data, level.min(9))
 }
 
-/// Raw deflate from `data` into `out` (appending at most `room` bytes): the bytes of `data`
-/// consumed.
+/// Inflate raw deflate data from `data` into `out`, appending at most `room` bytes, and returns
+/// the number of bytes of `data` consumed.
 fn inflate_raw(data: &[u8], out: &mut Vec<u8>, room: usize) -> Result<usize, Error> {
     let start = out.len();
     out.resize(
@@ -50,11 +52,11 @@ fn inflate_raw(data: &[u8], out: &mut Vec<u8>, room: usize) -> Result<usize, Err
     }
 }
 
-/// Decompress gzip data (one or more members) into at most `limit` bytes.
+/// Decompress gzip data of one or more members into at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed members or a CRC/length mismatch; [`Error::TooLarge`]
-/// beyond `limit`.
+/// [`Error::Corrupt`] for malformed members or a mismatch of the CRC or length, and
+/// [`Error::TooLarge`] beyond `limit`.
 pub fn gzip_decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let bad = || Error::Corrupt("gzip".into());
     let mut out = Vec::new();
@@ -111,7 +113,8 @@ pub fn gzip_decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// A single-member gzip stream of `data` at `level` (0–9), without a file name or time.
+/// Encode `data` as a single-member gzip stream at `level`, from 0 to 9, without a file name or
+/// time.
 #[must_use]
 pub fn gzip_compress(data: &[u8], level: u8) -> Vec<u8> {
     let body = miniz_oxide::deflate::compress_to_vec(data, level.min(9));

@@ -1,12 +1,12 @@
-//! Exchange annoray values with the `annoray` Python package from another PyO3 extension
-//! module.
+//! This crate exchanges annoray values with the `annoray` Python package from another PyO3
+//! extension module.
 //!
 //! An extension that holds [`annoray`] arrays and [`annoray::units`] quantities in Rust takes
 //! and returns `annoray.Unit`, `annoray.Quantity`, `annoray.DataArray`, `annoray.Dataset` and
-//! `annoray.DataTree` objects through the boundary types of this crate, which implement
-//! PyO3's `FromPyObject` and `IntoPyObject`:
+//! `annoray.DataTree` objects through the boundary types of this crate.
+//! These types implement the PyO3 traits `FromPyObject` and `IntoPyObject`:
 //!
-//! | Rust | Python | type |
+//! | Rust | Python | Type |
 //! |---|---|---|
 //! | [`Unit`](annoray::Unit) | `annoray.Unit` (or a unit string, from Python) | [`ArUnit`] |
 //! | [`Quantity<K, T>`](annoray::units::Quantity) | `annoray.Quantity` (or a unit string, from Python) | [`ArQuantity`] |
@@ -14,8 +14,8 @@
 //! | [`Dataset`](annoray::Dataset) | `annoray.Dataset` | [`ArDataset`] |
 //! | [`DataTree`](annoray::DataTree) | `annoray.DataTree` | [`ArDataTree`] |
 //!
-//! A downstream `#[pyfunction]` takes and returns them directly (this example is
-//! `tests/ext`'s, which the tests build and run):
+//! A downstream `#[pyfunction]` takes and returns them directly.
+//! The following example is that of `tests/ext`, which the tests build and run:
 //!
 //! ```ignore
 //! use annoray_pyo3::annoray::units::dims::{Length, Time, Velocity};
@@ -41,48 +41,55 @@
 //! }
 //! ```
 //!
-//! # The objects are `annoray`'s own
+//! # The Objects Belong to the `annoray` Package
 //!
-//! PyO3 creates each `#[pyclass]` separately in every extension module that links it, so an
-//! extension cannot use `annoray`'s classes as Rust types: its copies would not be the
-//! classes `import annoray` loads (`isinstance` would fail, and annoray would reject them).
-//! This crate therefore builds and reads objects only through the imported `annoray` package:
-//! values cross as numpy arrays and plain Python data (the [`parts`] format), and
+//! PyO3 creates each `#[pyclass]` separately in every extension module that links it.
+//! An extension therefore cannot use the classes of `annoray` as Rust types, because its copies
+//! would not be the classes that `import annoray` loads: `isinstance` would fail, and annoray
+//! would reject them.
+//! This crate therefore builds and reads objects only through the imported `annoray` package.
+//! Values cross as NumPy arrays and plain Python data (the [`parts`] format), and
 //! `annoray._annoray` builds its own objects from them, with the same code as this crate.
 //!
-//! The first conversion imports `annoray` and checks that it is compatible with this crate
-//! (the same release under Cargo's caret rule, and the same exchange [`PROTOCOL`]); it raises
-//! `ImportError` otherwise. [`annoray_module`] runs the check explicitly, for example when the
-//! extension module is imported.
+//! The first conversion imports `annoray` and checks that it is compatible with this crate: the
+//! same release under the caret rule of Cargo, and the same exchange [`PROTOCOL`].
+//! It raises `ImportError` otherwise.
+//! The function [`annoray_module`] runs the check explicitly, for example when the extension
+//! module is imported.
 //!
 //! # Copies
 //!
 //! Each extension module has its own memory allocator, so memory cannot change owner between
-//! two extension modules. It need not: a value of numbers reads the numpy array that crossed
-//! in place, and keeps it (and so the memory, freed by the module that allocated it) alive.
+//! two extension modules.
+//! A change of owner is not required: a value of numbers reads the NumPy array that crossed in
+//! place, and keeps it alive, together with the memory that the allocating module frees.
 //! Writing to such a value in Rust first copies it.
 //!
-//! | direction | copies of the values |
+//! | Direction | Copies of the values |
 //! |---|---|
 //! | Rust → Python, by value ([`ArDataArray`], [`ArDataset`], [`ArDataTree`]) | none (numbers move into numpy, which annoray reads in place), or one for values Rust itself only reads from Python |
 //! | Rust → Python, by reference (`&ArDataArray`, `&ArDataset`) | one |
 //! | Python → Rust ([`ArDataArray`], [`ArDataset`], [`ArDataArrayRef`]) | none, for numbers, date-times and durations (annoray lends read-only numpy views) |
 //! | Python → Rust ([`ArDataTree`]) | one (trees do not lend their values) |
 //!
-//! Units defined at run time ([`define_unit`](annoray::units::define_unit)) are per extension
-//! module: one that crosses has to be defined on both sides, or the crossing is an error.
+//! Units defined at run time ([`define_unit`](annoray::units::define_unit)) belong to one
+//! extension module.
+//! A unit that crosses must be defined on both sides, or the crossing is an error.
 //!
-//! Date-times and durations take one copy from Rust to Python (from annoray's `Instant`
-//! and `Duration` to numpy's layout); text and CF dates are converted element by element.
-//! Values read lazily from a file are read when converted. Encodings (how values are stored
-//! on disk) do not cross.
+//! Date-times and durations take one copy from Rust to Python, from the `Instant` and
+//! `Duration` types of annoray to the layout of NumPy.
+//! Text and CF dates are converted element by element.
+//! Values read lazily from a file are read when converted.
+//! Encodings, which describe how values are stored on disk, do not cross.
 //!
 //! # Linking
 //!
-//! The extension module chooses PyO3's features (`abi3-*`, `extension-module`) and annoray's;
-//! this crate sets none and defines no module or allocator. It needs the PyO3 and numpy
-//! versions annoray's Python package is built with (re-exported here as [`pyo3`] and
-//! [`numpy`]), since an extension links only one PyO3.
+//! The extension module chooses the features of PyO3 (`abi3-*`, `extension-module`) and of
+//! annoray.
+//! This crate enables none of them, and defines no module or allocator.
+//! It requires the versions of PyO3 and of the NumPy bindings with which the Python package of
+//! annoray is built, which are re-exported here as [`pyo3`] and [`numpy`].
+//! The reason is that an extension links only one PyO3.
 
 pub mod compat;
 pub mod convert;
@@ -94,9 +101,9 @@ pub use compat::{PROTOCOL, VERSION, annoray_module, compatible};
 pub use data::{ArDataArray, ArDataArrayRef, ArDataTree, ArDataset, ArVariableRef};
 pub use units::{ArQuantity, ArUnit, Magnitude, unit_error, value_error};
 
-/// The annoray crate this one exchanges values of.
+/// The annoray crate whose values this crate exchanges.
 pub use annoray;
-/// The numpy bindings this crate uses.
+/// The NumPy bindings that this crate uses.
 pub use numpy;
-/// The PyO3 this crate uses.
+/// The PyO3 crate that this crate uses.
 pub use pyo3;

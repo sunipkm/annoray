@@ -1,5 +1,5 @@
-//! Bit-transposition in the bitshuffle library's layout (used by Blosc's bit-shuffle and the
-//! Bitshuffle HDF5 filter).
+//! Bit transposition in the layout of the bitshuffle library, as used by the bit shuffle of Blosc
+//! and by the Bitshuffle HDF5 filter.
 
 use crate::Error;
 use crate::bits::corrupt;
@@ -11,12 +11,13 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// A checked size.
+/// Convert a checked size to `usize`.
 fn z(c: Ck) -> Result<usize, Error> {
     c.usize().ok_or_else(err)
 }
 
-/// Transpose an 8×8 bit matrix held in a `u64` (byte `r` is row `r`, bit `c` column `c`).
+/// Transpose an 8×8 bit matrix held in a `u64`, where byte `r` is row `r` and bit `c` is column
+/// `c`.
 fn transpose8(mut x: u64) -> u64 {
     let t = (x ^ (x >> 7)) & 0x00AA_00AA_00AA_00AA;
     x ^= t ^ (t << 7);
@@ -26,9 +27,10 @@ fn transpose8(mut x: u64) -> u64 {
     x ^ t ^ (t << 28)
 }
 
-/// The bitshuffle layout, eight bytes at a time: for byte position `b` of the elements and
-/// element group `jj` (8 elements), the 8 bit-plane bytes `(b * 8 + k) * n / 8 + jj` and the 8
-/// element bytes `(jj * 8 + e) * size + b` are each other's bit transpose.
+/// Convert to or from the bitshuffle layout, eight bytes at a time.
+/// For byte position `b` of the elements and element group `jj` (8 elements), the 8 bit-plane bytes
+/// `(b * 8 + k) * n / 8 + jj` and the 8 element bytes `(jj * 8 + e) * size + b` are bit transposes
+/// of each other.
 fn regroup(data: &[u8], n: usize, size: usize, planes_in: bool) -> Result<Vec<u8>, Error> {
     let total = n.checked_mul(size).ok_or_else(err)?;
     if !n.is_multiple_of(8) || data.len() < total {
@@ -66,16 +68,17 @@ fn regroup(data: &[u8], n: usize, size: usize, planes_in: bool) -> Result<Vec<u8
     Ok(out)
 }
 
-/// Undo bitshuffle's transpose of `n` elements of `size` bytes (`n` a multiple of 8): bit
-/// `k` of byte `b` of element `j` is stored at bit `j % 8` of byte
-/// `(b * 8 + k) * n / 8 + j / 8`.
+/// Undo the bitshuffle transpose of `n` elements of `size` bytes, where `n` is a multiple of 8.
+/// Bit `k` of byte `b` of element `j` is stored at bit `j % 8` of byte `(b * 8 + k) * n / 8 + j /
+/// 8`.
+///
 /// # Errors
 /// [`Error::Corrupt`] if `n` is not a multiple of 8 or `data` is shorter than `n * size`.
 pub fn untranspose(data: &[u8], n: usize, size: usize) -> Result<Vec<u8>, Error> {
     regroup(data, n, size, true)
 }
 
-/// bitshuffle's transpose (the inverse of [`untranspose`]).
+/// Apply the bitshuffle transpose, the inverse of [`untranspose`].
 ///
 /// # Errors
 /// As for [`untranspose`].
@@ -88,7 +91,7 @@ pub fn transpose(data: &[u8], n: usize, size: usize) -> Result<Vec<u8>, Error> {
 mod tests {
     use super::*;
 
-    /// The forward transpose, straight from the definition.
+    /// Compute the forward transpose directly from its definition.
     fn reference(data: &[u8], n: usize, size: usize) -> Vec<u8> {
         let mut out = vec![0u8; n * size];
         for j in 0..n {

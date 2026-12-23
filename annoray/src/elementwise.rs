@@ -1,22 +1,27 @@
-//! Elementwise operations: `clip`, `round`, `isin`, and the tensor contraction `dot`.
+//! Elementwise operations: `clip`, `round` and `isin`, and the tensor contraction `dot`.
 //!
-//! - `clip(min, max)` is numpy's `minimum(maximum(x, min), max)` (NaN data or bounds give
-//!   NaN; `min > max` gives `max`). Bounds are quantities in any unit of the same kind
-//!   (converted, absolute temperatures included) or data arrays (broadcast and aligned like
-//!   arithmetic, converted likewise). A bare number is a bound in the data's own unit: unlike
-//!   beside a comparison it is unambiguous, as it can only limit the values as they stand.
-//!   Scalar bounds keep the data's type (`f32`, integers when the bound is whole); attributes
-//!   and unit are kept.
-//! - `round(decimals)` is numpy's: half to even, `decimals < 0` rounding to tens, hundreds…
-//!   (integers too, exactly); units and attributes kept.
-//! - `isin(labels)` is a boolean array. Beside data with a unit, numbers are quantities
-//!   (converted into the data's unit first); a bare number only as NaN or a ratio-scale 0, as
-//!   for comparisons. A quantity against data without a unit is an error. Strings, dates and
-//!   durations compare exactly; labels of another kind match nothing. The result has no unit;
-//!   attributes are kept, as xarray.
-//! - `dot` multiplies (units multiply) and sums over the dimensions shared by more than one
-//!   operand (or the ones named), as `xr.dot`/`numpy.einsum`: NaN propagates.
-//! - Lazy data stays lazy (`clip`, `round`, `isin`; `dot` streams its sum).
+//! - `clip(min, max)` computes NumPy's `minimum(maximum(x, min), max)`.
+//!   NaN data or bounds give NaN, and `min > max` gives `max`.
+//!   Bounds are quantities in any unit of the same kind, converted, including absolute
+//!   temperatures.
+//!   Bounds may also be data arrays, broadcast and aligned as in arithmetic and converted likewise.
+//!   A bare number is a bound in the unit of the data.
+//!   Unlike in a comparison, it is unambiguous, because it can only limit the values as they stand.
+//!   Scalar bounds keep the type of the data: `f32`, or an integer type when the bound is whole.
+//!   Attributes and the unit are kept.
+//! - `round(decimals)` follows NumPy: it rounds half to even, and `decimals < 0` rounds to tens,
+//!   hundreds and so on, exactly for integers as well.
+//!   Units and attributes are kept.
+//! - `isin(labels)` returns a boolean array.
+//!   Beside data with a unit, numbers are quantities, converted into the unit of the data first.
+//!   A bare number is accepted there only as NaN or a ratio-scale 0, as for comparisons.
+//!   A quantity against data without a unit is an error.
+//!   Strings, dates and durations compare exactly, and labels of another kind match nothing.
+//!   The result has no unit, and attributes are kept, as in xarray.
+//! - `dot` multiplies the operands, with their units, and sums over the dimensions shared by more
+//!   than one operand, or over the dimensions named, as `xr.dot` and `numpy.einsum` do.
+//!   NaN propagates.
+//! - Lazy data stays lazy for `clip`, `round` and `isin`, and `dot` streams its sum.
 
 use ndarray::ArrayD;
 
@@ -30,11 +35,11 @@ use annoray_units::{Unit, UnitKind, UnitPolicy};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ClipBound {
-    /// A bare number, in the data's own unit.
+    /// A bare number, in the unit of the data.
     Value(f64),
-    /// A number in another unit of the same kind (converted).
+    /// A number in another unit of the same kind, which is converted.
     Quantity(f64, Unit),
-    /// An array, broadcast and aligned against the data (its unit converted).
+    /// An array, broadcast and aligned against the data, with its unit converted.
     Array(Box<DataArray>),
 }
 
@@ -50,7 +55,8 @@ impl From<DataArray> for ClipBound {
     }
 }
 
-/// `v` as a 0-d array of type `dtype` when it is representable exactly; `None` otherwise.
+/// Return `v` as a 0-d array of type `dtype` when it is exactly representable, and `None`
+/// otherwise.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub(crate) fn scalar_as(dtype: DType, v: f64) -> Option<TypedArray<crate::Owned>> {
     let whole = v.fract() == 0.0 && v.abs() < 9.0e15;
@@ -96,7 +102,7 @@ fn bound_array<S: Repr>(da: &DataArrayBase<S>, b: &ClipBound) -> Result<DataArra
     }
 }
 
-/// numpy's `round` of an integer to `10^-decimals` (`decimals < 0`), half to even.
+/// Round an integer to `10^-decimals` with `decimals < 0`, half to even, as NumPy's `round` does.
 fn round_int(x: i128, step: i128) -> Option<i128> {
     let q = x.div_euclid(step);
     let r = x.rem_euclid(step);
@@ -155,7 +161,7 @@ fn rounded(t: &TypedArray<crate::Owned>, decimals: i32) -> Result<TypedArray<cra
     })
 }
 
-/// Test elements, by the kind they match.
+/// The test elements, grouped by the kind of value they match.
 #[derive(Default, Clone)]
 struct Wanted {
     numbers: Vec<f64>,
@@ -232,10 +238,10 @@ fn membership(t: &TypedArray<crate::Owned>, w: &Wanted) -> ArrayD<bool> {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// [`DataArrayBase::round`] of the values.
+    /// Apply [`DataArrayBase::round`] to the values.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::round`].
+    /// The same errors as [`DataArrayBase::round`].
     pub fn round(&self, decimals: i32) -> Result<Variable> {
         if self.is_lazy() {
             return self.lazy_map("round", move |t| rounded(&t, decimals));
@@ -251,10 +257,10 @@ impl<S: Repr> VariableBase<S> {
         Ok(out)
     }
 
-    /// [`DataArrayBase::isin`] of the values.
+    /// Apply [`DataArrayBase::isin`] to the values.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::isin`].
+    /// The same errors as [`DataArrayBase::isin`].
     pub fn isin(&self, labels: &[Label]) -> Result<Variable> {
         let w = wanted(labels, self.unit())?;
         let mut out = if self.is_lazy() {
@@ -274,13 +280,15 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Limit the values to `[min, max]` (either may be `None`); see the module notes. With
-    /// neither bound the data is returned unchanged.
+    /// Limit the values to `[min, max]`, where either bound may be `None`; see the module
+    /// documentation.
+    /// Without either bound, the data is returned unchanged.
     ///
     /// # Errors
-    /// Unit errors (a bound of another kind; a bare number, or bare-number array, against data
-    /// with a unit, unless NaN or a ratio-scale 0); alignment errors for array bounds; [`CoreError::UnsupportedDType`] for
-    /// non-numeric data.
+    /// Unit errors, for a bound of another kind, or for a bare number or an array of bare numbers
+    /// against data with a unit, unless it is NaN or a ratio-scale 0.
+    /// Alignment errors for array bounds.
+    /// [`CoreError::UnsupportedDType`] for data that is not numeric.
     pub fn clip(&self, min: Option<ClipBound>, max: Option<ClipBound>) -> Result<DataArray> {
         let mut out = self.to_owned();
         for (b, op) in [(min, BinOp::Max), (max, BinOp::Min)] {
@@ -296,11 +304,12 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(out)
     }
 
-    /// Round to `decimals` (negative: to tens, hundreds…), numpy's half-to-even rounding.
+    /// Round to `decimals` decimal places, half to even as NumPy does; a negative `decimals`
+    /// rounds to tens, hundreds and so on.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for non-numeric data; [`CoreError::ArithmeticOverflow`]
-    /// when rounding an integer leaves its type.
+    /// [`CoreError::UnsupportedDType`] for data that is not numeric.
+    /// [`CoreError::ArithmeticOverflow`] when rounding an integer leaves the range of its type.
     pub fn round(&self, decimals: i32) -> Result<DataArray> {
         Ok(DataArrayBase::from_parts(
             self.name().cloned(),
@@ -312,10 +321,11 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// Whether each value is one of `labels` (see the module notes).
+    /// Return whether each value is one of `labels`; see the module documentation.
     ///
     /// # Errors
-    /// A quantity label against data without a unit, or of another kind.
+    /// An error for a quantity label against data without a unit, or against data in a unit of
+    /// another kind.
     pub fn isin(&self, labels: &[Label]) -> Result<DataArray> {
         Ok(DataArrayBase::from_parts(
             self.name().cloned(),
@@ -327,11 +337,11 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// The product with `other` summed over their shared dimensions (or over `dims`); see
+    /// Return the product with `other` summed over their shared dimensions, or over `dims`; see
     /// [`dot`].
     ///
     /// # Errors
-    /// As for [`dot`].
+    /// The same errors as [`dot`].
     pub fn dot<R: Repr>(
         &self,
         other: &DataArrayBase<R>,
@@ -341,13 +351,17 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// The product of `arrays` summed over `dims`, or by default over every dimension that more
-/// than one of them has (`xr.dot`). Units multiply; NaN propagates (no skipping); integers
-/// stay integers.
+/// Return the product of `arrays` summed over `dims`, or by default over every dimension that more
+/// than one of them has, as `xr.dot` does.
+/// Units multiply.
+/// NaN propagates without being skipped.
+/// Integers stay integers.
 ///
 /// # Errors
-/// [`CoreError::NoSuchDim`] for a dimension none has; unit errors of multiplication;
-/// alignment errors; [`CoreError::InvalidReduction`] without arrays.
+/// [`CoreError::NoSuchDim`] for a dimension that no array has.
+/// The unit errors of multiplication.
+/// Alignment errors.
+/// [`CoreError::InvalidReduction`] if `arrays` is empty.
 pub fn dot(arrays: &[&DataArray], dims: Option<&[&str]>) -> Result<DataArray> {
     let (first, rest) = arrays
         .split_first()
@@ -422,11 +436,12 @@ fn numeric(d: DType) -> bool {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::clip`] of every numeric data variable (others unchanged). Array
-    /// bounds apply to every variable.
+    /// Apply [`DataArrayBase::clip`] to every numeric data variable, leaving the others
+    /// unchanged.
+    /// Array bounds apply to every variable.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::clip`].
+    /// The same errors as [`DataArrayBase::clip`].
     pub fn clip(&self, min: Option<ClipBound>, max: Option<ClipBound>) -> Result<Dataset> {
         per_data_var(self, |da| {
             if !numeric(da.variable().dtype()) {
@@ -438,10 +453,11 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// [`DataArrayBase::round`] of every numeric data variable (others unchanged).
+    /// Apply [`DataArrayBase::round`] to every numeric data variable, leaving the others
+    /// unchanged.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::round`].
+    /// The same errors as [`DataArrayBase::round`].
     pub fn round(&self, decimals: i32) -> Result<Dataset> {
         per_data_var(self, |da| {
             if !numeric(da.variable().dtype()) {
@@ -451,10 +467,10 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// [`DataArrayBase::isin`] of every data variable.
+    /// Apply [`DataArrayBase::isin`] to every data variable.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::isin`].
+    /// The same errors as [`DataArrayBase::isin`].
     pub fn isin(&self, labels: &[Label]) -> Result<Dataset> {
         per_data_var(self, |da| Ok(Some(da.variable().isin(labels)?)))
     }

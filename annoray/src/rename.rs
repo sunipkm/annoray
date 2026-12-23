@@ -1,10 +1,11 @@
-//! Renaming a dataset's variables and dimensions (xarray's `rename`, `rename_vars`,
-//! `rename_dims`), adding a dimension to every data variable (`expand_dims`), and dropping a
-//! data array's coordinates (`drop_vars`).
+//! Renaming the variables and dimensions of a dataset (`rename`, `rename_vars` and `rename_dims`
+//! of xarray), adding a dimension to every data variable (`expand_dims`), and dropping the
+//! coordinates of a data array (`drop_vars`).
 //!
-//! Renames apply all at once, so two names can be swapped. A coordinate renamed away from
-//! its dimension's name stops being that dimension's index (xarray keeps the index under the
-//! new name); [`DatasetBase::swap_dims`] makes it the index again.
+//! Renames apply all at once, so two names can be swapped.
+//! A coordinate renamed away from the name of its dimension stops being the index of that
+//! dimension, whereas xarray keeps the index under the new name.
+//! [`DatasetBase::swap_dims`] makes it the index again.
 
 use indexmap::IndexMap;
 
@@ -12,7 +13,7 @@ use crate::{
     CoreError, DataArray, DataArrayBase, Dataset, DatasetBase, Name, Repr, Result, Variable,
 };
 
-/// The new name of `name` under `pairs`, or `name` itself.
+/// Return the new name of `name` under `pairs`, or `name` itself.
 fn renamed(pairs: &[(&str, &str)], name: &Name) -> Name {
     pairs
         .iter()
@@ -21,12 +22,12 @@ fn renamed(pairs: &[(&str, &str)], name: &Name) -> Name {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Variables (data variables and coordinates) and dimensions renamed, `old → new` (a
-    /// name may be both a variable and a dimension; both are renamed).
+    /// Rename variables (data variables and coordinates) and dimensions, `old → new`.
+    /// A name may be both a variable and a dimension, and both are then renamed.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] for a name that is neither; [`CoreError::NameConflict`]
-    /// or [`CoreError::DuplicateDim`] if a new name is taken.
+    /// [`CoreError::NoSuchVariable`] for a name that is neither; [`CoreError::NameConflict`] or
+    /// [`CoreError::DuplicateDim`] if a new name is taken.
     pub fn rename(&self, pairs: &[(&str, &str)]) -> Result<Dataset> {
         let dims = self.dims();
         for (old, _) in pairs {
@@ -49,10 +50,10 @@ impl<S: Repr> DatasetBase<S> {
         self.renamed(&vars, &dim_pairs)
     }
 
-    /// Variables (data variables and coordinates) renamed, `old → new`; dimensions kept.
+    /// Rename variables (data variables and coordinates), `old → new`, keeping the dimensions.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] for a name that is not a variable;
+    /// [`CoreError::NoSuchVariable`] for a name that is not a variable, and
     /// [`CoreError::NameConflict`] if a new name is taken.
     pub fn rename_vars(&self, pairs: &[(&str, &str)]) -> Result<Dataset> {
         if let Some((old, _)) = pairs.iter().find(|(o, _)| !self.contains(o)) {
@@ -61,12 +62,13 @@ impl<S: Repr> DatasetBase<S> {
         self.renamed(pairs, &[])
     }
 
-    /// Dimensions renamed, `old → new`; variable names kept (a dimension coordinate stays,
-    /// along the renamed dimension).
+    /// Rename dimensions, `old → new`, keeping the variable names.
+    /// A dimension coordinate stays, along the renamed dimension.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`] for a name that is not a dimension;
-    /// [`CoreError::DuplicateDim`] if a new name is already a dimension.
+    /// [`CoreError::NoSuchDim`] for a name that is not a dimension, and [`CoreError::DuplicateDim`]
+    /// if
+    /// a new name is already a dimension.
     pub fn rename_dims(&self, pairs: &[(&str, &str)]) -> Result<Dataset> {
         let dims = self.dims();
         if let Some((old, _)) = pairs.iter().find(|(o, _)| !dims.iter().any(|d| d == *o)) {
@@ -106,13 +108,16 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// A new length-1 dimension `dim` in every data variable, at position `axis` (counted
-    /// from the end when negative); coordinates are unchanged, except a scalar coordinate
-    /// named `dim`, which becomes its coordinate.
+    /// Add a new dimension `dim` of length 1 to every data variable, at position `axis` (counted
+    /// from
+    /// the end when negative).
+    /// Coordinates are unchanged, except a scalar coordinate named `dim`, which becomes the
+    /// coordinate
+    /// of the dimension.
     ///
     /// # Errors
-    /// [`CoreError::DuplicateDim`] if the dataset has the dimension;
-    /// [`CoreError::InvalidReduction`] for an axis out of range for some variable.
+    /// [`CoreError::DuplicateDim`] if the dataset has the dimension, and
+    /// [`CoreError::InvalidReduction`] for an axis out of range for a variable.
     pub fn expand_dims(&self, dim: &str, axis: isize) -> Result<Dataset> {
         let name = Name::from(dim);
         if self.dims().contains(&name) {
@@ -136,8 +141,8 @@ impl<S: Repr> DatasetBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The data array without the named coordinates (xarray's `DataArray.drop_vars`); a
-    /// dimension coordinate may be dropped, leaving the dimension without labels.
+    /// Return the data array without the named coordinates (`DataArray.drop_vars` of xarray).
+    /// A dimension coordinate may be dropped, which leaves the dimension without labels.
     ///
     /// # Errors
     /// [`CoreError::NoSuchVariable`] for a name that is not a coordinate.

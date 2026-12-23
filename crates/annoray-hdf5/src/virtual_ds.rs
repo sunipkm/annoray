@@ -1,13 +1,15 @@
-//! Virtual datasets (layout class 3): values gathered from other datasets, in this file or
-//! others, by mappings from a selection of each source to a selection of the virtual
-//! dataset. The mappings are a global heap object (`H5D__virtual_load_layout`): a version, a
-//! count, and per mapping the source file (`.` for this one) and dataset names, the source
-//! selection and the virtual selection, then a checksum. Elements map in order: the k-th
-//! selected element of the source (row-major for hyperslabs, listed order for points) goes
-//! to the k-th of the virtual selection. Elements no mapping covers hold the fill value.
+//! Virtual datasets (layout class 3), whose values are gathered from other datasets, in this file
+//! or in others.
+//! Each mapping maps a selection of a source to a selection of the virtual dataset.
+//! The mappings are a global heap object (`H5D__virtual_load_layout`).
+//! The object holds a version and a count; then, per mapping, the names of the source file (`.` for
+//! this file) and dataset, the source selection and the virtual selection; and finally a checksum.
+//! Elements map in order: the k-th selected element of the source (in row-major order for
+//! hyperslabs, in listed order for points) goes to the k-th element of the virtual selection.
+//! Elements that no mapping covers hold the fill value.
 //!
-//! Unlimited mappings and `printf`-style source names (`%b`) are not supported; nor is type
-//! conversion: a source must store the virtual dataset's own type.
+//! Unlimited mappings and `printf`-style source names (`%b`) are not supported.
+//! Type conversion is not supported either: a source must store the type of the virtual dataset.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -17,10 +19,12 @@ use crate::ck::Ck;
 use crate::cursor::Cursor;
 use crate::{Dataset, Error, File, Node, bad};
 
-/// Virtual datasets whose sources are virtual, nested at most this deep (a cycle otherwise).
+/// The maximum nesting depth of virtual datasets whose sources are virtual; a deeper nesting is
+/// treated as a cycle.
 const MAX_DEPTH: usize = 8;
 
-/// Selections expanded to more boxes than this are refused (a corrupt or hostile mapping).
+/// The maximum number of boxes to which a selection is expanded; a larger selection is rejected as
+/// corrupt or hostile.
 const MAX_BOXES: u64 = 1 << 22;
 
 thread_local! {
@@ -32,9 +36,9 @@ thread_local! {
 enum Selection {
     All,
     None,
-    /// Points, in their order.
+    /// Points, in their listed order.
     Points(Vec<Vec<u64>>),
-    /// Hyperslab blocks: `(start, count)` per block.
+    /// Hyperslab blocks, as `(start, count)` per block.
     Boxes(Vec<(Vec<u64>, Vec<u64>)>),
 }
 
@@ -55,7 +59,7 @@ fn uint(c: &mut Cursor<'_>, size: u8) -> Result<u64, Error> {
     }
 }
 
-/// `true` for the encoded "unlimited" of a `size`-byte field.
+/// Whether `v` is the encoded unlimited value of a `size`-byte field.
 fn unlimited(v: u64, size: u8) -> bool {
     match size {
         2 => v == u64::from(u16::MAX),
@@ -64,7 +68,7 @@ fn unlimited(v: u64, size: u8) -> bool {
     }
 }
 
-/// A serialized selection (`H5S_select_deserialize`).
+/// Parse a serialized selection (`H5S_select_deserialize`).
 fn selection(c: &mut Cursor<'_>) -> Result<Selection, Error> {
     let kind = c.u32()?;
     let version = c.u32()?;
@@ -191,7 +195,7 @@ fn c_string(c: &mut Cursor<'_>) -> Result<String, Error> {
     Ok(s)
 }
 
-/// The mappings of a virtual dataset (its global heap object `index` at `heap`).
+/// The mappings of a virtual dataset, read from its global heap object `index` at `heap`.
 fn mappings(file: &File, heap: u64, index: u32) -> Result<Vec<Mapping>, Error> {
     let objects = crate::dtype::global_heap(file, heap)?;
     let block = u16::try_from(index)
@@ -257,7 +261,7 @@ fn mappings(file: &File, heap: u64, index: u32) -> Result<Vec<Mapping>, Error> {
     Ok(out)
 }
 
-/// The source dataset a mapping names.
+/// The source dataset that a mapping names.
 fn source(vds: &Dataset, m: &Mapping) -> Result<Dataset, Error> {
     let file = if m.file == "." {
         vds.file.clone()
@@ -278,7 +282,8 @@ fn source(vds: &Dataset, m: &Mapping) -> Result<Dataset, Error> {
     }
 }
 
-/// A selection as boxes over `shape` (`All` is one box; points are boxes of one element).
+/// A selection as boxes over `shape`, where `All` is one box and each point is a box of one
+/// element.
 fn boxes(sel: &Selection, shape: &[u64]) -> Vec<(Vec<u64>, Vec<u64>)> {
     match sel {
         Selection::All => vec![(vec![0; shape.len()], shape.to_vec())],
@@ -288,14 +293,14 @@ fn boxes(sel: &Selection, shape: &[u64]) -> Vec<(Vec<u64>, Vec<u64>)> {
     }
 }
 
-/// The extents of a box other than 1, in order (two boxes with the same such extents list
-/// their elements in the same row-major order).
+/// The extents of a box that differ from 1, in order.
+/// Two boxes with the same such extents list their elements in the same row-major order.
 fn squeezed(count: &[u64]) -> Vec<u64> {
     count.iter().copied().filter(|c| *c != 1).collect()
 }
 
-/// Every selected element's row-major index over `shape`: in row-major order for
-/// hyperslabs, in their order for points.
+/// The row-major index over `shape` of every selected element, in row-major order for hyperslabs
+/// and in listed order for points.
 fn elements(sel: &Selection, shape: &[u64]) -> Result<Vec<u64>, Error> {
     let flat = |p: &[u64]| -> Option<u64> {
         p.iter().zip(shape).try_fold(0u64, |a, (x, d)| {
@@ -334,8 +339,9 @@ fn to_usize(v: &[u64]) -> Result<Vec<usize>, Error> {
         .collect()
 }
 
-/// Copy the box `[start, start + count)` of virtual dataset `vds` (of `shape`) into `out`
-/// (C order, `esize` bytes per element, holding the fill value).
+/// Copy the box `[start, start + count)` of the virtual dataset `vds`, of shape `shape`, into
+/// `out`.
+/// The buffer `out` is in C order with `esize` bytes per element, and already holds the fill value.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place(
     vds: &Dataset,
@@ -392,8 +398,8 @@ fn place_mappings(
     Ok(())
 }
 
-/// One source box onto one virtual box with the same extents (other than 1s): the part
-/// inside the requested box is read from the source as a box and copied.
+/// Map one source box onto one virtual box with the same extents, ignoring extents of 1.
+/// The part inside the requested box is read from the source as a box and copied.
 #[allow(clippy::too_many_arguments)]
 fn place_box_mapping(
     src: &Dataset,
@@ -481,7 +487,7 @@ fn place_box_mapping(
     crate::copy_box(&tmp, &dims, &from, out, count, start, &from, &to, esize)
 }
 
-/// Any other mapping: element by element, from the source selection's bounding box.
+/// Map any other selection element by element, from the bounding box of the source selection.
 #[allow(clippy::too_many_arguments)]
 fn place_elements(
     src: &Dataset,

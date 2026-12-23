@@ -1,9 +1,11 @@
-//! JSON with Python's non-finite floats. zarr-python writes attributes with Python's `json`,
-//! which spells NaN and the infinities as the bare tokens `NaN`, `Infinity` and `-Infinity`:
-//! not JSON, so a strict parser refuses the whole file. Reading turns each bare token into a
-//! marker string (a NUL, then the token: no text a writer means holds that), which
-//! [`special_float`] reads back; writing turns markers back into bare tokens, so attributes
-//! round-trip with zarr-python and a string `"NaN"` stays a string.
+//! JSON with the non-finite floating-point values of Python.
+//! The Python package zarr-python writes attributes with the `json` module, which spells NaN and
+//! the infinities as the bare tokens `NaN`, `Infinity` and `-Infinity`.
+//! These tokens are not JSON, so a strict parser rejects the whole file.
+//! Reading turns each bare token into a marker string (a NUL character followed by the token, which
+//! no intended text contains), which [`special_float`] reads back.
+//! Writing turns the markers back into bare tokens, so attributes round-trip with zarr-python and a
+//! string `"NaN"` stays a string.
 
 use std::borrow::Cow;
 
@@ -20,15 +22,15 @@ fn marker(token: &str) -> String {
     format!("\u{0}{token}")
 }
 
-/// The non-finite float a marker stands for (`None` for any other value).
+/// The non-finite floating-point value that a marker stands for, or `None` for any other value.
 #[must_use]
 pub fn special_float(v: &Value) -> Option<f64> {
     let s = v.as_str()?.strip_prefix('\u{0}')?;
     TOKENS.iter().find(|(t, _)| *t == s).map(|(_, f)| *f)
 }
 
-/// A float as an attribute value: a number, or for NaN and the infinities a marker, written
-/// as the bare token.
+/// A floating-point value as an attribute value: a number, or a marker for NaN and the infinities,
+/// which is written as the bare token.
 #[must_use]
 pub fn float_value(f: f64) -> Value {
     if f.is_finite() {
@@ -45,7 +47,7 @@ pub fn float_value(f: f64) -> Value {
     }
 }
 
-/// `text` with every bare token outside string literals quoted as its marker.
+/// The text `text` with every bare token outside string literals quoted as its marker.
 pub(crate) fn quote_bare_tokens(text: &[u8]) -> Cow<'_, [u8]> {
     // Most files have none: no copy then.
     let candidate = |b: u8| b == b'N' || b == b'I';

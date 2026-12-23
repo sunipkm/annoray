@@ -1,4 +1,4 @@
-"""``.loc``: label-based indexing with positional or named keys (xarray's ``.loc``)."""
+"""The ``.loc`` indexer: label-based indexing with positional or named keys, as in xarray."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ from typing import Any
 
 
 class LocIndexer:
-    """``obj.loc[key]``: ``obj.sel`` with the key given by position (``da.loc[10.0, "a"]``,
-    ``da.loc[..., 2.0]``, slices of labels) or as a mapping of dimension names
-    (``ds.loc[{"x": 10.0}]``). Read only: annoray's values are immutable (``put_sel`` returns
-    an updated copy)."""
+    """The indexer ``obj.loc[key]``, which calls ``obj.sel`` with the key.
+
+    The key is given by position (``da.loc[10.0, "a"]``, ``da.loc[..., 2.0]``, slices of
+    labels) or as a mapping of dimension names (``ds.loc[{"x": 10.0}]``).
+    The indexer is read-only, because the values of annoray are immutable.
+    The method ``put_sel`` returns an updated copy instead."""
 
     __slots__ = ("_obj",)
 

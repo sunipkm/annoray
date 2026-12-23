@@ -1,6 +1,7 @@
-//! HDF5-specific filters: the Bitshuffle filter's framing, scale-offset and N-bit (the general
-//! codecs live in `annoray-codecs`). Each treats its input as untrusted: reads are
-//! bounds-checked, arithmetic is checked, and output is limited to the chunk's expected size.
+//! The HDF5-specific filters: the framing of the Bitshuffle filter, scale-offset, N-bit and SZIP.
+//! The general codecs are in `annoray-codecs`.
+//! Each filter treats its input as untrusted: reads are bounds-checked, arithmetic is checked, and
+//! output is limited to the expected size of the chunk.
 
 pub(crate) mod bitshuffle;
 pub(crate) mod nbit;
@@ -11,7 +12,7 @@ use crate::Error;
 
 use crate::bad;
 
-/// An error in a named codec.
+/// An error of a named codec.
 pub(crate) fn corrupt(codec: &str) -> Error {
     bad(format!("{codec}: corrupt chunk"))
 }

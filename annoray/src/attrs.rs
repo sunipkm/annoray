@@ -1,19 +1,20 @@
-//! Variable and dataset attributes.
+//! Attributes of variables and datasets.
 
 use indexmap::IndexMap;
 
 use crate::Name;
 
-/// Ordered attribute map, as in netCDF.
+/// An ordered map of attributes, as in netCDF.
 pub type Attrs = IndexMap<Name, AttrValue>;
 
-/// An attribute value. Numeric attributes are always 1-D, as in netCDF.
+/// An attribute value.
+/// Numeric attributes are always 1-D, as in netCDF.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 #[allow(missing_docs)]
 pub enum AttrValue {
     Str(String),
-    /// A list of strings (netCDF-4 `NC_STRING` attributes).
+    /// A list of strings, as in netCDF-4 `NC_STRING` attributes.
     Strs(Vec<String>),
     I8(Vec<i8>),
     I16(Vec<i16>),
@@ -28,9 +29,10 @@ pub enum AttrValue {
 }
 
 impl AttrValue {
-    /// The attribute as one string: `Str`, or `Strs` of one element (netCDF4-python and
-    /// xarray write non-ASCII text as a one-element `NC_STRING` array, and read both forms as
-    /// one `str`). `None` for anything else.
+    /// Return the attribute as one string, for a `Str` or for a `Strs` of one element.
+    /// Both netCDF4-python and xarray write non-ASCII text as an `NC_STRING` array of one element,
+    /// and read both forms as one `str`.
+    /// Returns `None` for any other value.
     #[must_use]
     pub fn as_text(&self) -> Option<&str> {
         match self {
@@ -80,9 +82,10 @@ numeric_attr!(
     I8 i8, I16 i16, I32 i32, I64 i64, U8 u8, U16 u16, U32 u32, U64 u64, F32 f32, F64 f64,
 );
 
-/// The attributes of an operation's result from its operands' (xarray's
-/// `combine_attrs="drop_conflicts"`, the default since `keep_attrs` became true): the union,
-/// without the keys the operands give different values.
+/// Return the attributes of the result of an operation from those of its operands, as xarray's
+/// default `combine_attrs="drop_conflicts"` does.
+/// The result is the union of the attributes, without the keys to which the operands give different
+/// values.
 pub(crate) fn drop_conflicts(a: &Attrs, b: &Attrs) -> Attrs {
     let mut out: Attrs = a
         .iter()

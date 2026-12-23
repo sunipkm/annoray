@@ -1,33 +1,42 @@
-//! Calculus along a coordinate (xarray's `differentiate`, `integrate`,
-//! `cumulative_integrate`) and least-squares polynomial fits (`polyfit`, `polyval`), with
+//! Calculus along a coordinate, as xarray's `differentiate`, `integrate` and
+//! `cumulative_integrate`, and least-squares polynomial fits, as `polyfit` and `polyval`, with
 //! units.
 //!
-//! - Derivatives are numpy's `gradient`: second-order central differences inside (exact for
-//!   uneven spacing), first- or second-order one-sided differences at the ends. Integrals are
-//!   the trapezoidal rule (`cumulative_integrate` starts at zero). NaN propagates.
-//! - Units: a derivative has the data's unit over the coordinate's (both as differences, so
-//!   °C data along a °C axis gives K/K); an integral has the data's unit times the
-//!   coordinate's step, and refuses data in an interval or logarithmic unit (°C, dB), whose
-//!   integral has no meaning.
-//! - Time coordinates (dates, CF dates, time deltas) are steps in seconds unless `time_unit`
-//!   names another time unit; the result carries that unit. xarray defaults to the
-//!   coordinate's own resolution (nanoseconds) and attaches nothing, so its numbers differ
-//!   by the factor the unit states.
-//! - `polyfit` is xarray's: a Vandermonde design scaled column by column, solved by SVD with
-//!   numpy's `rcond` cut-off (minimum-norm for deficient ranks). NaN values (and NaN
-//!   coordinates) are skipped per lane unless `skipna` is `false`, which gives NaN
-//!   coefficients for such lanes. Coefficients carry no unit (each degree has another);
-//!   their attributes `x_units` and `y_units` record the coordinate's and data's units, so
-//!   the coefficient of degree `k` is in `y_units / x_units^k` and [`polyval`] restores the
-//!   unit. Time coordinates are fitted in seconds since 1970-01-01.
-//! - Deviations from xarray's `polyfit`: residuals and the covariance are computed per lane
-//!   from the points actually used (xarray uses the full design for the covariance even
-//!   when it skipped NaN values, and gives the unscaled covariance without the other
-//!   dimensions); the singular values always run along `degree` (NaN-padded when there are
-//!   fewer points than coefficients; xarray pads by the rank deficit and fails on the
-//!   length); a scaled covariance from a lane with no more points than coefficients is NaN;
-//!   the covariance of a lane whose design is rank-deficient is NaN (xarray's `inv` raises).
-//! - Lazy data is read in slabs along another dimension (whole lanes are needed).
+//! - Derivatives are computed as NumPy's `gradient` computes them.
+//!   Inside the array they are second-order central differences, which are exact for uneven
+//!   spacing.
+//!   At the ends they are first- or second-order one-sided differences.
+//!   Integrals use the trapezoidal rule, and `cumulative_integrate` starts at zero.
+//!   NaN propagates.
+//! - A derivative has the unit of the data over the unit of the coordinate, both taken as
+//!   differences, so °C data along a °C axis gives K/K.
+//!   An integral has the unit of the data times the unit of the coordinate step.
+//!   Data in an interval or logarithmic unit, such as °C or dB, is rejected by integration, because
+//!   its integral has no meaning.
+//! - Time coordinates (dates, CF dates and time deltas) give steps in seconds, unless `time_unit`
+//!   names another time unit, and the result carries that unit.
+//!   By contrast, xarray uses the resolution of the coordinate itself (nanoseconds) and attaches no
+//!   unit, so its numbers differ by the factor that the unit states.
+//! - `polyfit` follows xarray: a Vandermonde design scaled column by column is solved by singular
+//!   value decomposition (SVD) with NumPy's `rcond` cut-off, giving the minimum-norm solution for
+//!   deficient ranks.
+//!   NaN values and NaN coordinates are skipped in each lane, unless `skipna` is `false`, which
+//!   gives NaN coefficients for such lanes.
+//!   The coefficients carry no unit, because each degree has a different one.
+//!   Their attributes `x_units` and `y_units` record the units of the coordinate and of the data,
+//!   so the coefficient of degree `k` is in `y_units / x_units^k`, and [`polyval`] restores the
+//!   unit.
+//!   Time coordinates are fitted in seconds since 1970-01-01.
+//! - The following points depart from xarray's `polyfit`.
+//!   The residuals and the covariance are computed for each lane from the points actually used.
+//!   By contrast, xarray uses the full design for the covariance even when it skipped NaN values,
+//!   and gives the unscaled covariance without the other dimensions.
+//!   The singular values always run along `degree`, padded with NaN when there are fewer points
+//!   than coefficients, whereas xarray pads by the rank deficit and fails on the length.
+//!   A scaled covariance from a lane with no more points than coefficients is NaN.
+//!   The covariance of a lane whose design is rank-deficient is NaN, where xarray's `inv` raises an
+//!   error.
+//! - Lazy data is read in slabs along another dimension, because whole lanes are required.
 
 use annoray_units::{Unit, UnitError, UnitKind};
 use indexmap::IndexMap;
@@ -48,16 +57,16 @@ fn invalid(reason: impl Into<String>) -> CoreError {
 pub(crate) struct Positions {
     pub(crate) dim: Name,
     pub(crate) x: Vec<f64>,
-    /// The unit of `x` (absolute: °C stays °C).
+    /// The unit of `x`, as an absolute unit: °C stays °C.
     pub(crate) unit: Option<Unit>,
 }
 
-/// How to place time coordinates on a number line.
+/// The placement of time coordinates on a number line.
 #[derive(Clone, Copy)]
 pub(crate) enum Origin {
-    /// Relative to the first valid time (steps only matter).
+    /// Relative to the first valid time, when only the steps matter.
     First,
-    /// Since 1970-01-01 (`polyfit`, as xarray).
+    /// Since 1970-01-01, as xarray's `polyfit` places them.
     Unix,
 }
 
@@ -130,7 +139,7 @@ pub(crate) fn positions<C: Repr>(
     }
 }
 
-/// The unit of a derivative: the data's step per coordinate step.
+/// Return the unit of a derivative: the step of the data per step of the coordinate.
 fn per(data: Option<&Unit>, x: Option<&Unit>) -> Result<Option<Unit>> {
     Ok(match (data.map(Unit::delta), x.map(Unit::delta)) {
         (None, None) => None,
@@ -140,7 +149,8 @@ fn per(data: Option<&Unit>, x: Option<&Unit>) -> Result<Option<Unit>> {
     })
 }
 
-/// The unit of an integral: the data's unit times the coordinate step. Ratio-scale data only.
+/// Return the unit of an integral: the unit of the data times the coordinate step.
+/// Only data on a ratio scale is accepted.
 fn times(data: Option<&Unit>, x: Option<&Unit>) -> Result<Option<Unit>> {
     if let Some(u) = data
         && !matches!(u.kind(), UnitKind::Linear)
@@ -159,12 +169,13 @@ fn times(data: Option<&Unit>, x: Option<&Unit>) -> Result<Option<Unit>> {
     })
 }
 
-/// Consecutive steps `x[i+1] − x[i]`.
+/// Return the consecutive steps `x[i+1] − x[i]`.
 fn steps(x: &[f64]) -> Vec<f64> {
     x.iter().zip(x.iter().skip(1)).map(|(a, b)| b - a).collect()
 }
 
-/// numpy's `gradient` of `f` at positions `x` (`f.len() > edge_order`, checked by callers).
+/// Return NumPy's `gradient` of `f` at positions `x`.
+/// Callers check that `f.len() > edge_order`.
 fn gradient(f: &[f64], x: &[f64], second_order_edges: bool) -> Vec<f64> {
     let h = steps(x);
     // Even spacing (all steps equal) takes numpy's simpler formulas.
@@ -224,7 +235,7 @@ fn gradient(f: &[f64], x: &[f64], second_order_edges: bool) -> Vec<f64> {
         .collect()
 }
 
-/// The trapezoidal areas between consecutive points.
+/// Return the trapezoidal areas between consecutive points.
 fn trapezoids<'a>(f: &'a [f64], x: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
     f.iter()
         .zip(f.iter().skip(1))
@@ -232,7 +243,7 @@ fn trapezoids<'a>(f: &'a [f64], x: &'a [f64]) -> impl Iterator<Item = f64> + 'a 
         .map(|((a, b), d)| d * (a + b) / 2.0)
 }
 
-/// `f` of every lane of `data` along `axis`, giving lanes of `len`.
+/// Apply `f` to every lane of `data` along `axis`, giving lanes of length `len`.
 fn along(
     data: &ArrayD<f64>,
     axis: usize,
@@ -256,7 +267,8 @@ fn along(
     Ok(out)
 }
 
-/// Numeric values as `f64` (not booleans, strings or times), and whether they were `f32`.
+/// Return numeric values as `f64`, and whether they were `f32`.
+/// Booleans, strings and times are not numeric.
 fn numbers<S: Repr>(v: &VariableBase<S>) -> Result<(ArrayD<f64>, bool)> {
     let typed = v.typed()?;
     Ok((
@@ -296,18 +308,21 @@ fn owned_coords<C: Repr>(coords: &IndexMap<Name, VariableBase<C>>) -> IndexMap<N
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The derivative along the one-dimensional coordinate `coord` (numpy's `gradient`):
-    /// `edge_order` 1 or 2 sets the accuracy of the one-sided differences at the ends.
-    /// `time_unit` (a time unit; seconds by default) sets the step of a time coordinate.
-    /// The unit is the data's over the coordinate's; `f32` stays `f32`, integers become
-    /// `f64`; coordinates are kept, attributes dropped.
+    /// Return the derivative along the one-dimensional coordinate `coord`, as NumPy's `gradient`
+    /// computes it.
+    /// `edge_order`, 1 or 2, sets the accuracy of the one-sided differences at the ends.
+    /// `time_unit`, a time unit with seconds as the default, sets the step of a time coordinate.
+    /// The unit is the unit of the data over the unit of the coordinate.
+    /// `f32` data stays `f32`, and integers become `f64`.
+    /// Coordinates are kept, and attributes are dropped.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] without such a coordinate;
-    /// [`CoreError::InvalidReduction`] for a multi-dimensional or string coordinate, an
-    /// `edge_order` other than 1 or 2, fewer than `edge_order + 1` points, or a
-    /// `time_unit` along a non-time coordinate; unit errors;
-    /// [`CoreError::UnsupportedDType`] for non-numeric data.
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `coord`.
+    /// [`CoreError::InvalidReduction`] for a multi-dimensional or string coordinate, for an
+    /// `edge_order` other than 1 or 2, for fewer than `edge_order + 1` points, or for a `time_unit`
+    /// along a coordinate that is not a time.
+    /// Unit errors.
+    /// [`CoreError::UnsupportedDType`] for data that is not numeric.
     pub fn differentiate(
         &self,
         coord: &str,
@@ -343,13 +358,15 @@ impl<S: Repr> DataArrayBase<S> {
         })
     }
 
-    /// The integral by the trapezoidal rule along each of `coords` in turn (one-dimensional
-    /// coordinates), removing their dimensions. Units multiply by the coordinate step
-    /// (`time_unit`, seconds by default, for times). The result is `f64`; coordinates along
-    /// the integrated dimensions and attributes are dropped.
+    /// Return the integral by the trapezoidal rule along each of the one-dimensional coordinates
+    /// `coords` in turn, removing their dimensions.
+    /// The unit is multiplied by the unit of the coordinate step, which for times is `time_unit`,
+    /// with seconds as the default.
+    /// The result is `f64`.
+    /// Coordinates along the integrated dimensions, and attributes, are dropped.
     ///
     /// # Errors
-    /// As for [`differentiate`](Self::differentiate) (no minimum length);
+    /// The same errors as [`differentiate`](Self::differentiate), without a minimum length.
     /// [`UnitError::UnsupportedOp`] for data in an interval or logarithmic unit.
     pub fn integrate(&self, coords: &[&str], time_unit: Option<&Unit>) -> Result<DataArray> {
         let mut out = self.to_owned();
@@ -359,12 +376,13 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(out)
     }
 
-    /// The running integral by the trapezoidal rule along each of `coords` in turn,
-    /// starting from zero (scipy's `cumulative_trapezoid` with `initial=0`). Dimensions and
-    /// coordinates are kept; units as for [`integrate`](Self::integrate).
+    /// Return the running integral by the trapezoidal rule along each of `coords` in turn,
+    /// starting from zero, as SciPy's `cumulative_trapezoid` with `initial=0` does.
+    /// Dimensions and coordinates are kept.
+    /// Units are as for [`integrate`](Self::integrate).
     ///
     /// # Errors
-    /// As for [`integrate`](Self::integrate).
+    /// The same errors as [`integrate`](Self::integrate).
     pub fn cumulative_integrate(
         &self,
         coords: &[&str],
@@ -377,15 +395,18 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(out)
     }
 
-    /// A least-squares polynomial fit of degree `deg` along the one-dimensional coordinate
-    /// `coord` (xarray's `polyfit`): a dataset with `polyfit_coefficients` along `degree`
-    /// (highest first) and the other dimensions, plus what `opts` asks for (residuals, rank
-    /// and singular values, covariance). See the module notes on units and NaN.
+    /// Return a least-squares polynomial fit of degree `deg` along the one-dimensional coordinate
+    /// `coord`, as xarray's `polyfit` does.
+    /// The result is a dataset with `polyfit_coefficients` along `degree`, highest degree first,
+    /// and along the other dimensions.
+    /// It also holds the residuals, the rank, the singular values and the covariance when `opts`
+    /// requests them.
+    /// The module documentation describes the handling of units and NaN.
     ///
     /// # Errors
-    /// As for [`differentiate`](Self::differentiate); [`CoreError::InvalidReduction`] for
-    /// weights of the wrong length, or a scaled covariance with no more points than
-    /// coefficients.
+    /// The same errors as [`differentiate`](Self::differentiate).
+    /// [`CoreError::InvalidReduction`] for weights of the wrong length, or for a scaled covariance
+    /// with no more points than coefficients.
     pub fn polyfit(&self, coord: &str, deg: usize, opts: &PolyfitOptions) -> Result<Dataset> {
         let design = Design::new(coord, self.coords().get(coord), deg, opts, self.dims())?;
         let mut out = Dataset::new();
@@ -458,11 +479,12 @@ fn cumulative_once<S: Repr>(
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::differentiate`] of every data variable along the coordinate's
-    /// dimension; the others are kept.
+    /// Apply [`DataArrayBase::differentiate`] to every data variable along the dimension of the
+    /// coordinate.
+    /// The other data variables are kept.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::differentiate`].
+    /// The same errors as [`DataArrayBase::differentiate`].
     pub fn differentiate(
         &self,
         coord: &str,
@@ -475,11 +497,12 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// [`DataArrayBase::integrate`] of every data variable along the coordinates'
-    /// dimensions; variables without them are kept, coordinates along them dropped.
+    /// Apply [`DataArrayBase::integrate`] to every data variable along the dimensions of the
+    /// coordinates.
+    /// Variables without those dimensions are kept, and coordinates along them are dropped.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::integrate`].
+    /// The same errors as [`DataArrayBase::integrate`].
     pub fn integrate(&self, coords: &[&str], time_unit: Option<&Unit>) -> Result<Dataset> {
         let mut out = self.to_owned();
         for c in coords {
@@ -505,11 +528,12 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// [`DataArrayBase::cumulative_integrate`] of every data variable along the
-    /// coordinates' dimensions; the others are kept.
+    /// Apply [`DataArrayBase::cumulative_integrate`] to every data variable along the dimensions
+    /// of the coordinates.
+    /// The other data variables are kept.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::cumulative_integrate`].
+    /// The same errors as [`DataArrayBase::cumulative_integrate`].
     pub fn cumulative_integrate(
         &self,
         coords: &[&str],
@@ -524,12 +548,14 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// [`DataArrayBase::polyfit`] of every data variable along `coord`'s dimension, as
-    /// `<name>_polyfit_coefficients` (and `_residuals`, `_covariance`); variables without
-    /// the dimension are left out. Attributes are kept.
+    /// Apply [`DataArrayBase::polyfit`] to every data variable along the dimension of `coord`.
+    /// The results are named `<name>_polyfit_coefficients`, with `<name>_polyfit_residuals` and
+    /// `<name>_polyfit_covariance` when requested.
+    /// Variables without the dimension are left out.
+    /// Attributes are kept.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::polyfit`].
+    /// The same errors as [`DataArrayBase::polyfit`].
     pub fn polyfit(&self, coord: &str, deg: usize, opts: &PolyfitOptions) -> Result<Dataset> {
         let dims = self.dims();
         let design = Design::new(coord, self.coords().get(coord), deg, opts, &dims)?;
@@ -561,20 +587,20 @@ impl<S: Repr> DatasetBase<S> {
     }
 }
 
-/// Which covariance matrix of the coefficients [`polyfit`](DataArrayBase::polyfit) returns.
+/// The covariance matrix of the coefficients that [`polyfit`](DataArrayBase::polyfit) returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Covariance {
-    /// None (the default).
+    /// No covariance matrix, the default.
     #[default]
     None,
-    /// Scaled by the residual variance (`cov=True`).
+    /// The covariance scaled by the residual variance, as xarray's `cov=True`.
     Scaled,
-    /// Unscaled (`cov="unscaled"`).
+    /// The unscaled covariance, as xarray's `cov="unscaled"`.
     Unscaled,
 }
 
-/// Options of [`polyfit`](DataArrayBase::polyfit), as xarray's keywords.
+/// The options of [`polyfit`](DataArrayBase::polyfit), corresponding to the keywords of xarray.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PolyfitOptions {
     skipna: Option<bool>,
@@ -585,37 +611,39 @@ pub struct PolyfitOptions {
 }
 
 impl PolyfitOptions {
-    /// The defaults: NaN skipped, numpy's `rcond`, no weights, coefficients only.
+    /// Return the default options: NaN values skipped, NumPy's `rcond`, without weights, and
+    /// coefficients only.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Skip NaN values per lane (the default; `false` gives NaN coefficients for lanes with
-    /// NaN).
+    /// Set whether NaN values are skipped in each lane.
+    /// The default is `true`; `false` gives NaN coefficients for lanes that contain NaN.
     #[must_use]
     pub fn skipna(mut self, skipna: bool) -> Self {
         self.skipna = Some(skipna);
         self
     }
 
-    /// Singular values below `rcond` times the largest are treated as zero (default: the
-    /// number of points times machine epsilon).
+    /// Set the ratio to the largest singular value below which singular values are treated as
+    /// zero.
+    /// The default is the number of points times the machine epsilon.
     #[must_use]
     pub fn rcond(mut self, rcond: f64) -> Self {
         self.rcond = Some(rcond);
         self
     }
 
-    /// Weights of the points (multiplying the residuals, as numpy's `w`), one per position
-    /// along the dimension.
+    /// Set the weights of the points, one for each position along the dimension.
+    /// The weights multiply the residuals, as NumPy's `w` does.
     #[must_use]
     pub fn weights(mut self, weights: Vec<f64>) -> Self {
         self.weights = Some(weights);
         self
     }
 
-    /// Also return the residuals (`<name>_polyfit_residuals`), the design's rank
+    /// Also returns the residuals (`<name>_polyfit_residuals`), the rank of the design
     /// (`<coord>_matrix_rank`) and its singular values (`<coord>_singular_values`).
     #[must_use]
     pub fn full(mut self, full: bool) -> Self {
@@ -623,8 +651,9 @@ impl PolyfitOptions {
         self
     }
 
-    /// Also return the covariance of the coefficients (`<name>_polyfit_covariance`, along
-    /// `cov_i` and `cov_j`); the scaled one adds the residuals.
+    /// Also returns the covariance of the coefficients
+    /// (`<name>_polyfit_covariance`, along `cov_i` and `cov_j`).
+    /// The scaled covariance also adds the residuals.
     #[must_use]
     pub fn cov(mut self, cov: Covariance) -> Self {
         self.cov = cov;
@@ -638,8 +667,9 @@ struct Design {
     coord: Name,
     degree: Name,
     order: usize,
-    /// Columns (degree `order − 1` first) of the weighted design divided by `scale`; rows
-    /// with a NaN coordinate or weight are NaN.
+    /// The columns of the weighted design divided by `scale`, the column of degree `order − 1`
+    /// first.
+    /// Rows with a NaN coordinate or weight are NaN.
     lhs: Vec<Vec<f64>>,
     scale: Vec<f64>,
     weights: Option<Vec<f64>>,
@@ -747,7 +777,7 @@ impl Design {
         })
     }
 
-    /// The `degree` coordinate, highest first.
+    /// Return the `degree` coordinate, highest degree first.
     fn degrees(&self) -> Result<Variable> {
         let d = (0..self.order)
             .rev()
@@ -759,7 +789,8 @@ impl Design {
         )
     }
 
-    /// The rank and singular values of the design (with `full`), and the `degree` coordinate.
+    /// Add the rank and the singular values of the design when `full` is set, and the `degree`
+    /// coordinate.
     fn add_full(&self, out: &mut Dataset) -> Result<()> {
         out.add_coord(self.degree.clone(), self.degrees()?)?;
         if !self.full {
@@ -805,7 +836,7 @@ impl Design {
         )
     }
 
-    /// The design's columns restricted to the rows marked `true`.
+    /// Return the columns of the design restricted to the rows marked `true`.
     fn rows(&self, keep: &[bool]) -> Vec<Vec<f64>> {
         self.lhs
             .iter()
@@ -819,8 +850,8 @@ impl Design {
             .collect()
     }
 
-    /// One lane's packed result: coefficients (highest degree first), the residual sum of
-    /// squares, the covariance (row-major).
+    /// Return the packed result of one lane: the coefficients, highest degree first, the residual
+    /// sum of squares, and the covariance in row-major order.
     fn fit(&self, y: &[f64]) -> Vec<f64> {
         let n = self.order;
         let packed = n.saturating_add(1).saturating_add(n.saturating_mul(n));
@@ -913,7 +944,7 @@ impl Design {
         out
     }
 
-    /// Fit every lane of `da` and add the results as `<prefix>polyfit_*`.
+    /// Fit every lane of `da` and adds the results as `<prefix>polyfit_*`.
     fn fit_into<S: Repr>(
         &self,
         out: &mut Dataset,
@@ -1002,9 +1033,11 @@ impl Design {
     }
 }
 
-/// The singular value decomposition of the matrix with columns `a` (one-sided Jacobi):
-/// singular values, left vectors (columns; zero for a zero singular value) and right
-/// vectors (columns), unsorted and paired by position.
+/// Return the singular value decomposition of the matrix with columns `a`, computed by the
+/// one-sided Jacobi method.
+/// The result holds the singular values, the left vectors as columns
+/// (zero for a zero singular value) and the right vectors as columns.
+/// They are unsorted and paired by position.
 fn svd(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let n = a.len();
     let mut v: Vec<Vec<f64>> = (0..n)
@@ -1061,19 +1094,25 @@ fn svd(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
     (sigma, u, v)
 }
 
-/// Evaluate polynomials at `coord` (xarray's `polyval`): `coeffs` holds coefficients along
-/// `degree_dim`, whose coordinate gives each one's degree (missing degrees are zero). With
-/// the `x_units`/`y_units` attributes [`polyfit`](DataArrayBase::polyfit) records, `coord`
-/// is converted to the fit's unit first and the result carries the data's unit; time
-/// coordinates are taken in seconds since 1970-01-01 (time deltas in seconds), as fitted.
+/// Evaluate polynomials at `coord`, as xarray's `polyval` does.
+/// `coeffs` holds coefficients along `degree_dim`, whose coordinate gives the degree of each
+/// coefficient; missing degrees are zero.
+/// With the `x_units` and `y_units` attributes that [`polyfit`](DataArrayBase::polyfit) records,
+/// `coord` is first converted to the unit of the fit, and the result carries the unit of the data.
+/// Time coordinates are taken in seconds since 1970-01-01, and time deltas in seconds, as they were
+/// fitted.
 ///
-/// A coordinate without a unit is taken to be in `x_units` as it stands (no check is
-/// possible); a coordinate with a unit must convert to it. Coefficients without the
-/// attributes evaluate on the coordinate's numbers and give a result without a unit.
+/// A coordinate without a unit is taken to be in `x_units` as it stands, because no check is
+/// possible.
+/// A coordinate with a unit must be convertible to `x_units`.
+/// Coefficients without the attributes are evaluated on the numbers of the coordinate, and give a
+/// result without a unit.
 ///
 /// # Errors
-/// [`CoreError::NoIndex`] without a `degree_dim` coordinate; [`CoreError::InvalidReduction`]
-/// for negative, fractional or repeated degrees, or multi-dimensional times; unit errors.
+/// [`CoreError::NoIndex`] if `degree_dim` has no coordinate.
+/// [`CoreError::InvalidReduction`] for negative, fractional or repeated degrees, or for
+/// multi-dimensional times.
+/// Unit errors.
 pub fn polyval<C: Repr, R: Repr>(
     coord: &DataArrayBase<C>,
     coeffs: &DataArrayBase<R>,
@@ -1164,11 +1203,12 @@ pub fn polyval<C: Repr, R: Repr>(
     Ok(acc)
 }
 
-/// [`polyval`] of every variable of `coeffs` along `degree_dim` (a `polyfit` result, say),
-/// under the same names; variables without `degree_dim` are left out.
+/// Apply [`polyval`] to every variable of `coeffs` along `degree_dim`, such as a `polyfit`
+/// result, under the same names.
+/// Variables without `degree_dim` are left out.
 ///
 /// # Errors
-/// As for [`polyval`].
+/// The same errors as [`polyval`].
 pub fn polyval_dataset<C: Repr, R: Repr>(
     coord: &DataArrayBase<C>,
     coeffs: &DatasetBase<R>,

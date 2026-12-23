@@ -1,5 +1,5 @@
-//! HDF5 on-disk structures: superblock, object headers and the messages they contain.
-//! (HDF5 File Format Specification, version 3.)
+//! The on-disk structures of HDF5: the superblock, object headers and the messages they contain.
+//! The structures follow the HDF5 File Format Specification, version 3.
 
 use crate::Error;
 
@@ -10,22 +10,23 @@ use crate::{File, bad};
 
 pub(crate) const SIGNATURE: &[u8; 8] = b"\x89HDF\r\n\x1a\n";
 
-/// What the superblock tells us.
+/// The fields of the superblock that the reader uses.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Superblock {
     pub(crate) version: u8,
     pub(crate) sizes: Sizes,
     pub(crate) base: u64,
     pub(crate) root: u64,
-    /// Where the end-of-file address is (a physical offset).
+    /// The physical offset of the end-of-file address.
     pub(crate) eof_at: usize,
-    /// Versions 2 and 3: the checksummed bytes (`start`, `len`; the checksum follows).
+    /// For versions 2 and 3, the checksummed bytes as (`start`, `len`), followed by the checksum.
     pub(crate) checksummed: Option<(usize, usize)>,
-    /// Half the entries of a chunk B-tree node (`K`; 32 unless version 1 says otherwise).
+    /// Half the number of entries of a chunk B-tree node (`K`), which is 32 unless a version 1
+    /// superblock states otherwise.
     pub(crate) istore_k: u16,
 }
 
-/// Find and parse the superblock (at 0, 512, 1024, 2048, …).
+/// Find and parses the superblock, at offset 0, 512, 1024, 2048 and so on.
 pub(crate) fn superblock(buf: &[u8]) -> Result<Superblock, Error> {
     let mut at = 0usize;
     let start = loop {
@@ -119,17 +120,18 @@ pub(crate) fn superblock(buf: &[u8]) -> Result<Superblock, Error> {
 pub(crate) struct Message {
     pub(crate) kind: u16,
     pub(crate) flags: u8,
-    /// Creation order, when the object header tracks it (attribute order).
+    /// The creation order, when the object header tracks it (the order of attributes).
     pub(crate) order: Option<u16>,
     pub(crate) data: Vec<u8>,
-    /// Where the data is in the file.
+    /// The offset of the data of the message in the file.
     pub(crate) at: u64,
-    /// For version-2 headers: the checksummed region the message is in (`start`, `len`: the
-    /// checksum follows it), to recompute after the message is changed in place.
+    /// For version 2 headers, the checksummed region that holds the message, as (`start`, `len`),
+    /// followed by the checksum.
+    /// The checksum is recomputed after the message is changed in place.
     pub(crate) checksummed: Option<(u64, u64)>,
 }
 
-/// Where a block of messages is: its file offset, and for version-2 headers the checksummed
+/// The location of a block of messages: its file offset and, for version 2 headers, the checksummed
 /// region around it.
 #[derive(Clone, Copy)]
 struct Place {
@@ -326,14 +328,14 @@ fn read_v2_messages(
 
 // ----- messages -----
 
-/// A dataspace: current and maximum dimensions (`u64::MAX` = unlimited).
+/// A dataspace: the current and maximum dimensions, with `u64::MAX` for an unlimited dimension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Space {
     pub(crate) dims: Vec<u64>,
     pub(crate) max: Vec<u64>,
 }
 
-/// Dataspace: `None` for the null dataspace; empty dims for scalars.
+/// Parse a dataspace, returning `None` for the null dataspace and empty dimensions for a scalar.
 pub(crate) fn dataspace(data: &[u8], s: Sizes) -> Result<Option<Space>, Error> {
     let mut c = Cursor::new(data, 0, s);
     let version = c.u8()?;
@@ -364,7 +366,7 @@ pub(crate) fn dataspace(data: &[u8], s: Sizes) -> Result<Option<Space>, Error> {
     Ok(Some(Space { dims, max }))
 }
 
-/// Fill value bytes, if defined.
+/// The bytes of the fill value, if one is defined.
 pub(crate) fn fill_value(kind_: u16, data: &[u8], s: Sizes) -> Result<Option<Vec<u8>>, Error> {
     let mut c = Cursor::new(data, 0, s);
     if kind_ == kind::FILL_OLD {
@@ -396,7 +398,7 @@ pub(crate) fn fill_value(kind_: u16, data: &[u8], s: Sizes) -> Result<Option<Vec
         .transpose()
 }
 
-/// How a dataset's chunks are indexed.
+/// The index of the chunks of a dataset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChunkIndex {
     BTreeV1,
@@ -410,7 +412,7 @@ pub(crate) enum ChunkIndex {
     BTreeV2,
 }
 
-/// Data layout.
+/// The data layout of a dataset.
 #[derive(Debug, Clone)]
 pub(crate) enum Layout {
     Compact(Vec<u8>),
@@ -423,7 +425,7 @@ pub(crate) enum Layout {
         chunk: Vec<u64>,
         index: ChunkIndex,
     },
-    /// A virtual dataset: its mappings are a global heap object.
+    /// A virtual dataset, whose mappings are a global heap object.
     Virtual {
         heap: u64,
         index: u32,
@@ -548,7 +550,7 @@ pub(crate) fn layout(data: &[u8], s: Sizes) -> Result<Layout, Error> {
     }
 }
 
-/// One filter of a pipeline.
+/// One filter of a filter pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Filter {
     pub(crate) id: u16,
@@ -631,21 +633,21 @@ pub(crate) fn attribute(file: &File, data: &[u8]) -> Result<AttributeMsg, Error>
     })
 }
 
-/// Where a link points.
+/// The target of a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     /// An object header address.
     Hard(u64),
-    /// A path in the same file (absolute, or relative to the link's group).
+    /// A path in the same file, absolute or relative to the group of the link.
     Soft(String),
-    /// A path in another file (relative to the linking file's directory).
+    /// A path in another file, relative to the directory of the linking file.
     External {
-        /// The file.
+        /// The path of the other file.
         file: String,
-        /// The object's path in it.
+        /// The path of the object in the other file.
         path: String,
     },
-    /// A link type this reader does not know (user-defined links), or a hard link to an
+    /// A link type that this reader does not know (a user-defined link), or a hard link to an
     /// undefined address.
     Unknown(u8),
 }
@@ -705,7 +707,7 @@ pub(crate) fn link(data: &[u8], s: Sizes) -> Result<Link, Error> {
     })
 }
 
-/// Link info or attribute info: where dense storage lives.
+/// A link info or attribute info message, which locates dense storage.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DenseInfo {
     pub(crate) heap: Option<u64>,
@@ -738,7 +740,7 @@ pub(crate) fn attribute_info(data: &[u8], s: Sizes) -> Result<DenseInfo, Error> 
     })
 }
 
-/// Symbol table message: (B-tree address, local heap address).
+/// Parse a symbol table message into (B-tree address, local heap address).
 pub(crate) fn symbol_table(data: &[u8], s: Sizes) -> Result<(u64, u64), Error> {
     let mut c = Cursor::new(data, 0, s);
     let bt = c

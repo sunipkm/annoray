@@ -27,7 +27,8 @@ fn method(m: &str) -> PyResult<FillMethod> {
     })
 }
 
-/// `max_gap`: a number, quantity, timedelta, unit string (`"3 h"`) or pandas offset (`"1D"`).
+/// Convert `max_gap` into a label.
+/// It is a number, a quantity, a timedelta, a unit string (`"3 h"`) or a pandas offset (`"1D"`).
 fn gap(v: &Bound<'_, PyAny>) -> PyResult<Label> {
     if let Ok(s) = v.cast::<PyString>() {
         let text = s.to_str()?;
@@ -102,24 +103,26 @@ fn need_dim(dim: Option<&str>) -> PyResult<&str> {
 
 #[pymethods]
 impl PyDataArray {
-    /// Carry the last valid value forward over NaN/NaT along `dim`, at most `limit` steps.
+    /// Carry the last valid value forward over NaN or NaT along `dim`, at most `limit` steps.
     #[pyo3(signature = (dim, limit=None))]
     fn ffill(&self, py: Python<'_>, dim: &str, limit: Option<usize>) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.ffill(dim, limit)).py_err()?)
     }
 
-    /// Carry the next valid value backward over NaN/NaT along `dim`, at most `limit` steps.
+    /// Carry the next valid value backward over NaN or NaT along `dim`, at most `limit` steps.
     #[pyo3(signature = (dim, limit=None))]
     fn bfill(&self, py: Python<'_>, dim: &str, limit: Option<usize>) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.bfill(dim, limit)).py_err()?)
     }
 
-    /// Fill NaN along `dim` by interpolating through the valid points (scipy's methods:
-    /// linear, nearest, zero, slinear, cubic, pchip, akima, makima). `limit` fills at most
-    /// that many values per run; `max_gap` only runs whose bracketing points are at most
-    /// that far apart (a number in the coordinate's unit, a quantity, a timedelta, a unit
-    /// string such as `"3 h"` or a pandas offset); `use_coordinate` is `True`, `False`
-    /// (positions) or a coordinate name; `fill_value="extrapolate"` also fills the ends.
+    /// Fill NaN along `dim` by interpolation through the valid points.
+    /// `method` is a SciPy method: linear, nearest, zero, slinear, cubic, pchip, akima or makima.
+    /// `limit` fills at most that many values in each run of NaN.
+    /// `max_gap` fills only the runs whose bracketing points are at most that far apart.
+    /// `max_gap` is a number in the unit of the coordinate, a quantity or a timedelta.
+    /// It may also be a unit string, such as `"3 h"`, or a pandas offset.
+    /// `use_coordinate` is `True`, `False` (positions) or the name of a coordinate.
+    /// `fill_value="extrapolate"` also fills the ends.
     #[pyo3(signature = (dim=None, method="linear", limit=None, use_coordinate=None, max_gap=None, keep_attrs=None, **kwargs))]
     #[allow(clippy::too_many_arguments)]
     fn interpolate_na(
@@ -152,19 +155,19 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// `DataArray.ffill` of every data variable along `dim`.
+    /// Apply `DataArray.ffill` along `dim` to every data variable.
     #[pyo3(signature = (dim, limit=None))]
     fn ffill(&self, py: Python<'_>, dim: &str, limit: Option<usize>) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.ffill(dim, limit)).py_err()?)
     }
 
-    /// `DataArray.bfill` of every data variable along `dim`.
+    /// Apply `DataArray.bfill` along `dim` to every data variable.
     #[pyo3(signature = (dim, limit=None))]
     fn bfill(&self, py: Python<'_>, dim: &str, limit: Option<usize>) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.bfill(dim, limit)).py_err()?)
     }
 
-    /// `DataArray.interpolate_na` of every data variable along `dim`.
+    /// Apply `DataArray.interpolate_na` along `dim` to every data variable.
     #[pyo3(signature = (dim=None, method="linear", limit=None, use_coordinate=None, max_gap=None, keep_attrs=None, **kwargs))]
     #[allow(clippy::too_many_arguments)]
     fn interpolate_na(

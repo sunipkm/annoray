@@ -1,8 +1,9 @@
-"""Rolling windows over several dimensions at once: ``da.rolling(x=2, y=3).mean()``.
+"""Rolling windows over several dimensions at once, as in ``da.rolling(x=2, y=3).mean()``.
 
-Built from the one-dimensional windows (``construct``), as xarray does: each position's
-window is the product of the per-dimension windows; a result needs at least
-``min_periods`` valid values (the full window size by default), else it is missing."""
+As in xarray, the windows are built from the one-dimensional windows (``construct``).
+The window of each position is the product of the windows of each dimension.
+A result requires at least ``min_periods`` valid values, by default the full window size;
+otherwise it is missing."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ class MultiRolling:
         return f"<annoray.Rolling ({w}), center={self._center}>"
 
     def construct(self, window_dim: Any = None, **window_dim_kwargs: str) -> Any:
-        """The windows as new trailing dimensions, named by ``{dim: name}``."""
+        """Return the windows as new trailing dimensions, named by ``{dim: name}``."""
         names = {**(window_dim or {}), **window_dim_kwargs}
         if set(names) != set(self._windows):
             raise ValueError(

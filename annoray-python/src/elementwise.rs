@@ -1,5 +1,5 @@
-//! `clip`, `round`, `isin` and `dot` for data arrays and datasets, and the module function
-//! `dot`.
+//! Implements `clip`, `round`, `isin` and `dot` of data arrays and datasets.
+//! It also implements the module function `dot`.
 
 use annoray::{ClipBound, DataArray, Label};
 use pyo3::exceptions::PyTypeError;
@@ -9,7 +9,7 @@ use pyo3::types::{PyString, PyTuple};
 use crate::convert::{OrPy, label_from_py, parse_unit, quantity_parts};
 use crate::native::{PyDataArray, PyDataset, new_da, new_ds};
 
-/// A bound: a number (the data's unit), a quantity, or a `DataArray`.
+/// Read a bound: a number in the unit of the data, a quantity, or a `DataArray`.
 fn bound(v: Option<&Bound<'_, PyAny>>) -> PyResult<Option<ClipBound>> {
     let Some(v) = v.filter(|v| !v.is_none()) else {
         return Ok(None);
@@ -29,7 +29,7 @@ fn bound(v: Option<&Bound<'_, PyAny>>) -> PyResult<Option<ClipBound>> {
     Ok(Some(ClipBound::Value(x)))
 }
 
-/// Test elements: one label, any iterable of them, or a `DataArray`/array of them.
+/// Read the test elements: one label, an iterable of labels, or a `DataArray` or array of labels.
 fn element_labels(v: &Bound<'_, PyAny>) -> PyResult<Vec<Label>> {
     // A data array's elements are quantities in its unit.
     if let Ok(da) = v.cast::<PyDataArray>()
@@ -67,7 +67,8 @@ fn element_labels(v: &Bound<'_, PyAny>) -> PyResult<Vec<Label>> {
     }
 }
 
-/// `dim` of `dot`: `None` (shared dimensions), a name, names, or `...` (all of them).
+/// Read the `dim` argument of `dot`.
+/// It is `None` for the shared dimensions, a name, several names, or `...` for all dimensions.
 fn dot_dims(
     py: Python<'_>,
     dim: Option<&Bound<'_, PyAny>>,
@@ -110,9 +111,12 @@ fn run_dot(
 
 #[pymethods]
 impl PyDataArray {
-    /// Limit the values to `[min, max]`: quantities (converted, °C ↔ K included) or
-    /// DataArrays (broadcast and aligned). A bare number is in the data's own unit (unlike
-    /// comparisons, which refuse one: it is unambiguous here, and is `np.clip(da.values, …)`).
+    /// Limit the values to `[min, max]`.
+    /// The bounds are quantities, which are converted (°C and K included).
+    /// They may also be data arrays, which are aligned and broadcast.
+    /// A bare number is in the unit of the data.
+    /// Comparisons reject a bare number, but here it is unambiguous.
+    /// It matches `np.clip(da.values, …)`.
     /// NaN stays NaN.
     #[pyo3(signature = (min=None, max=None, keep_attrs=None))]
     fn clip(
@@ -130,7 +134,8 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// Round to `decimals` (negative: tens, hundreds…), half to even as numpy.
+    /// Round to `decimals` decimal places, with halves rounded to even as NumPy does.
+    /// A negative `decimals` rounds to tens, hundreds and so on.
     #[pyo3(signature = (decimals=0))]
     fn round(&self, py: Python<'_>, decimals: i32) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.round(decimals)).py_err()?)
@@ -141,17 +146,19 @@ impl PyDataArray {
         self.round(py, ndigits.unwrap_or(0))
     }
 
-    /// Whether each value is one of `test_elements`: quantities (converted into the data's
-    /// unit), a DataArray (its values in its own unit), strings, dates or durations. Beside
-    /// data with a unit, a bare number may only be NaN, or 0 for a ratio-scale unit, as for
-    /// comparisons.
+    /// Test whether each value is one of `test_elements`.
+    /// The test elements may be quantities, which are converted into the unit of the data.
+    /// They may also be a `DataArray` (its values in its own unit), strings, dates or durations.
+    /// Beside data with a unit, a bare number may only be NaN, as for comparisons.
+    /// A bare 0 is also accepted for a ratio-scale or logarithmic unit.
     fn isin(&self, py: Python<'_>, test_elements: &Bound<'_, PyAny>) -> PyResult<Py<PyDataArray>> {
         let labels = element_labels(test_elements)?;
         new_da(py, py.detach(|| self.inner.isin(&labels)).py_err()?)
     }
 
-    /// The product with `other` summed over their shared dimensions (or `dim`; `...` for
-    /// all). Units multiply; NaN propagates.
+    /// Compute the product with `other`, summed over their shared dimensions or over `dim`.
+    /// `dim=...` sums over all dimensions.
+    /// Units multiply, and NaN propagates.
     #[pyo3(signature = (other, dim=None))]
     fn dot(
         &self,
@@ -179,7 +186,7 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// `DataArray.clip` of every numeric data variable.
+    /// Apply `DataArray.clip` to every numeric data variable.
     #[pyo3(signature = (min=None, max=None, keep_attrs=None))]
     fn clip(
         &self,
@@ -196,7 +203,7 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// `DataArray.round` of every numeric data variable.
+    /// Apply `DataArray.round` to every numeric data variable.
     #[pyo3(signature = (decimals=0))]
     fn round(&self, py: Python<'_>, decimals: i32) -> PyResult<Py<PyDataset>> {
         new_ds(py, py.detach(|| self.inner.round(decimals)).py_err()?)
@@ -207,15 +214,17 @@ impl PyDataset {
         self.round(py, ndigits.unwrap_or(0))
     }
 
-    /// `DataArray.isin` of every data variable.
+    /// Apply `DataArray.isin` to every data variable.
     fn isin(&self, py: Python<'_>, test_elements: &Bound<'_, PyAny>) -> PyResult<Py<PyDataset>> {
         let labels = element_labels(test_elements)?;
         new_ds(py, py.detach(|| self.inner.isin(&labels)).py_err()?)
     }
 }
 
-/// The product of `arrays` summed over the dimensions more than one of them has (or `dim`;
-/// `...` for all), as `xr.dot`. Units multiply; NaN propagates.
+/// Compute the product of `arrays`, as `xr.dot` does.
+/// The product is summed over the dimensions that more than one array has, or over `dim`.
+/// `dim=...` sums over all dimensions.
+/// Units multiply, and NaN propagates.
 #[pyfunction]
 #[pyo3(signature = (*arrays, dim=None))]
 pub(crate) fn dot(

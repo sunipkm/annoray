@@ -26,16 +26,16 @@ pub enum DType {
     U64,
     Bool,
     Str,
-    /// [`Instant`](annoray_units::Instant): nanoseconds since 1970-01-01 UTC (real-world
-    /// calendars), numpy's `datetime64[ns]`.
+    /// [`Instant`](annoray_units::Instant): nanoseconds since 1970-01-01 UTC in the real-world
+    /// calendars, as NumPy's `datetime64[ns]`.
     DateTime,
-    /// [`CfDate`](annoray_units::CfDate) (any CF calendar).
+    /// [`CfDate`](annoray_units::CfDate), in any CF calendar.
     CfDate,
-    /// [`Duration`](annoray_units::Duration): nanoseconds, numpy's `timedelta64[ns]`.
+    /// [`Duration`](annoray_units::Duration): nanoseconds, as NumPy's `timedelta64[ns]`.
     TimeDelta,
-    /// A complex number of two `f32` parts, numpy's `complex64`.
+    /// A complex number of two `f32` parts, as NumPy's `complex64`.
     C64,
-    /// A complex number of two `f64` parts, numpy's `complex128`.
+    /// A complex number of two `f64` parts, as NumPy's `complex128`.
     C128,
 }
 
@@ -67,7 +67,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// An element type that can be stored in a [`TypedArray`]. Sealed.
+/// An element type that can be stored in a [`TypedArray`].
+/// The trait is sealed.
 pub trait Element:
     sealed::Sealed + Clone + PartialEq + fmt::Debug + fmt::Display + Send + Sync + 'static
 {
@@ -80,7 +81,7 @@ pub trait Element:
     /// Borrow the concretely typed array, if `a` holds this element type.
     fn peek<S: Repr>(a: &TypedArray<S>) -> Option<&Arr<S, Self>>;
 
-    /// Mutably borrow the concretely typed array, if `a` holds this element type.
+    /// Borrow the concretely typed array mutably, if `a` holds this element type.
     fn peek_mut<S: Repr>(a: &mut TypedArray<S>) -> Option<&mut Arr<S, Self>>;
 
     /// Take the concretely typed array out, if `a` holds this element type.
@@ -110,7 +111,7 @@ pub enum TypedArray<S: Repr> {
     C128(Arr<S, num_complex::Complex<f64>>),
 }
 
-/// Run `$body` with `$a` bound to the inner array, whatever its element type.
+/// Runs `$body` with `$a` bound to the inner array, whatever its element type.
 macro_rules! typed_dispatch {
     ($value:expr, $a:ident => $body:expr) => {
         match $value {
@@ -135,7 +136,8 @@ macro_rules! typed_dispatch {
     };
 }
 
-/// Map the inner array to a new array of the same element type (possibly another repr).
+/// Maps the inner array to a new array of the same element type, possibly in another
+/// representation.
 macro_rules! typed_map {
     ($value:expr, $a:ident => $body:expr) => {
         match $value {
@@ -163,8 +165,8 @@ macro_rules! typed_map {
 pub(crate) use typed_dispatch;
 pub(crate) use typed_map;
 
-/// Carries an element type chosen by `typed_dispatch!` into generic code:
-/// `typed_dispatch!(a, x => f(..., marker(x)))` calls `f::<T>` for `a`'s element type.
+/// Carries an element type chosen by `typed_dispatch!` into generic code.
+/// `typed_dispatch!(a, x => f(..., marker(x)))` calls `f::<T>` for the element type of `a`.
 pub(crate) struct Marker<T>(std::marker::PhantomData<T>);
 
 pub(crate) fn marker<S: ndarray::Data, D>(_: &ndarray::ArrayBase<S, D>) -> Marker<S::Elem> {
@@ -214,7 +216,7 @@ impl_element!(
 );
 
 impl TypedArray<Owned> {
-    /// An array of `dtype` and `shape` with no elements (some dimension must be 0).
+    /// Create an array of `dtype` and `shape` without elements; some dimension must have length 0.
     #[must_use]
     pub fn empty(dtype: DType, shape: &[usize]) -> Option<Self> {
         if shape.iter().product::<usize>() != 0 {
@@ -235,13 +237,15 @@ impl TypedArray<Owned> {
     }
 }
 
-/// Elements at most this many are copied in one block: they fit a core's cache, whatever the
-/// strides, however far apart they lie.
+/// The largest number of elements copied in one block.
+/// A block of this size fits in the cache of one core, whatever its strides and however far apart
+/// its elements lie.
 const COPY_BLOCK: usize = 1 << 13;
 
-/// `src` copied into `dst`, of the same shape. A strided array read in row-major order misses
-/// the cache on almost every element; split in halves along the longest axis until both sides
-/// fit the cache, neither array's layout matters.
+/// Copy `src` into `dst`, which has the same shape.
+/// A strided array read in row-major order misses the cache on almost every element.
+/// The copy therefore splits both arrays in halves along the longest axis until each part fits in
+/// the cache, where the layout of neither array matters.
 fn copy_blocked<T: Clone + Send + Sync>(
     mut dst: ndarray::ArrayViewMutD<'_, T>,
     src: ndarray::ArrayViewD<'_, T>,
@@ -268,7 +272,8 @@ fn copy_blocked<T: Clone + Send + Sync>(
     }
 }
 
-/// `a` copied into row-major order: writers need it so, and go value by value otherwise.
+/// Copy `a` into row-major order, which the writers require; without it they write value by
+/// value.
 pub(crate) fn c_order<T: Element>(a: ndarray::ArrayViewD<'_, T>) -> ndarray::ArrayD<T> {
     if a.is_standard_layout() || a.is_empty() || std::mem::needs_drop::<T>() {
         return a.as_standard_layout().into_owned();
@@ -306,37 +311,37 @@ impl<S: Repr> TypedArray<S> {
         }
     }
 
-    /// Length of each axis.
+    /// The length of each axis.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         typed_dispatch!(self, a => a.shape())
     }
 
-    /// Number of axes.
+    /// The number of axes.
     #[must_use]
     pub fn ndim(&self) -> usize {
         typed_dispatch!(self, a => a.ndim())
     }
 
-    /// Total number of elements.
+    /// The total number of elements.
     #[must_use]
     pub fn len(&self) -> usize {
         typed_dispatch!(self, a => a.len())
     }
 
-    /// Whether the array has no elements.
+    /// Return whether the array has no elements.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         typed_dispatch!(self, a => a.is_empty())
     }
 
-    /// Borrow as a shared view.
+    /// Borrow the array as a shared view.
     #[must_use]
     pub fn view(&self) -> TypedArray<View<'_>> {
         typed_map!(self, a => a.view())
     }
 
-    /// Copy into an owned array.
+    /// Copy the array into an owned array.
     #[must_use]
     pub fn to_owned(&self) -> TypedArray<Owned> {
         typed_map!(self, a => a.to_owned())
@@ -344,42 +349,44 @@ impl<S: Repr> TypedArray<S> {
 
     /// Collapse `axis` at `index`, removing the axis.
     ///
-    /// Callers must have validated `axis < ndim` and `index < shape[axis]`; ndarray panics otherwise.
+    /// Callers must have validated `axis < ndim` and `index < shape[axis]`, because ndarray panics
+    /// otherwise.
     pub(crate) fn index_axis_move(self, axis: usize, index: usize) -> Self {
         typed_map!(self, a => a.index_axis_move(Axis(axis), index))
     }
 
-    /// Insert a length-1 axis at `axis` (clamped to `ndim`).
+    /// Insert an axis of length 1 at `axis`, clamped to `ndim`.
     pub(crate) fn insert_axis_owned(self, axis: usize) -> Self {
         let axis = axis.min(self.ndim());
         typed_map!(self, a => a.insert_axis(Axis(axis)))
     }
 
-    /// Copy the given positions along `axis` (fancy indexing).
+    /// Copy the given positions along `axis`, as fancy indexing does.
     ///
-    /// Callers must have validated every index against the axis length; ndarray panics otherwise.
+    /// Callers must have validated every index against the length of the axis, because ndarray
+    /// panics otherwise.
     pub(crate) fn select_axis(&self, axis: usize, indices: &[usize]) -> TypedArray<Owned> {
         typed_map!(self, a => a.select(Axis(axis), indices))
     }
 
-    /// The axes in `order`, the same values in the same memory.
+    /// Return the array with its axes in `order`, holding the same values in the same memory.
     ///
     /// Callers must have validated `order` as a permutation of the axes.
     pub(crate) fn permuted(self, order: &[usize]) -> Self {
         typed_map!(self, a => a.permuted_axes(IxDyn(order)))
     }
 
-    /// Reverse `axis`, in the same memory.
+    /// Reverse `axis` in the same memory.
     pub(crate) fn invert_axis(&mut self, axis: usize) {
         typed_dispatch!(self, a => a.invert_axis(Axis(axis)));
     }
 
-    /// The distance between neighbouring values along each axis, in elements.
+    /// Return the distance between neighbouring values along each axis, in elements.
     pub(crate) fn strides(&self) -> Vec<isize> {
         typed_dispatch!(self, a => a.strides().to_vec())
     }
 
-    /// A copy in row-major order, however the values are laid out; see [`c_order`].
+    /// Return a copy in row-major order, however the values are laid out.
     #[must_use]
     pub fn to_c_order(&self) -> TypedArray<Owned> {
         typed_map!(self, a => c_order(a.view()))
@@ -387,14 +394,14 @@ impl<S: Repr> TypedArray<S> {
 
     /// Slice `axis` in place.
     ///
-    /// Callers must have validated `slice` against the axis length (see `SliceIndices`).
+    /// Callers must have validated `slice` against the length of the axis, as `SliceIndices` does.
     pub(crate) fn slice_axis_inplace(&mut self, axis: usize, slice: Slice) {
         typed_dispatch!(self, a => a.slice_axis_inplace(Axis(axis), slice));
     }
 }
 
 impl<S: ReprMut> TypedArray<S> {
-    /// Borrow as a mutable view.
+    /// Borrow the array as a mutable view.
     #[must_use]
     pub fn view_mut(&mut self) -> TypedArray<ViewMut<'_>> {
         typed_map!(self, a => S::view_mut(a))

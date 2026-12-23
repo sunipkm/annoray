@@ -1,4 +1,4 @@
-//! Cheaply clonable names for dimensions, variables and attributes.
+//! Names for dimensions, variables and attributes that are inexpensive to clone.
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-/// An immutable, reference-counted name. Cloning is a pointer copy.
+/// An immutable, reference-counted name.
+/// Cloning it copies a pointer.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(Arc<str>);
 

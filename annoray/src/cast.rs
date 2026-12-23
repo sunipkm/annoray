@@ -1,22 +1,30 @@
-//! Element-type conversion (xarray's `astype`) and constant arrays shaped like others
-//! (`full_like`).
+//! Conversion of element types, as xarray's `astype`, and constant arrays shaped like others, as
+//! `full_like`.
 //!
-//! Numbers and booleans convert to one another. Unlike numpy's unchecked casts, a value with
-//! no counterpart in the target type is an error rather than an arbitrary result:
+//! Numbers and booleans convert to one another.
+//! Unlike the unchecked casts of NumPy, a value without a counterpart in the target type is an
+//! error rather than an arbitrary result:
 //!
-//! - float → integer truncates toward zero, as numpy does; NaN, ±∞ and values outside the
-//!   target's range are errors (numpy gives `INT_MIN`, saturates or wraps).
-//! - integer → integer must fit (numpy wraps: 300 as `uint8` is 44).
-//! - `f64` → `f32` rounds; a finite value beyond `f32`'s range is an error (numpy gives ∞).
-//! - integer → float rounds to the nearest representable value, as numpy does.
-//! - → `bool` is "nonzero" (NaN is true, as in numpy); `bool` → number is 0 or 1.
-//! - number → complex has a zero imaginary part; `complex128` → `complex64` rounds each part,
-//!   as `f64` → `f32` does. Complex → real or integer needs a zero imaginary part (numpy
-//!   drops it with a warning); complex → `bool` is "nonzero".
+//! - A float converted to an integer is truncated toward zero, as in NumPy.
+//!   NaN, ±∞ and values outside the range of the target are errors, where NumPy gives `INT_MIN`,
+//!   saturates or wraps.
+//! - An integer converted to another integer type must fit, where NumPy wraps: 300 as `uint8` is
+//!   44.
+//! - `f64` converted to `f32` is rounded.
+//!   A finite value beyond the range of `f32` is an error, where NumPy gives ∞.
+//! - An integer converted to a float is rounded to the nearest representable value, as in NumPy.
+//! - A conversion to `bool` tests for a nonzero value, so NaN is true, as in NumPy.
+//!   A `bool` converted to a number is 0 or 1.
+//! - A number converted to a complex number has a zero imaginary part.
+//!   `complex128` converted to `complex64` rounds each part, as `f64` converted to `f32` does.
+//!   A complex number converted to a real or integer type requires a zero imaginary part, where
+//!   NumPy drops it with a warning.
+//!   A complex number converted to `bool` tests for a nonzero value.
 //!
-//! The unit is kept, except for a boolean result, which has none. Converting to the current
-//! type returns a copy. Lazy data stays lazy: it is converted block by block when read.
-//! Strings, dates and durations do not convert.
+//! The unit is kept, except for a boolean result, which has no unit.
+//! Converting to the current type returns a copy.
+//! Lazy data stays lazy: it is converted block by block when it is read.
+//! Strings, dates and durations are not converted.
 
 use ndarray::ArrayD;
 use num_complex::Complex;
@@ -31,7 +39,7 @@ use crate::{
 enum Wide {
     Int(i128),
     Float(f64),
-    /// Real and imaginary parts.
+    /// The real and imaginary parts.
     Complex(f64, f64),
 }
 
@@ -47,11 +55,11 @@ impl std::fmt::Display for Wide {
 
 /// A target element type of [`astype`](VariableBase::astype).
 trait CastTo: Element + Copy {
-    /// The value as `Self`, or why it has none.
+    /// Return the value as `Self`, or the reason why it has no counterpart.
     fn from_wide(v: Wide) -> std::result::Result<Self, &'static str>;
 }
 
-/// A real value: the real part of a complex one whose imaginary part is zero.
+/// Return a real value: the real part of a complex value whose imaginary part is zero.
 fn real(v: Wide) -> std::result::Result<Wide, &'static str> {
     match v {
         Wide::Complex(re, 0.0) => Ok(Wide::Float(re)),
@@ -60,7 +68,7 @@ fn real(v: Wide) -> std::result::Result<Wide, &'static str> {
     }
 }
 
-/// `x` truncated toward zero, as an integer, if it is finite and within `i128`.
+/// Return `x` truncated toward zero as an integer, if it is finite and within the range of `i128`.
 #[allow(clippy::cast_possible_truncation)] // range checked first
 fn trunc_int(x: f64) -> std::result::Result<i128, &'static str> {
     if x.is_nan() {
@@ -127,7 +135,7 @@ impl CastTo for bool {
     }
 }
 
-/// A value's real and imaginary parts.
+/// Return the real and imaginary parts of a value.
 #[allow(clippy::cast_precision_loss)] // rounds to nearest, as numpy
 fn parts(v: Wide) -> (f64, f64) {
     match v {
@@ -154,7 +162,7 @@ impl CastTo for Complex<f32> {
     }
 }
 
-/// The values of `t`, widened, in logical order; `None` for strings and times.
+/// Return the values of `t`, widened, in logical order, or `None` for strings and times.
 fn widened<'a>(t: &'a TypedArray<View<'_>>) -> Option<Box<dyn Iterator<Item = Wide> + 'a>> {
     macro_rules! int {
         ($a:expr) => {
@@ -201,7 +209,7 @@ fn cast_as<T: CastTo>(t: &TypedArray<View<'_>>) -> Result<TypedArray<Owned>> {
     Ok(T::wrap(a))
 }
 
-/// `x` mapped by `f` elementwise (in parallel for large arrays).
+/// Map `x` by `f` elementwise, in parallel for large arrays.
 fn par_map<T: Copy + Send + Sync, U: Send>(
     x: &ndarray::ArrayViewD<'_, T>,
     f: impl Fn(T) -> U + Sync + Send,
@@ -215,7 +223,7 @@ fn par_map<T: Copy + Send + Sync, U: Send>(
     zip.map_collect(g)
 }
 
-/// The conversions that cannot fail, and `f64` → `f32` after a range check: one pass.
+/// Perform the conversions that cannot fail, and `f64` to `f32` after a range check, in one pass.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // as the module notes
 fn cast_fast(t: &TypedArray<View<'_>>, dtype: DType) -> Option<Result<TypedArray<Owned>>> {
     macro_rules! to {
@@ -256,7 +264,7 @@ fn cast_fast(t: &TypedArray<View<'_>>, dtype: DType) -> Option<Result<TypedArray
     }
 }
 
-/// `t` converted to `dtype` (see the module notes).
+/// Convert `t` to `dtype`, as the module documentation describes.
 pub(crate) fn cast(t: &TypedArray<View<'_>>, dtype: DType) -> Result<TypedArray<Owned>> {
     if t.dtype() == dtype {
         return Ok(t.to_owned());
@@ -285,7 +293,7 @@ pub(crate) fn cast(t: &TypedArray<View<'_>>, dtype: DType) -> Result<TypedArray<
     }
 }
 
-/// Whether `astype` can convert from `from` to `to`.
+/// Return whether `astype` can convert from `from` to `to`.
 fn convertible(from: DType, to: DType) -> bool {
     let num = |d: DType| {
         !matches!(
@@ -297,22 +305,30 @@ fn convertible(from: DType, to: DType) -> bool {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// The values converted to `dtype`; unit and attributes kept (a boolean result has no
-    /// unit), encoding dropped. Lazy data stays lazy, converted block by block when read.
+    /// Return the values converted to `dtype`.
+    /// The unit and the attributes are kept, except that a boolean result has no unit, and the
+    /// encoding is dropped.
+    /// Lazy data stays lazy, and is converted block by block when it is read.
     ///
-    /// Numbers and booleans convert to one another; a value with no counterpart in `dtype`
-    /// is an error, where numpy's unchecked cast gives an arbitrary result:
+    /// Numbers and booleans convert to one another.
+    /// A value without a counterpart in `dtype` is an error, where the unchecked cast of NumPy
+    /// gives an arbitrary result:
     ///
-    /// - float → integer truncates toward zero; NaN, ±∞ and values outside the target's
-    ///   range are errors (numpy gives `INT_MIN`, saturates or wraps).
-    /// - integer → integer must fit (numpy wraps: 300 as `uint8` is 44).
-    /// - `f64` → `f32` rounds; a finite value beyond `f32`'s range is an error.
-    /// - integer → float rounds to the nearest representable value.
-    /// - → `bool` is "nonzero" (NaN is true); `bool` → number is 0 or 1.
+    /// - A float converted to an integer is truncated toward zero.
+    ///   NaN, ±∞ and values outside the range of the target are errors, where NumPy gives
+    ///   `INT_MIN`, saturates or wraps.
+    /// - An integer converted to another integer type must fit, where NumPy wraps: 300 as `uint8`
+    ///   is 44.
+    /// - `f64` converted to `f32` is rounded, and a finite value beyond the range of `f32` is an
+    ///   error.
+    /// - An integer converted to a float is rounded to the nearest representable value.
+    /// - A conversion to `bool` tests for a nonzero value, so NaN is true.
+    ///   A `bool` converted to a number is 0 or 1.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for strings, dates and durations (unless `dtype` is
-    /// the current type); [`CoreError::Cast`] for a value with no counterpart in `dtype`.
+    /// [`CoreError::UnsupportedDType`] for strings, dates and durations, unless `dtype` is the
+    /// current type.
+    /// [`CoreError::Cast`] for a value without a counterpart in `dtype`.
     pub fn astype(&self, dtype: DType) -> Result<Variable> {
         if !convertible(self.dtype(), dtype) {
             // Name the side that is not a number.
@@ -349,11 +365,11 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The values converted to `dtype`; coordinates, name and attributes kept. See
-    /// [`VariableBase::astype`].
+    /// Return the values converted to `dtype`, with the coordinates, the name and the attributes
+    /// kept; see [`VariableBase::astype`].
     ///
     /// # Errors
-    /// As for [`VariableBase::astype`].
+    /// The same errors as [`VariableBase::astype`].
     pub fn astype(&self, dtype: DType) -> Result<DataArray> {
         let coords = self
             .coords()
@@ -369,10 +385,10 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Every data variable converted to `dtype` (coordinates unchanged, as in xarray).
+    /// Convert every data variable to `dtype`, with the coordinates unchanged, as in xarray.
     ///
     /// # Errors
-    /// As for [`VariableBase::astype`], for any data variable.
+    /// The same errors as [`VariableBase::astype`], for any data variable.
     pub fn astype(&self, dtype: DType) -> Result<Dataset> {
         let mut out = Dataset::new();
         for (k, c) in self.coords() {
@@ -386,8 +402,10 @@ impl<S: Repr> DatasetBase<S> {
     }
 }
 
-/// An array of `shape` holding `value` as `dtype`. Integer and boolean targets need the value
-/// exactly (`0.5` is not an integer; a boolean is 0 or 1); floats round.
+/// Return an array of `shape` holding `value` as `dtype`.
+/// Integer and boolean targets require the value to be exact: `0.5` is not an integer, and a
+/// boolean is 0 or 1.
+/// Float targets round the value.
 fn filled(dtype: DType, shape: &[usize], value: f64) -> Result<TypedArray<Owned>> {
     let exact = !matches!(dtype, DType::F32 | DType::F64 | DType::C64 | DType::C128);
     let reject = |reason| CoreError::Cast {
@@ -426,13 +444,16 @@ fn filled(dtype: DType, shape: &[usize], value: f64) -> Result<TypedArray<Owned>
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// A variable shaped like this one, every element `value` (in this variable's unit), of
-    /// type `dtype` (this variable's by default). Attributes kept; a boolean result has no
-    /// unit. Lazy data is not read.
+    /// Return a variable shaped like this one, with every element equal to `value` in the unit of
+    /// this variable.
+    /// The element type is `dtype`, or the type of this variable by default.
+    /// Attributes are kept, and a boolean result has no unit.
+    /// Lazy data is not read.
     ///
     /// # Errors
-    /// [`CoreError::Cast`] if `value` has no exact counterpart in an integer or boolean
-    /// `dtype` (numpy truncates); [`CoreError::UnsupportedDType`] for strings and times.
+    /// [`CoreError::Cast`] if `value` has no exact counterpart in an integer or boolean `dtype`,
+    /// where NumPy truncates.
+    /// [`CoreError::UnsupportedDType`] for strings and times.
     pub fn full_like(&self, value: f64, dtype: Option<DType>) -> Result<Variable> {
         let dtype = dtype.unwrap_or_else(|| self.dtype());
         let mut v = Variable::from_typed(
@@ -450,11 +471,11 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// A data array like this one (coordinates, name, attributes) filled with `value`; see
-    /// [`VariableBase::full_like`].
+    /// Return a data array with the coordinates, the name and the attributes of this one, filled
+    /// with `value`; see [`VariableBase::full_like`].
     ///
     /// # Errors
-    /// As for [`VariableBase::full_like`].
+    /// The same errors as [`VariableBase::full_like`].
     pub fn full_like(&self, value: f64, dtype: Option<DType>) -> Result<DataArray> {
         let coords = self
             .coords()
@@ -470,11 +491,11 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Every data variable filled with `value` (coordinates unchanged); see
+    /// Fill every data variable with `value`, with the coordinates unchanged; see
     /// [`VariableBase::full_like`].
     ///
     /// # Errors
-    /// As for [`VariableBase::full_like`], for any data variable.
+    /// The same errors as [`VariableBase::full_like`], for any data variable.
     pub fn full_like(&self, value: f64, dtype: Option<DType>) -> Result<Dataset> {
         let mut out = Dataset::new();
         for (k, c) in self.coords() {

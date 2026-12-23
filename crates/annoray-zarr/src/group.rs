@@ -1,4 +1,4 @@
-//! Groups: hierarchy, attributes, and consolidated metadata.
+//! Groups: the hierarchy, attributes and consolidated metadata.
 
 use serde_json::{Map, Value, json};
 
@@ -25,8 +25,7 @@ pub enum Node {
     Array(Array),
 }
 
-/// What is at `path`: a group, an array, or nothing.
-/// A node's format, whether it is a group, and its attributes.
+/// The format of a node, whether the node is a group, and its attributes.
 type Kind = (ZarrFormat, bool, Map<String, Value>);
 
 fn kind(store: &Store, path: &str) -> Result<Option<Kind>, Error> {
@@ -61,10 +60,10 @@ fn kind(store: &Store, path: &str) -> Result<Option<Kind>, Error> {
 }
 
 impl Group {
-    /// Open the group at `path` (`""` for the root), v2 or v3.
+    /// Open the group at `path` (`""` for the root), in v2 or v3.
     ///
     /// # Errors
-    /// [`Error::NotFound`] if there is no group; [`Error::Invalid`] for malformed metadata.
+    /// [`Error::NotFound`] if there is no group, and [`Error::Invalid`] for malformed metadata.
     pub fn open(store: &Store, path: &str) -> Result<Self, Error> {
         match kind(store, path)? {
             Some((format, true, attrs)) => Ok(Self {
@@ -80,10 +79,10 @@ impl Group {
         }
     }
 
-    /// Create the group at `path` with `attrs` (replacing its metadata, keeping members).
+    /// Create the group at `path` with `attrs`, replacing its metadata and keeping its members.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] if the metadata cannot be written.
     pub fn create(
         store: &Store,
         path: &str,
@@ -121,25 +120,25 @@ impl Group {
         }
     }
 
-    /// The group's path (`""` at the root).
+    /// The path of the group (`""` at the root).
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// The format.
+    /// The format of the group.
     #[must_use]
     pub fn format(&self) -> ZarrFormat {
         self.format
     }
 
-    /// The store.
+    /// The store that holds the group.
     #[must_use]
     pub fn store(&self) -> &Store {
         &self.store
     }
 
-    /// User attributes.
+    /// The user attributes of the group.
     #[must_use]
     pub fn attrs(&self) -> &Map<String, Value> {
         &self.attrs
@@ -148,16 +147,18 @@ impl Group {
     /// Replace the user attributes.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] if the metadata cannot be written.
     pub fn set_attrs(&mut self, attrs: Map<String, Value>) -> Result<(), Error> {
         self.attrs = attrs;
         self.write_meta()
     }
 
-    /// The members, by name (directories that are neither groups nor arrays are skipped).
+    /// The members of the group, by name.
+    /// Directories that are neither groups nor arrays are skipped.
     ///
     /// # Errors
-    /// [`Error::Io`]; [`Error::Invalid`] or [`Error::Unsupported`] for an unreadable array.
+    /// [`Error::Io`] if the store cannot be read, and [`Error::Invalid`] or [`Error::Unsupported`]
+    /// for an unreadable array.
     pub fn members(&self) -> Result<Vec<(String, Node)>, Error> {
         let mut out = Vec::new();
         for name in self.store.children(&self.path)? {
@@ -179,7 +180,7 @@ impl Group {
         Array::open(&self.store, &join(&self.path, name))
     }
 
-    /// The subgroup `name`.
+    /// The subgroup `name` of this group.
     ///
     /// # Errors
     /// As for [`Group::open`].
@@ -187,12 +188,14 @@ impl Group {
         Self::open(&self.store, &join(&self.path, name))
     }
 
-    /// Write consolidated metadata for everything below this group, so readers that expect
-    /// it (xarray, zarr-python) open the store with one read: v2 `.zmetadata`, or v3's
-    /// `consolidated_metadata` in this group's `zarr.json` (zarr-python's extension).
+    /// Write consolidated metadata for everything below this group, so that readers that expect it
+    /// (xarray and zarr-python) open the store with one read.
+    /// The metadata is `.zmetadata` in v2, and `consolidated_metadata` in the `zarr.json` of this
+    /// group in v3 (an extension of zarr-python).
     ///
     /// # Errors
-    /// [`Error::Io`]; [`Error::Invalid`] for malformed metadata below.
+    /// [`Error::Io`] if the store cannot be read or written, and [`Error::Invalid`] for malformed
+    /// metadata below the group.
     pub fn consolidate(&self) -> Result<(), Error> {
         let mut entries = Map::new();
         self.collect(&self.path, &mut entries)?;

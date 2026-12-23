@@ -1,17 +1,19 @@
 //! A pure-Rust HDF5 reader and writer.
 //!
-//! Reads every structure current HDF5 libraries write: superblocks v0–v3, object headers v1
-//! and v2, old-style (symbol table), compact and dense (fractal heap + v2 B-tree) groups,
-//! compact and dense attributes, compact/contiguous/chunked layouts with every chunk index
-//! (v1 B-tree, single chunk, implicit, fixed array, extensible array, v2 B-tree), and the
-//! deflate, shuffle and fletcher32 filters. Compressed chunks are also read for LZF, N-bit,
-//! scale-offset, bzip2, Blosc and Bitshuffle, and (with the `zstd` and `lz4` features)
-//! Zstandard and LZ4. [`write_file`] writes a tree of groups and datasets.
+//! The reader supports every structure that current HDF5 libraries write: superblocks v0–v3, object
+//! headers v1 and v2, old-style (symbol table), compact and dense (fractal heap and v2 B-tree)
+//! groups, compact and dense attributes, and compact, contiguous and chunked layouts with every
+//! chunk index (v1 B-tree, single chunk, implicit, fixed array, extensible array and v2 B-tree).
+//! It decodes the deflate, shuffle and Fletcher-32 filters, and compressed chunks of LZF, N-bit,
+//! scale-offset, SZIP, bzip2, Blosc, Blosc2, Bitshuffle, ZFP, SZ and SZ3.
+//! With the `zstd` and `lz4` features, it also decodes Zstandard and LZ4.
+//! [`write_file`] writes a tree of groups and datasets.
 //!
-//! Values are read as an [`Array`]: an `ndarray` array of the element type the file stores.
+//! Values are read as an [`Array`], an `ndarray` array of the element type that the file stores.
 //!
-//! Files are untrusted input: every read is bounds-checked, sizes use checked arithmetic, tree
-//! walks are depth-limited, and loading refuses datasets larger than [`MAX_LOAD_BYTES`].
+//! Files are treated as untrusted input.
+//! Every read is bounds-checked, sizes use checked arithmetic, and tree walks are depth-limited.
+//! A dataset whose decoded size exceeds the load limit, [`MAX_LOAD_BYTES`] by default, is rejected.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), annoray_hdf5::Error> {
@@ -67,15 +69,16 @@ use format::{ChunkIndex, Filter, Layout, Message, Space, kind};
 use storage::{ChunkRef, Element, FractalHeap};
 pub use writer::{AttrData, Source, WCompound, WDataset, WGroup, WNode, write_file, write_to};
 
-/// Default limit on the decoded size of one dataset read ([`File::with_load_limit`]).
-/// Chunked data can legitimately decode to more than the file size (unwritten chunks become
-/// fill values), so this cannot simply be the file size.
+/// The default limit on the decoded size of one dataset read ([`File::with_load_limit`]).
+/// Chunked data can decode to more bytes than the file holds, because unwritten chunks become fill
+/// values, so the limit cannot be the size of the file.
 pub const MAX_LOAD_BYTES: usize = 1 << 34;
 
 static BATCH_BYTES: AtomicUsize = AtomicUsize::new(64 << 20);
 
-/// Limit the memory that decoding or encoding chunks in parallel holds at once to about
-/// `bytes` (at least one chunk is always in flight). The default is 64 MiB.
+/// Limit the memory that decoding or encoding chunks in parallel holds at once to about `bytes`.
+/// At least one chunk is always in flight.
+/// The default is 64 MiB.
 pub fn set_batch_bytes(bytes: usize) {
     BATCH_BYTES.store(bytes.max(1), Ordering::Relaxed);
 }
@@ -92,11 +95,13 @@ pub fn is_hdf5(bytes: &[u8]) -> bool {
     bytes.starts_with(format::SIGNATURE)
 }
 
-/// An open HDF5 file (held in memory). Cloning is cheap.
+/// An open HDF5 file, memory-mapped or held in memory.
+/// Cloning a `File` is cheap.
 #[derive(Debug, Clone)]
 pub struct File {
     buf: Arc<FileBytes>,
-    /// The directory of the file (for external links), when it was opened from a path.
+    /// The directory of the file, from which external links are resolved, when the file was opened
+    /// from a path.
     dir: Option<Arc<std::path::PathBuf>>,
     pub(crate) sizes: Sizes,
     base: u64,
@@ -107,12 +112,14 @@ pub struct File {
 }
 
 impl File {
-    /// Open a file by memory-mapping it: only the metadata and the data actually read are
-    /// paged in, so opening large files is cheap. See [`map_file`] for the one caveat
-    /// (the file must not be modified while open) and [`File::open_in_memory`] to avoid it.
+    /// Open a file by memory-mapping it.
+    /// Only the metadata and the data actually read are paged in, so opening a large file is cheap.
+    /// The file must not be modified while it is open (see [`map_file`]); [`File::open_in_memory`]
+    /// avoids this requirement.
     ///
     /// # Errors
-    /// [`Error::Io`], or [`Error::Invalid`] if it is not a readable HDF5 file.
+    /// [`Error::Io`] if the file cannot be read, or [`Error::Invalid`] if it is not a readable HDF5
+    /// file.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         Ok(Self::from_file_bytes(map_file(path.as_ref())?)?.at(path.as_ref()))
     }
@@ -125,7 +132,7 @@ impl File {
         Ok(Self::from_file_bytes(read_file(path.as_ref())?)?.at(path.as_ref()))
     }
 
-    /// Remember where the file is: external links are resolved from its directory.
+    /// Record the path of the file, so that external links are resolved from its directory.
     fn at(mut self, path: &Path) -> Self {
         self.dir = path.parent().map(|d| Arc::new(d.to_path_buf()));
         self
@@ -134,15 +141,15 @@ impl File {
     /// Parse a file held in memory.
     ///
     /// # Errors
-    /// [`Error::Invalid`] if it is not a readable HDF5 file.
+    /// [`Error::Invalid`] if the bytes are not a readable HDF5 file.
     pub fn from_bytes(buf: Vec<u8>) -> Result<Self, Error> {
         Self::from_file_bytes(FileBytes::Owned(buf))
     }
 
-    /// Parse mapped or in-memory file bytes.
+    /// Parse memory-mapped or in-memory file bytes.
     ///
     /// # Errors
-    /// [`Error::Invalid`] if it is not a readable HDF5 file.
+    /// [`Error::Invalid`] if the bytes are not a readable HDF5 file.
     pub fn from_file_bytes(buf: FileBytes) -> Result<Self, Error> {
         let sb = format::superblock(&buf)?;
         Ok(Self {
@@ -157,8 +164,9 @@ impl File {
         })
     }
 
-    /// Refuse to decode datasets larger than `bytes` (default [`MAX_LOAD_BYTES`]). Use a small
-    /// limit for untrusted files: a corrupt header can claim huge dimensions.
+    /// Reject datasets whose decoded size exceeds `bytes` (by default [`MAX_LOAD_BYTES`]).
+    /// A small limit is advisable for untrusted files, because a corrupt header can claim very
+    /// large dimensions.
     #[must_use]
     pub fn with_load_limit(mut self, bytes: usize) -> Self {
         self.load_limit = bytes;
@@ -171,13 +179,13 @@ impl File {
         self.superblock_version
     }
 
-    /// Bytes from `addr` to the end of the file (zero past it).
+    /// The number of bytes from `addr` to the end of the file, or zero past the end.
     pub(crate) fn bytes_after(&self, addr: u64) -> u64 {
         let len = u64::try_from(self.buf.len()).unwrap_or(u64::MAX);
         len.saturating_sub(addr.saturating_add(self.base))
     }
 
-    /// Page in `len` bytes at `addr` ahead of a large read (best effort).
+    /// Page in `len` bytes at `addr` ahead of a large read, on a best-effort basis.
     pub(crate) fn prefetch(&self, addr: u64, len: usize) {
         if let Some(at) = addr
             .checked_add(self.base)
@@ -203,7 +211,8 @@ impl File {
     /// The root group.
     ///
     /// # Errors
-    /// If the root object header is unreadable.
+    /// This function does not return an error: the object header of the root group is read when the
+    /// group is used.
     pub fn root(&self) -> Result<Group, Error> {
         Ok(Group {
             file: self.clone(),
@@ -246,7 +255,7 @@ pub enum Node {
     Group(Group),
     /// A dataset.
     Dataset(Box<Dataset>),
-    /// Something else (a committed datatype).
+    /// Another object, such as a committed datatype.
     Other,
 }
 
@@ -258,7 +267,7 @@ pub struct Group {
     path: String,
 }
 
-/// How many soft or external links a resolution may pass through (a cycle stops here).
+/// The number of soft or external links that one resolution may pass through, which stops a cycle.
 const MAX_LINK_DEPTH: usize = 16;
 
 fn child_path(parent: &str, name: &str) -> String {
@@ -270,29 +279,30 @@ fn child_path(parent: &str, name: &str) -> String {
 }
 
 impl Group {
-    /// The address of the group's object header (what object references point to).
+    /// The address of the object header of the group, to which object references point.
     #[must_use]
     pub fn address(&self) -> u64 {
         self.addr
     }
 
-    /// The group's path (`/` for the root).
+    /// The path of the group (`/` for the root group).
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// The file.
+    /// The file that holds the group.
     #[must_use]
     pub fn file(&self) -> &File {
         &self.file
     }
 
-    /// The committed (named) datatypes linked from the group (by hard link): their names,
-    /// object header addresses (which [`Dataset::committed_type`] refers to) and types.
+    /// The committed (named) datatypes linked from the group by hard links.
+    /// Each entry holds the name, the address of the object header (to which
+    /// [`Dataset::committed_type`] refers) and the datatype.
     ///
     /// # Errors
-    /// If the group's structures are corrupt.
+    /// [`Error::Invalid`] if the structures of the group are corrupt.
     pub fn datatypes(&self) -> Result<Vec<(String, u64, Datatype)>, Error> {
         let mut out = Vec::new();
         for (name, target) in self.links()? {
@@ -315,18 +325,20 @@ impl Group {
         Ok(out)
     }
 
-    /// Members in creation order when the file tracks it, otherwise in name order. Soft and
-    /// external links to datasets are followed; links that cannot be resolved, and links to
-    /// groups (which would repeat or loop the tree), are left out: see
-    /// [`members_and_skipped`](Self::members_and_skipped).
+    /// The members of the group, in creation order when the file tracks it and in name order
+    /// otherwise.
+    /// Soft and external links to datasets are followed.
+    /// Links that cannot be resolved, and links to groups, which would repeat the tree or loop, are
+    /// left out; [`members_and_skipped`](Self::members_and_skipped) reports them.
     ///
     /// # Errors
-    /// If the group's structures are corrupt.
+    /// [`Error::Invalid`] if the structures of the group are corrupt.
     pub fn members(&self) -> Result<Vec<(String, Node)>, Error> {
         Ok(self.members_at(0)?.0)
     }
 
-    /// [`members`](Self::members), and the links left out, with the reason.
+    /// The [`members`](Self::members) of the group, and the links left out with the reason for
+    /// each.
     ///
     /// # Errors
     /// As for [`members`](Self::members).
@@ -378,8 +390,9 @@ impl Group {
         Ok(links.into_iter().map(|(n, t, _)| (n, t)).collect())
     }
 
-    /// What one link leads to: `Ok(Some(node))`, `Ok(None)` for an object that is not a member
-    /// (a committed datatype), or why it is not followed.
+    /// The object that one link leads to.
+    /// The result is `Ok(Some(node))`, `Ok(None)` for an object that is not a member (a committed
+    /// datatype), or the reason why the link is not followed.
     fn follow(
         &self,
         name: &str,
@@ -422,7 +435,7 @@ impl Group {
         Ok((members, skipped))
     }
 
-    /// The object a soft link names: an absolute path, or one relative to this group.
+    /// The object that a soft link names, by an absolute path or a path relative to this group.
     fn resolve_soft(&self, to: &str, depth: usize) -> Result<Node, String> {
         if depth >= MAX_LINK_DEPTH {
             return Err("soft links nest too deeply (a cycle?)".to_owned());
@@ -437,7 +450,8 @@ impl Group {
             .map_err(|e| format!("dangling soft link to {to:?}: {e}"))
     }
 
-    /// The object an external link names, in a file relative to this file's directory.
+    /// The object that an external link names, in a file whose path is relative to the directory of
+    /// this file.
     fn resolve_external(&self, file: &str, to: &str, depth: usize) -> Result<Node, String> {
         if depth >= MAX_LINK_DEPTH {
             return Err("external links nest too deeply (a cycle?)".to_owned());
@@ -454,10 +468,10 @@ impl Group {
             .map_err(|e| format!("external link to {to:?} in {file:?}: {e}"))
     }
 
-    /// The member at a relative `/`-separated path.
+    /// The member at a relative, `/`-separated path.
     ///
     /// # Errors
-    /// [`Error::NotFound`] if it does not exist.
+    /// [`Error::NotFound`] if the member does not exist.
     pub fn get(&self, path: &str) -> Result<Node, Error> {
         self.get_at(path, 0)
     }
@@ -485,10 +499,10 @@ impl Group {
         Ok(node)
     }
 
-    /// Attributes, in creation order.
+    /// The attributes of the group, in creation order.
     ///
     /// # Errors
-    /// If attribute storage is corrupt.
+    /// [`Error::Invalid`] if the attribute storage is corrupt.
     pub fn attrs(&self) -> Result<Vec<Attribute>, Error> {
         attributes(&self.file, &format::object_header(&self.file, self.addr)?)
     }
@@ -498,17 +512,17 @@ impl Group {
 #[derive(Debug, Clone)]
 pub struct Attribute {
     file: File,
-    /// Name.
+    /// The name of the attribute.
     pub name: String,
-    /// Element type.
+    /// The element type of the attribute.
     pub dtype: Datatype,
-    /// Shape (`[]` for scalars, `None` for the null dataspace).
+    /// The shape of the attribute (`[]` for a scalar, `None` for the null dataspace).
     pub shape: Option<Vec<usize>>,
     data: Vec<u8>,
 }
 
 impl Attribute {
-    /// Object reference targets (object header addresses), for reference attributes.
+    /// The targets of the object references (object header addresses) of a reference attribute.
     ///
     /// # Errors
     /// [`Error::Unsupported`] if the attribute does not hold object references.
@@ -522,7 +536,7 @@ impl Attribute {
         dtype::decode_references(&self.file, &self.data)
     }
 
-    /// Lists of object reference targets, for variable-length reference attributes such as
+    /// The lists of object reference targets of a variable-length reference attribute, such as
     /// `DIMENSION_LIST`.
     ///
     /// # Errors
@@ -537,10 +551,11 @@ impl Attribute {
         dtype::decode_reference_lists(&self.file, &self.data)
     }
 
-    /// The value.
+    /// The value of the attribute.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for datatypes that cannot be converted.
+    /// [`Error::Unsupported`] for datatypes that cannot be converted, and [`Error::Invalid`] if the
+    /// data of the attribute is truncated or too large.
     pub fn value(&self) -> Result<Array, Error> {
         let shape = self.shape.clone().unwrap_or_else(|| vec![0]);
         let n = shape
@@ -677,38 +692,39 @@ impl Dataset {
         })
     }
 
-    /// The address of the committed (named) datatype the dataset's type is, if it is one:
-    /// [`Group::datatypes`] gives the names.
+    /// The address of the committed (named) datatype that is the type of the dataset, if the type
+    /// is committed.
+    /// [`Group::datatypes`] gives the names of the committed datatypes.
     #[must_use]
     pub fn committed_type(&self) -> Option<u64> {
         self.committed
     }
 
-    /// The address of the dataset's object header (what object references point to).
+    /// The address of the object header of the dataset, to which object references point.
     #[must_use]
     pub fn address(&self) -> u64 {
         self.addr
     }
 
-    /// The fill value as raw element bytes, if one is defined.
+    /// The fill value of the dataset as the raw bytes of one element, if one is defined.
     #[must_use]
     pub fn fill_value(&self) -> Option<&[u8]> {
         self.fill.as_deref()
     }
 
-    /// The dataset's path.
+    /// The path of the dataset.
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// Element type.
+    /// The element type of the dataset.
     #[must_use]
     pub fn dtype(&self) -> &Datatype {
         &self.dtype
     }
 
-    /// Current shape (`[]` for scalars, `[0]` for the null dataspace).
+    /// The current shape of the dataset (`[]` for a scalar, `[0]` for the null dataspace).
     #[must_use]
     pub fn shape(&self) -> Vec<usize> {
         self.space.as_ref().map_or_else(
@@ -722,7 +738,7 @@ impl Dataset {
         )
     }
 
-    /// Maximum shape (`None` per unlimited dimension).
+    /// The maximum shape of the dataset, with `None` for each unlimited dimension.
     #[must_use]
     pub fn max_shape(&self) -> Vec<Option<usize>> {
         self.space.as_ref().map_or_else(Vec::new, |s| {
@@ -739,7 +755,7 @@ impl Dataset {
         })
     }
 
-    /// Chunk shape, if chunked.
+    /// The chunk shape, if the dataset is chunked.
     #[must_use]
     pub fn chunks(&self) -> Option<Vec<usize>> {
         match &self.layout {
@@ -754,7 +770,8 @@ impl Dataset {
         }
     }
 
-    /// `(deflate level, shuffle)` from the filter pipeline.
+    /// The deflate level and the shuffle flag of the filter pipeline, as `(deflate level,
+    /// shuffle)`.
     #[must_use]
     pub fn compression(&self) -> (Option<u8>, bool) {
         let deflate = self
@@ -773,8 +790,8 @@ impl Dataset {
         )
     }
 
-    /// A plugin compression codec in the filter pipeline (Zstandard, LZ4 or Blosc), as the
-    /// writer would reproduce it.
+    /// The plugin compression codec of the filter pipeline (Zstandard, LZ4 or Blosc), as the writer
+    /// would reproduce it.
     #[must_use]
     pub fn codec(&self) -> Option<Compression> {
         self.filters.iter().find_map(|f| {
@@ -821,22 +838,22 @@ impl Dataset {
         }
     }
 
-    /// Whether the values are stored as IEEE half precision (read as `f32`).
+    /// Whether the values are stored as IEEE 754 half precision, which is read as `f32`.
     #[must_use]
     pub fn half(&self) -> bool {
         matches!(self.dtype, Datatype::Float { size: 2, .. })
     }
 
-    /// Whether the values are stored contiguously (not chunked, not compact).
+    /// Whether the values are stored contiguously, rather than chunked or compact.
     #[must_use]
     pub fn contiguous(&self) -> bool {
         matches!(self.layout, Layout::Contiguous { .. })
     }
 
-    /// Attributes, in creation order.
+    /// The attributes of the dataset, in creation order.
     ///
     /// # Errors
-    /// If attribute storage is corrupt.
+    /// [`Error::Invalid`] if the attribute storage is corrupt.
     pub fn attrs(&self) -> Result<Vec<Attribute>, Error> {
         attributes(&self.file, &self.msgs)
     }
@@ -844,8 +861,8 @@ impl Dataset {
     /// Read the whole dataset.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for unsupported types, filters or layouts; [`Error::Invalid`]
-    /// for corrupt data or datasets over [`MAX_LOAD_BYTES`].
+    /// [`Error::Unsupported`] for unsupported types, filters or layouts, and [`Error::Invalid`] for
+    /// corrupt data or for datasets over the load limit ([`MAX_LOAD_BYTES`] by default).
     pub fn read(&self) -> Result<Array, Error> {
         let shape = self.shape();
         let esize = self.dtype.element_size(self.file.sizes.offset);
@@ -915,12 +932,12 @@ impl Dataset {
         dtype::decode(&self.file, &self.dtype, &bytes, &shape)
     }
 
-    /// A variable-length sequence dataset (a ragged array, [`Datatype::VarSeq`]): each
-    /// element's length, shaped like the dataset, and all elements' values concatenated in C
-    /// order.
+    /// Read a variable-length sequence dataset (a ragged array, [`Datatype::VarSeq`]).
+    /// The result holds the length of each element, shaped like the dataset, and the values of all
+    /// elements concatenated in C order.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for any other datatype; otherwise as for [`read`](Self::read).
+    /// [`Error::Unsupported`] for any other datatype, and otherwise as for [`read`](Self::read).
     pub fn read_ragged(&self) -> Result<(ndarray::ArrayD<u64>, Array), Error> {
         let Datatype::VarSeq { base } = &self.dtype else {
             return Err(Error::Unsupported(format!(
@@ -933,13 +950,14 @@ impl Dataset {
         dtype::decode_ragged(&self.file, base, &bytes, &shape)
     }
 
-    /// A compound (record) dataset as one array per leaf field, in declaration order: nested
-    /// members get dotted paths (`wind.u`), and array members their dimensions after the
-    /// dataset's.
+    /// Read a compound (record) dataset as one array per leaf field, in declaration order.
+    /// Nested members are named by dotted paths (`wind.u`), and array members place their
+    /// dimensions after those of the dataset.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for other datatypes and for members this reader cannot decode
-    /// (arrays of records, variable-length sequences); otherwise as for [`read`](Self::read).
+    /// [`Error::Unsupported`] for other datatypes and for members that this reader cannot decode
+    /// (arrays of records and variable-length sequences), and otherwise as for
+    /// [`read`](Self::read).
     pub fn read_compound(&self) -> Result<Vec<(String, Array)>, Error> {
         let Datatype::Compound { size, members } = &self.dtype else {
             return Err(Error::Unsupported(format!(
@@ -990,7 +1008,7 @@ impl Dataset {
         Ok(out)
     }
 
-    /// Every element's stored bytes (before decoding), in C order.
+    /// The stored bytes of every element, before decoding, in C order.
     fn raw_bytes(&self, shape: &[usize]) -> Result<Vec<u8>, Error> {
         let esize = self.dtype.element_size(self.file.sizes.offset);
         let n = shape
@@ -1205,9 +1223,10 @@ impl Dataset {
         })
     }
 
-    /// Decode `chunks` and copy their parts of the box `[lo, lo + count)` into `out` (which
-    /// holds exactly that box, row-major). With the `rayon` feature, filtered (compressed)
-    /// chunks are decoded in parallel, a few batches per thread at a time to bound memory.
+    /// Decode `chunks` and copies their parts of the box `[lo, lo + count)` into `out`, which
+    /// holds exactly that box in row-major order.
+    /// With the `rayon` feature, filtered (compressed) chunks are decoded in parallel, a few
+    /// batches per thread at a time, to bound memory.
     #[allow(clippy::too_many_arguments)]
     fn place_chunks(
         &self,
@@ -1261,11 +1280,11 @@ impl Dataset {
         Ok(())
     }
 
-    /// [`place_chunks`](Self::place_chunks) in parallel by slab: the chunks starting at one
-    /// position on the first axis cover a contiguous run of rows of the box, so each such
-    /// slab of `out` is filled by one thread (decoding its chunks one at a time, so memory
-    /// stays at a chunk per thread). False, with nothing done, when there are fewer than two
-    /// slabs.
+    /// Run [`place_chunks`](Self::place_chunks) in parallel by slab.
+    /// The chunks that start at one position on the first axis cover a contiguous run of rows of
+    /// the box, so one thread fills each such slab of `out`.
+    /// Each thread decodes its chunks one at a time, so memory stays at one chunk per thread.
+    /// Returns false, without doing anything, when there are fewer than two slabs.
     #[cfg(feature = "rayon")]
     #[allow(clippy::too_many_arguments)]
     fn place_by_slab(
@@ -1422,11 +1441,12 @@ impl Dataset {
         }))
     }
 
-    /// Read the hyperslab `[start, start + count)`. Only the chunks (or, for contiguous data,
-    /// the rows) that intersect it are touched, so slices of large mapped files are cheap.
+    /// Read the hyperslab `[start, start + count)`.
+    /// Only the chunks, or for contiguous data the rows, that intersect the hyperslab are read, so
+    /// slices of large memory-mapped files are cheap.
     ///
     /// # Errors
-    /// [`Error::Invalid`] if the slice is outside the dataset; otherwise as for
+    /// [`Error::Invalid`] if the slice is outside the dataset, and otherwise as for
     /// [`read`](Self::read).
     pub fn read_slice(&self, start: &[usize], count: &[usize]) -> Result<Array, Error> {
         let shape = self.shape();
@@ -1537,9 +1557,10 @@ impl Dataset {
 }
 
 impl Dataset {
-    /// Copy the stored bytes of the box `[start, start + count)` into `out` (C order, `esize`
-    /// bytes per element, already holding the fill value): what is not stored is left as it
-    /// is.
+    /// Copy the stored bytes of the box `[start, start + count)` into `out`, in C order with
+    /// `esize` bytes per element.
+    /// The buffer `out` already holds the fill value, and the parts of the box that are not stored
+    /// are left unchanged.
     fn place_box(
         &self,
         shape: &[usize],
@@ -1587,7 +1608,7 @@ impl Dataset {
         }
     }
 
-    /// The fill value's bytes (zeros when there is none).
+    /// The bytes of the fill value, or zeros when there is none.
     fn fill_bytes(&self, esize: usize) -> Vec<u8> {
         match &self.fill {
             Some(f) if f.len() == esize => f.clone(),
@@ -1596,16 +1617,17 @@ impl Dataset {
     }
 }
 
-/// Uncompressed chunked reads at least this large are copied in parallel.
+/// The size from which uncompressed chunked reads are copied in parallel.
 #[cfg(feature = "rayon")]
 const PARALLEL_COPY_BYTES: usize = 1 << 22;
 
-/// Contiguous reads at least this large are paged in up front.
+/// The size from which contiguous reads are paged in before they are copied.
 const PREFETCH_BYTES: usize = 1 << 22;
 
 /// The byte range `(offset, len)` of the box `[start, start + count)` in C-order storage of
-/// `shape`, if the box is one contiguous run: single positions on the leading axes, any range
-/// on one axis, whole trailing axes.
+/// `shape`, if the box is one contiguous run.
+/// The box is contiguous when it holds single positions on the leading axes, any range on one axis,
+/// and whole trailing axes.
 fn contiguous_run(
     shape: &[usize],
     start: &[usize],
@@ -1632,8 +1654,9 @@ fn contiguous_run(
     Some((offset, len))
 }
 
-/// `n` values, each the fill value (`fill`, one element's bytes), then filled in by `place`
-/// through a byte view: native-endian numbers need no separate decoding pass.
+/// Return `n` values, each the fill value (`fill`, the bytes of one element), then filled in by
+/// `place` through a byte view.
+/// Native-endian numbers therefore require no separate decoding pass.
 fn typed_fill<T: bytemuck::Pod>(
     n: usize,
     fill: &[u8],
@@ -1645,7 +1668,7 @@ fn typed_fill<T: bytemuck::Pod>(
     Ok(v)
 }
 
-/// `n` copies of the fill value (zeros straight from the allocator).
+/// Return `n` copies of the fill value, taking zeros directly from the allocator.
 fn filled(fill: &[u8], n: usize) -> Vec<u8> {
     if fill.iter().all(|b| *b == 0) {
         vec![0; fill.len().saturating_mul(n)]
@@ -1685,9 +1708,9 @@ impl Decoded<'_> {
     }
 }
 
-/// Copy the box `[from, to)` (global coordinates) from `src` (dims `src_dims`, origin
-/// `src_origin`) into `dst` (dims `dst_dims`, origin `dst_origin`). Row-major, `esize` bytes per
-/// element; every index is bounds-checked.
+/// Copy the box `[from, to)`, in global coordinates, from `src` (dimensions `src_dims`, origin
+/// `src_origin`) into `dst` (dimensions `dst_dims`, origin `dst_origin`).
+/// Both buffers are row-major with `esize` bytes per element, and every index is bounds-checked.
 #[allow(clippy::too_many_arguments)]
 fn copy_box(
     src: &[u8],
@@ -1749,7 +1772,7 @@ fn copy_box(
     Ok(())
 }
 
-/// Row-major multi-index of linear index `i` over `dims` (`None` if out of range).
+/// The row-major multi-index of the linear index `i` over `dims`, or `None` if it is out of range.
 fn unravel(mut i: u64, dims: &[u64]) -> Option<Vec<u64>> {
     let mut out = vec![0; dims.len()];
     for (slot, d) in out.iter_mut().zip(dims).rev() {
@@ -1759,7 +1782,7 @@ fn unravel(mut i: u64, dims: &[u64]) -> Option<Vec<u64>> {
     (i == 0).then_some(out)
 }
 
-/// Inverse of [`unravel`].
+/// The inverse of [`unravel`].
 fn ravel(idx: &[u64], dims: &[u64]) -> Option<u64> {
     idx.iter()
         .zip(dims)

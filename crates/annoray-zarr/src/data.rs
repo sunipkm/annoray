@@ -10,9 +10,9 @@ use crate::{Error, bad};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DType {
-    /// One byte, 0 or 1.
+    /// A Boolean, stored as one byte, 0 or 1.
     Bool,
-    /// Signed integers.
+    /// An 8-bit signed integer; `I16`, `I32` and `I64` are the wider signed integers.
     I8,
     #[allow(missing_docs)]
     I16,
@@ -20,7 +20,7 @@ pub enum DType {
     I32,
     #[allow(missing_docs)]
     I64,
-    /// Unsigned integers.
+    /// An 8-bit unsigned integer; `U16`, `U32` and `U64` are the wider unsigned integers.
     U8,
     #[allow(missing_docs)]
     U16,
@@ -28,15 +28,15 @@ pub enum DType {
     U32,
     #[allow(missing_docs)]
     U64,
-    /// IEEE floats.
+    /// A 32-bit IEEE 754 floating-point number; `F64` is the 64-bit floating-point number.
     F32,
     #[allow(missing_docs)]
     F64,
-    /// IEEE complex numbers: two `f32` parts (v2 `<c8`, v3 `complex64`), real part first.
+    /// An IEEE 754 complex number of two `f32` parts, real part first (v2 `<c8`, v3 `complex64`).
     C64,
-    /// Two `f64` parts (v2 `<c16`, v3 `complex128`).
+    /// An IEEE 754 complex number of two `f64` parts, real part first (v2 `<c16`, v3 `complex128`).
     C128,
-    /// Fixed-width bytes (v2 `|S<n>`), read as text (trailing NULs dropped).
+    /// Fixed-width bytes (v2 `|S<n>`), read as text without trailing NUL characters.
     FixedBytes(usize),
     /// Fixed-width UCS-4 text of `n` characters (v2 `<U<n>`, v3 `fixed_length_utf32`).
     FixedUnicode(usize),
@@ -44,17 +44,18 @@ pub enum DType {
     String,
 }
 
-/// Byte order of multi-byte elements.
+/// The byte order of multi-byte elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endian {
-    /// Little-endian.
+    /// Little-endian byte order.
     Little,
-    /// Big-endian.
+    /// Big-endian byte order.
     Big,
 }
 
 impl DType {
-    /// Bytes per element when stored by the `bytes` codec (`None` for variable-length text).
+    /// The number of bytes per element when stored by the `bytes` codec, or `None` for
+    /// variable-length text.
     #[must_use]
     pub fn size(self) -> Option<usize> {
         Some(match self {
@@ -69,10 +70,10 @@ impl DType {
         })
     }
 
-    /// Parse a v2 `dtype` (`"<f8"`, `"|b1"`, `"|S5"`, `"<U3"`, `"|O"`), with its byte order.
+    /// Parse a v2 `dtype` (`"<f8"`, `"|b1"`, `"|S5"`, `"<U3"` or `"|O"`), with its byte order.
     ///
     /// # Errors
-    /// [`Error::Unsupported`] for other types (structured, datetimes).
+    /// [`Error::Unsupported`] for other types, such as structured types and datetimes.
     pub fn from_v2(s: &str) -> Result<(Self, Endian), Error> {
         let unsupported = || Error::Unsupported(format!("zarr v2 dtype {s:?}"));
         let mut chars = s.chars();
@@ -110,7 +111,7 @@ impl DType {
         Ok((t, endian))
     }
 
-    /// The v2 `dtype` string (little-endian).
+    /// The v2 `dtype` string, in little-endian byte order.
     #[must_use]
     pub fn to_v2(self) -> String {
         match self {
@@ -133,8 +134,8 @@ impl DType {
         }
     }
 
-    /// Parse a v3 `data_type` (`"float64"`, `"string"`, or an object such as
-    /// `{"name": "fixed_length_utf32", "configuration": {"length_bytes": 12}}`).
+    /// Parse a v3 `data_type`, such as `"float64"`, `"string"`, or an object such as `{"name":
+    /// "fixed_length_utf32", "configuration": {"length_bytes": 12}}`.
     ///
     /// # Errors
     /// [`Error::Unsupported`] for other types.
@@ -220,8 +221,8 @@ impl DType {
     }
 }
 
-/// Values of an array or a region of one, with their element type chosen at runtime. Text of
-/// every kind is `Str`.
+/// The values of an array or of a region of one, with their element type chosen at runtime.
+/// Text of every kind is `Str`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 #[allow(missing_docs)]
@@ -242,7 +243,7 @@ pub enum ArrayData {
     Str(ArrayD<String>),
 }
 
-/// Run `$body` with `$a` bound to the inner array.
+/// Runs `$body` with `$a` bound to the inner array.
 macro_rules! each {
     ($v:expr, $a:ident => $body:expr) => {
         match $v {
@@ -264,7 +265,7 @@ macro_rules! each {
     };
 }
 
-/// Map the inner array to another of the same element type.
+/// Maps the inner array to another array of the same element type.
 macro_rules! map_each {
     ($v:expr, $a:ident => $body:expr) => {
         match $v {
@@ -289,13 +290,13 @@ macro_rules! map_each {
 pub(crate) use {each, map_each};
 
 impl ArrayData {
-    /// The shape.
+    /// The shape of the values.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         each!(self, a => a.shape())
     }
 
-    /// The element type of the values in memory (text as [`DType::String`]).
+    /// The element type of the values in memory, with text as [`DType::String`].
     #[must_use]
     pub fn dtype(&self) -> DType {
         match self {
@@ -316,7 +317,7 @@ impl ArrayData {
         }
     }
 
-    /// An array of `shape` filled with `fill` (which must be of a matching type).
+    /// An array of `shape` filled with `fill`, which must be of a matching type.
     pub(crate) fn filled(dtype: DType, shape: &[usize], fill: &Fill) -> Result<Self, Error> {
         let sh = IxDyn(shape);
         Ok(match (dtype, fill) {
@@ -355,20 +356,20 @@ fn int<T: TryFrom<i128>>(v: i128) -> Result<T, Error> {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Fill {
-    /// For booleans.
+    /// The fill value of a Boolean array.
     Bool(bool),
-    /// For integers.
+    /// The fill value of an integer array.
     Int(i128),
-    /// For floats (NaN and infinities included).
+    /// The fill value of a floating-point array, NaN and the infinities included.
     Float(f64),
-    /// For complex numbers: the real and imaginary parts.
+    /// The fill value of a complex array, as the real and imaginary parts.
     Complex(f64, f64),
-    /// For text.
+    /// The fill value of a text array.
     Str(String),
 }
 
 impl Fill {
-    /// The default for a type: false, 0, 0.0 or "".
+    /// The default fill value of a type: false, 0, 0.0 or "".
     #[must_use]
     pub fn zero(dtype: DType) -> Self {
         match dtype {
@@ -382,9 +383,11 @@ impl Fill {
         }
     }
 
-    /// Parse a JSON fill value (`null` gives `None`). Floats may be `"NaN"`, `"Infinity"`,
-    /// `"-Infinity"` or a hexadecimal bit pattern `"0x7fc00000"`; complex numbers are the
-    /// two-element array `[real, imaginary]` of such floats (both Zarr specs).
+    /// Parse a JSON fill value, where `null` gives `None`.
+    /// Floating-point values may be `"NaN"`, `"Infinity"`, `"-Infinity"` or a hexadecimal bit
+    /// pattern such as `"0x7fc00000"`.
+    /// Complex numbers are the two-element array `[real, imaginary]` of such values, as both Zarr
+    /// specifications define.
     ///
     /// # Errors
     /// [`Error::Invalid`] for a value that does not fit the type.
@@ -435,7 +438,8 @@ impl Fill {
         }))
     }
 
-    /// The JSON form (NaN and infinities as strings, as the Zarr specs write them).
+    /// The JSON form of the fill value, with NaN and the infinities as strings, as the Zarr
+    /// specifications write them.
     #[must_use]
     pub fn to_json(&self) -> Value {
         match self {
@@ -451,8 +455,8 @@ impl Fill {
     }
 }
 
-/// A float fill value: a number, `"NaN"`, `"Infinity"`, `"-Infinity"` or a hexadecimal bit
-/// pattern (of an `f32` when `narrow`).
+/// Parse a floating-point fill value: a number, `"NaN"`, `"Infinity"`, `"-Infinity"` or a
+/// hexadecimal bit pattern, of an `f32` when `narrow` is set.
 fn float_fill(v: &Value, narrow: bool) -> Option<f64> {
     if let Some(f) = crate::json::special_float(v) {
         return Some(f);
@@ -477,7 +481,8 @@ fn float_fill(v: &Value, narrow: bool) -> Option<f64> {
     })
 }
 
-/// A float as the Zarr specs write it: NaN and infinities as strings.
+/// A floating-point value as the Zarr specifications write it, with NaN and the infinities as
+/// strings.
 fn float_json(f: f64) -> Value {
     if f.is_nan() {
         Value::String("NaN".into())

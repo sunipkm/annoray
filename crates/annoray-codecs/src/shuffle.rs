@@ -1,9 +1,9 @@
-//! Byte shuffle (HDF5 filter 2, numcodecs' `Shuffle`, Blosc's byte shuffle): bytes grouped by
-//! their position within each element, which helps compressors on numeric data. A trailing
-//! partial element is kept as it is.
+//! The byte shuffle (HDF5 filter 2, numcodecs `Shuffle` and the byte shuffle of Blosc), which
+//! groups bytes by their position within each element and so helps compressors on numeric data.
+//! A trailing partial element is kept unchanged.
 
-/// Bytes grouped by position within each element → element-interleaved. Writes are
-/// sequential (one element at a time, gathered from the byte planes).
+/// Convert bytes grouped by their position within each element back to interleaved elements.
+/// Writes are sequential, one element at a time, gathered from the byte planes.
 pub fn unshuffle(data: &[u8], size: usize) -> Vec<u8> {
     let Some(n) = data.len().checked_div(size).filter(|_| size > 1) else {
         return data.to_vec();
@@ -36,8 +36,8 @@ fn unshuffle_n<const S: usize>(planes: &[&[u8]], n: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// Element-interleaved → bytes grouped by position within each element. Writes are
-/// sequential (one byte plane at a time).
+/// Convert interleaved elements to bytes grouped by their position within each element.
+/// Writes are sequential, one byte plane at a time.
 pub fn shuffle(data: &[u8], size: usize) -> Vec<u8> {
     let Some(n) = data.len().checked_div(size).filter(|_| size > 1) else {
         return data.to_vec();

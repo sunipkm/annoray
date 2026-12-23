@@ -1,18 +1,24 @@
-//! Dataset arithmetic, comparisons and elementwise functions, variable by variable (xarray's
-//! dataset operators).
+//! Dataset arithmetic, comparisons and elementwise functions, applied variable by variable, as the
+//! dataset operators of xarray.
 //!
-//! - With a number or a quantity: every data variable.
-//! - With a data array: aligned first (inner join on labels), then broadcast against every data
-//!   variable.
-//! - With another dataset: aligned first (inner join), then the data variables both have
-//!   (xarray's default `arithmetic_join` and `dataset_join`, both "inner"); variables in one
-//!   only are dropped.
-//! - Units, dtypes, NaN and laziness as for the data-array operation; a variable the operation
-//!   refuses (text in arithmetic, °C in a product) makes the whole operation fail rather than
-//!   being dropped silently. Coordinates are kept and merged. Attributes are kept, as xarray's
-//!   default `keep_attrs`: variables as their operation leaves them (both operands' attributes,
-//!   conflicting keys dropped), the dataset's own (two datasets: both, conflicts dropped). Unlike
-//!   xarray, a data-array operand's attributes are not merged into the dataset's.
+//! - With a number or a quantity, the operation applies to every data variable.
+//! - With a data array, the operands are first aligned by an inner join on labels, and the array is
+//!   then broadcast against every data variable.
+//! - With another dataset, the operands are first aligned by an inner join, and the operation
+//!   applies to the data variables that both have.
+//!   This follows xarray's defaults `arithmetic_join` and `dataset_join`, both "inner".
+//!   Variables present in only one dataset are dropped.
+//! - Units, data types, NaN and laziness are handled as in the data-array operation.
+//!   A variable that the operation rejects, such as text in arithmetic or °C in a product, makes
+//!   the whole operation fail rather than being dropped silently.
+//! - Coordinates are kept and merged.
+//! - Attributes are kept, as with xarray's default `keep_attrs`.
+//!   Each variable has the attributes its operation leaves, which are the attributes of both
+//!   operands without conflicting keys.
+//!   The dataset keeps its own attributes, or for two datasets the attributes of both without
+//!   conflicting keys.
+//!   Unlike in xarray, the attributes of a data-array operand are not merged into those of the
+//!   dataset.
 
 use crate::align::{Join, Obj, apply_array, apply_dataset, plan};
 use crate::{
@@ -21,18 +27,18 @@ use crate::{
 };
 use annoray_units::UnitPolicy;
 
-/// How the attributes of a per-variable result are chosen.
+/// The choice of the attributes of a per-variable result.
 #[derive(Clone, Copy)]
 enum Keep {
-    /// As the operation produced them (operators, functions).
+    /// The attributes as the operation produced them, for operators and functions.
     Result,
-    /// Each variable's own, from the source dataset (`map` with `keep_attrs`).
+    /// The attributes of each variable in the source dataset, for `map` with `keep_attrs`.
     Source,
-    /// None (`map` with `keep_attrs=False`).
+    /// No attributes, for `map` with `keep_attrs=False`.
     Drop,
 }
 
-/// Collect per-variable results into a dataset with `coords_of`'s coordinates and the given
+/// Collect per-variable results into a dataset with the coordinates of `coords_of` and the given
 /// dataset attributes.
 fn assemble<S: Repr>(
     coords_of: &DatasetBase<S>,
@@ -61,11 +67,14 @@ fn assemble<S: Repr>(
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// `f` of every data variable (xarray's `Dataset.map`). With `keep_attrs` (xarray's
-    /// default) the dataset and each variable keep their attributes; without, both are dropped.
+    /// Apply `f` to every data variable, as xarray's `Dataset.map` does.
+    /// With `keep_attrs`, the default of xarray, the dataset and each variable keep their
+    /// attributes.
+    /// Without it, both are dropped.
     ///
     /// # Errors
-    /// The first error `f` returns; coordinate conflicts between results.
+    /// The first error that `f` returns.
+    /// Coordinate conflicts between the results.
     pub fn map_data_vars(
         &self,
         keep_attrs: bool,
@@ -82,8 +91,9 @@ impl<S: Repr> DatasetBase<S> {
         }
     }
 
-    /// `f` of every data variable, attributes as the operation leaves them and the dataset's
-    /// kept (operators and elementwise functions).
+    /// Apply `f` to every data variable, for operators and elementwise functions.
+    /// The attributes of each variable are those the operation leaves, and those of the dataset are
+    /// kept.
     fn apply(&self, f: impl Fn(&DataArrayBase<View<'_>>) -> Result<DataArray>) -> Result<Dataset> {
         let mut results = Vec::with_capacity(self.data_vars().len());
         for k in self.data_vars().keys() {
@@ -92,10 +102,12 @@ impl<S: Repr> DatasetBase<S> {
         assemble(self, results, Keep::Result, self.attrs().clone())
     }
 
-    /// `f(variable, other)` for every data variable, after aligning with `other`.
+    /// Compute `f(variable, other)` for every data variable, after aligning the dataset with
+    /// `other`.
     ///
     /// # Errors
-    /// Alignment errors; the first error `f` returns.
+    /// Alignment errors.
+    /// The first error that `f` returns.
     pub fn zip_with_array<R: Repr>(
         &self,
         other: &DataArrayBase<R>,
@@ -117,11 +129,12 @@ impl<S: Repr> DatasetBase<S> {
         assemble(&ds, results, Keep::Result, attrs)
     }
 
-    /// `f(variable, its namesake in other)` for the data variables both have, after aligning
-    /// the datasets.
+    /// Compute `f(variable, namesake)` for the data variables that both datasets have, where
+    /// `namesake` is the variable of the same name in `other`, after aligning the datasets.
     ///
     /// # Errors
-    /// Alignment errors; the first error `f` returns.
+    /// Alignment errors.
+    /// The first error that `f` returns.
     pub fn zip_with_dataset<R: Repr>(
         &self,
         other: &DatasetBase<R>,
@@ -153,10 +166,11 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// `self op rhs` for every data variable, `rhs` a data array; see the module notes.
+    /// Compute `self op rhs` for every data variable, where `rhs` is a data array; see the module
+    /// documentation.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::binary`].
+    /// The same errors as [`DataArrayBase::binary`].
     pub fn binary_array<R: Repr>(
         &self,
         op: BinOp,
@@ -166,10 +180,11 @@ impl<S: Repr> DatasetBase<S> {
         self.zip_with_array(rhs, |v, o| v.binary(op, o, policy))
     }
 
-    /// `self op rhs` for the data variables both datasets have; see the module notes.
+    /// Compute `self op rhs` for the data variables that both datasets have; see the module
+    /// documentation.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::binary`].
+    /// The same errors as [`DataArrayBase::binary`].
     pub fn binary<R: Repr>(
         &self,
         op: BinOp,
@@ -179,89 +194,90 @@ impl<S: Repr> DatasetBase<S> {
         self.zip_with_dataset(rhs, |a, b| a.binary(op, b, policy))
     }
 
-    /// `self op scalar` for every data variable (a bare number: unit rules as for data
-    /// arrays).
+    /// Compute `self op scalar` for every data variable.
+    /// The scalar is a bare number, so the unit rules are as for data arrays.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::binary_scalar`].
+    /// The same errors as [`DataArrayBase::binary_scalar`].
     pub fn binary_scalar(&self, op: BinOp, scalar: f64) -> Result<Dataset> {
         self.apply(|v| v.binary_scalar(op, scalar))
     }
 
-    /// Elementwise comparison of every data variable with a data array.
+    /// Compare every data variable elementwise with a data array.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::compare`].
+    /// The same errors as [`DataArrayBase::compare`].
     pub fn compare_array<R: Repr>(&self, op: CmpOp, rhs: &DataArrayBase<R>) -> Result<Dataset> {
         self.zip_with_array(rhs, |v, o| v.compare(op, o))
     }
 
-    /// Elementwise comparison of the data variables both datasets have.
+    /// Compare the data variables that both datasets have, elementwise.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::compare`].
+    /// The same errors as [`DataArrayBase::compare`].
     pub fn compare<R: Repr>(&self, op: CmpOp, rhs: &DatasetBase<R>) -> Result<Dataset> {
         self.zip_with_dataset(rhs, |a, b| a.compare(op, b))
     }
 
-    /// Logical operation of every data variable with a boolean data array.
+    /// Apply a logical operation to every data variable and a boolean data array.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::logical`].
+    /// The same errors as [`DataArrayBase::logical`].
     pub fn logical_array<R: Repr>(&self, op: LogicOp, rhs: &DataArrayBase<R>) -> Result<Dataset> {
         self.zip_with_array(rhs, |v, o| v.logical(op, o))
     }
 
-    /// Logical operation of the data variables both datasets have.
+    /// Apply a logical operation to the data variables that both datasets have.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::logical`].
+    /// The same errors as [`DataArrayBase::logical`].
     pub fn logical<R: Repr>(&self, op: LogicOp, rhs: &DatasetBase<R>) -> Result<Dataset> {
         self.zip_with_dataset(rhs, |a, b| a.logical(op, b))
     }
 
-    /// Logical not of every (boolean) data variable.
+    /// Return the logical negation of every data variable, which must be boolean.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::logical_not`].
+    /// The same errors as [`DataArrayBase::logical_not`].
     pub fn logical_not(&self) -> Result<Dataset> {
         self.apply(|v| v.logical_not())
     }
 
-    /// [`DataArrayBase::math`] of every data variable.
+    /// Apply [`DataArrayBase::math`] to every data variable.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::math`].
+    /// The same errors as [`DataArrayBase::math`].
     pub fn math(&self, f: MathFn) -> Result<Dataset> {
         self.apply(|v| v.math(f))
     }
 
-    /// [`DataArrayBase::pow`] of every data variable.
+    /// Apply [`DataArrayBase::pow`] to every data variable.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::pow`].
+    /// The same errors as [`DataArrayBase::pow`].
     pub fn pow(&self, e: f64) -> Result<Dataset> {
         self.apply(|v| v.pow(e))
     }
 
-    /// Keep values where `cond` (a boolean data array) holds, NaN (NaT) elsewhere, in every
-    /// data variable.
+    /// Keep the values of every data variable where `cond`, a boolean data array, holds, and NaN
+    /// or NaT elsewhere.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::where_`].
+    /// The same errors as [`DataArrayBase::where_`].
     pub fn where_array<R: Repr>(&self, cond: &DataArrayBase<R>) -> Result<Dataset> {
         self.zip_with_array(cond, |v, c| v.where_(c))
     }
 
-    /// Keep values where `cond`'s namesake variable holds (a dataset of booleans).
+    /// Keep the values where the variable of the same name in `cond`, a dataset of booleans,
+    /// holds.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::where_`].
+    /// The same errors as [`DataArrayBase::where_`].
     pub fn where_dataset<R: Repr>(&self, cond: &DatasetBase<R>) -> Result<Dataset> {
         self.zip_with_dataset(cond, |v, c| v.where_(c))
     }
 
-    /// Where every data variable is missing (NaN/NaT).
+    /// Return where every data variable is missing, which is NaN or NaT.
     ///
     /// # Errors
     /// [`crate::CoreError::Read`] if lazy data cannot be read.
@@ -269,17 +285,18 @@ impl<S: Repr> DatasetBase<S> {
         self.apply(|v| v.isnull())
     }
 
-    /// Where every data variable is present.
+    /// Return where every data variable is present.
     ///
     /// # Errors
-    /// As for [`isnull`](Self::isnull).
+    /// The same errors as [`isnull`](Self::isnull).
     pub fn notnull(&self) -> Result<Dataset> {
         self.apply(|v| v.notnull())
     }
 }
 
-/// `+ - * /` for datasets, as for data arrays: with a dataset, a data array or a number (on
-/// either side for numbers), and with a `Result` on one side.
+/// Implements `+ - * /` for datasets, as for data arrays.
+/// The other operand is a dataset, a data array or a number, and a number may be on either side.
+/// Either operand may also be a `Result`.
 macro_rules! impl_ds_ops {
     ($($tr:ident $m:ident $op:ident),*) => {$(
         impl<S: Repr, R: Repr> std::ops::$tr<&DatasetBase<R>> for &DatasetBase<S> {

@@ -1,16 +1,18 @@
-//! `where` with both branches given: `cond ? x : y`, elementwise (xarray's `xr.where` and
-//! `DataArray.where(cond, other)`).
+//! Elementwise `where` with both branches given, `cond ? x : y`, as xarray's `xr.where` and
+//! `DataArray.where(cond, other)`.
 //!
-//! - The operands are aligned exactly (their shared dimension coordinates must match, as in
-//!   xarray) and broadcast against one another.
-//! - Units: `y` is converted into `x`'s unit (any unit of the same kind). A unitless `y` is
-//!   accepted against `x` with a unit only when it is the scalar NaN, or the scalar 0 for a
-//!   ratio-scale or logarithmic unit (the comparison rule); likewise the other way round.
-//! - Element type: that of `x` and `y` when they share one (any type: text, dates,
-//!   booleans); `f64` for numbers of different types or after a unit conversion.
-//! - The name is the one the named operands share, if any; attributes and coordinates are
-//!   those of `x`, then `y`, then `cond`.
-//! - Lazy operands give a lazy result, computed box by box when read (as arithmetic).
+//! - The operands are aligned exactly, so their shared dimension coordinates must match as in
+//!   xarray, and they are broadcast against one another.
+//! - `y` is converted into the unit of `x`, which may be any unit of the same kind.
+//!   A unitless `y` is accepted against an `x` with a unit only when `y` is the scalar NaN, or the
+//!   scalar 0 for a ratio-scale or logarithmic unit, as in comparisons.
+//!   The same rule applies the other way round.
+//! - The element type is that of `x` and `y` when they share one, of any kind, including text,
+//!   dates and booleans.
+//!   It is `f64` for numbers of different types, or after a unit conversion.
+//! - The name is the name that the named operands share, if any.
+//!   Attributes and coordinates are those of `x`, then `y`, then `cond`.
+//! - Lazy operands give a lazy result, computed box by box when it is read, as in arithmetic.
 
 use annoray_units::{Converter, Unit, UnitKind};
 use ndarray::{ArrayD, ArrayViewD, IxDyn};
@@ -26,13 +28,13 @@ fn is_scalar<R: Repr>(v: &VariableBase<R>, f: impl Fn(f64) -> bool) -> bool {
     v.ndim() == 0 && !v.is_lazy() && v.to_f64().is_ok_and(|a| a.iter().all(|x| f(*x)))
 }
 
-/// Whether unitless `bare` can stand beside data in `unit`.
+/// Return whether the unitless `bare` can stand beside data in `unit`.
 fn bare_ok<R: Repr>(unit: &Unit, bare: &VariableBase<R>) -> bool {
     let zero_ok = matches!(unit.kind(), UnitKind::Linear | UnitKind::Log(_));
     is_scalar(bare, f64::is_nan) || (zero_ok && is_scalar(bare, |x| x == 0.0))
 }
 
-/// The result's unit and the conversion of `y` into it.
+/// Return the unit of the result and the conversion of `y` into it.
 fn plan_units<X: Repr, Y: Repr>(
     x: &DataArrayBase<X>,
     y: &DataArrayBase<Y>,
@@ -60,7 +62,7 @@ fn is_number(d: DType) -> bool {
     )
 }
 
-/// `c ? a : b`, each broadcast from its own dimensions to `od`/`shape`.
+/// Compute `c ? a : b`, with each operand broadcast from its own dimensions to `od` and `shape`.
 fn pick<T: Clone + Send + Sync>(
     (c, cd): (ArrayViewD<'_, bool>, &[Name]),
     (a, ad): (ArrayViewD<'_, T>, &[Name]),
@@ -87,8 +89,9 @@ fn pick<T: Clone + Send + Sync>(
     Ok(zip.map_collect(f))
 }
 
-/// `cond ? x : y`; the result's dimensions come from `cond` first when `cond_first`, else
-/// from `x` first.
+/// Compute `cond ? x : y`.
+/// The dimensions of the result come from `cond` first when `cond_first` is set, and from `x` first
+/// otherwise.
 fn choose<C: Repr, X: Repr, Y: Repr>(
     cond: &DataArrayBase<C>,
     x: &DataArrayBase<X>,
@@ -161,8 +164,9 @@ fn choose<C: Repr, X: Repr, Y: Repr>(
     Ok(DataArrayBase::from_parts(name, var, coords))
 }
 
-/// `c ? x : y` on read data (each with its dimensions; `conv` takes `y` into `x`'s unit),
-/// laid out as `od`/`shape`.
+/// Compute `c ? x : y` on data that has been read, each operand with its dimensions, laid out as
+/// `od` and `shape`.
+/// `conv` converts `y` into the unit of `x`.
 fn select(
     (c, cd): (&TypedArray<View<'_>>, &[Name]),
     (xt, xd): (&TypedArray<View<'_>>, &[Name]),
@@ -229,7 +233,7 @@ fn select(
     }
 }
 
-/// One operand of [`ChooseSource`]: its source and dimensions.
+/// One operand of [`ChooseSource`]: its source and its dimensions.
 #[derive(Debug)]
 struct Part {
     src: std::sync::Arc<dyn crate::LazySource>,
@@ -237,7 +241,7 @@ struct Part {
 }
 
 impl Part {
-    /// The operand's part of the result box `[start, start + count)` laid out as `od`.
+    /// Read the part of the operand in the result box `[start, start + count)`, laid out as `od`.
     fn read(&self, od: &[Name], start: &[usize], count: &[usize]) -> Result<TypedArray<Owned>> {
         let mut s = Vec::with_capacity(self.dims.len());
         let mut n = Vec::with_capacity(self.dims.len());
@@ -252,7 +256,8 @@ impl Part {
         self.src.read_slice(&s, &n)
     }
 
-    /// No elements of the operand (its one value for a 0-d operand), for the result type.
+    /// Return the operand without elements, or its one value for a 0-d operand, for the result
+    /// type.
     fn empty(&self) -> Result<TypedArray<Owned>> {
         if self.dims.is_empty() {
             return self.src.read_slice(&[], &[]);
@@ -266,7 +271,8 @@ impl Part {
     }
 }
 
-/// `cond ? x : y` computed for whichever box is read (nothing is read when it is made).
+/// A source that computes `cond ? x : y` for whichever box is read; nothing is read when it is
+/// created.
 #[derive(Debug)]
 struct ChooseSource {
     parts: [Part; 3],
@@ -347,7 +353,7 @@ impl crate::LazySource for ChooseSource {
     }
 }
 
-/// [`pick`] for branches of the same element type.
+/// Apply [`pick`] to branches of the same element type.
 fn same_type(
     c: (ArrayViewD<'_, bool>, &[Name]),
     (a, ad): (&TypedArray<View<'_>>, &[Name]),
@@ -371,22 +377,26 @@ fn same_type(
     ))
 }
 
-/// `cond ? x : y`, elementwise (xarray's `xr.where`). The result's dimensions are those of
-/// `cond`, then `x`, then `y`.
+/// Compute `cond ? x : y` elementwise, as xarray's `xr.where` does.
+/// The dimensions of the result are those of `cond`, then `x`, then `y`.
 ///
-/// - The operands are aligned exactly (shared dimension coordinates must match) and
+/// - The operands are aligned exactly, so shared dimension coordinates must match, and they are
 ///   broadcast against one another.
-/// - `y` is converted into `x`'s unit. A unitless operand stands beside one with a unit
-///   only when it is the scalar NaN, or the scalar 0 for a ratio-scale or logarithmic unit.
-/// - Branches of one element type keep it (text, dates, booleans included); numbers of
-///   different types, or converted between units, give `f64`.
-/// - The name is the one the named operands share; attributes are `x`'s; coordinates come
-///   from `x`, then `y`, then `cond`. Lazy operands give a lazy result.
+/// - `y` is converted into the unit of `x`.
+///   A unitless operand stands beside one with a unit only when it is the scalar NaN, or the scalar
+///   0 for a ratio-scale or logarithmic unit.
+/// - Branches of one element type keep that type, including text, dates and booleans.
+///   Numbers of different types, or numbers converted between units, give `f64`.
+/// - The name is the name that the named operands share.
+///   Attributes are those of `x`.
+///   Coordinates come from `x`, then `y`, then `cond`.
+/// - Lazy operands give a lazy result.
 ///
 /// # Errors
-/// [`CoreError::DTypeMismatch`] if `cond` is not boolean; unit errors; alignment errors
-/// (coordinates of a shared dimension differ); [`CoreError::UnsupportedDType`] for branches
-/// of different kinds (text against numbers).
+/// [`CoreError::DTypeMismatch`] if `cond` is not boolean.
+/// Unit errors.
+/// Alignment errors, when the coordinates of a shared dimension differ.
+/// [`CoreError::UnsupportedDType`] for branches of different kinds, such as text against numbers.
 pub fn where_<C: Repr, X: Repr, Y: Repr>(
     cond: &DataArrayBase<C>,
     x: &DataArrayBase<X>,
@@ -396,12 +406,12 @@ pub fn where_<C: Repr, X: Repr, Y: Repr>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Values where `cond` is true, `other`'s elsewhere (xarray's `where(cond, other)` with an
-    /// array or quantity); see [`where_`]. The result's dimensions are this array's, then
-    /// `cond`'s, then `other`'s.
+    /// Return the values where `cond` is true, and the values of `other` elsewhere, as xarray's
+    /// `where(cond, other)` with an array or a quantity; see [`where_`].
+    /// The dimensions of the result are those of this array, then `cond`, then `other`.
     ///
     /// # Errors
-    /// As for [`where_`].
+    /// The same errors as [`where_`].
     pub fn where_else<C: Repr, O: Repr>(
         &self,
         cond: &DataArrayBase<C>,

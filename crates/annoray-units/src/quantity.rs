@@ -1,5 +1,6 @@
-//! [`Quantity`]: a number with a unit, its dimension checked by the compiler (or, for
-//! `Quantity<Dyn>`, at run time); the number is real (`f64`) or complex (`Complex<f64>`).
+//! The type [`Quantity`], a number with a unit.
+//! The compiler checks its dimension, or for `Quantity<Dyn>`, the check happens at run time.
+//! The number is real (`f64`) or complex (`Complex<f64>`).
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -11,7 +12,7 @@ use num_complex::Complex;
 use crate::dims::{Dimensional, Prod, Quot};
 use crate::{Converter, Unit, UnitError, UnitId, UnitPolicy};
 
-/// The dimension of a [`Quantity`] known only at run time (as for units read from files).
+/// The dimension of a [`Quantity`] known only at run time, as for units read from files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Dyn;
 
@@ -25,13 +26,14 @@ mod sealed {
     impl SealedScalar for num_complex::Complex<f64> {}
 }
 
-/// What a [`Quantity`]'s dimension is: a [`Dimensional`] type (checked by the compiler) or
-/// [`Dyn`] (checked at run time).
+/// The kind of the dimension of a [`Quantity`]: a [`Dimensional`] type, checked by the
+/// compiler, or [`Dyn`], checked at run time.
 pub trait Kind: sealed::Sealed + Copy + Send + Sync + 'static {
-    /// Whether `unit` can belong to a quantity of this kind.
+    /// Check whether `unit` can belong to a quantity of this kind.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] if the unit's dimension is not this kind's.
+    /// Returns [`UnitError::Incompatible`] if the dimension of the unit is not that of this
+    /// kind.
     fn check(unit: &Unit) -> Result<(), UnitError>;
 }
 
@@ -54,46 +56,48 @@ impl<D: Dimensional> Kind for D {
     }
 }
 
-/// The number a [`Quantity`] holds: `f64`, or `Complex<f64>` for a complex quantity.
+/// The number that a [`Quantity`] holds: `f64`, or `Complex<f64>` for a complex quantity.
 pub trait Scalar:
     sealed::SealedScalar + Copy + PartialEq + fmt::Display + fmt::Debug + Send + Sync + 'static
 {
-    /// The value converted by `c`.
+    /// Return the value converted by `c`.
     ///
     /// # Errors
-    /// [`UnitError::ComplexOffset`] for a complex value and a conversion with an offset.
+    /// Returns [`UnitError::ComplexOffset`] for a complex value and a conversion with an
+    /// offset.
     fn convert(self, c: &Converter, from: &Unit, to: &Unit) -> Result<Self, UnitError>;
 
-    /// `self + other` (IEEE arithmetic, as every operation here: it never panics).
+    /// Return `self + other` in IEEE arithmetic, as every operation here does, so it never
+    /// panics.
     #[must_use]
     fn plus(self, other: Self) -> Self;
 
-    /// `self - other`.
+    /// Return `self - other`.
     #[must_use]
     fn minus(self, other: Self) -> Self;
 
-    /// `self * other`.
+    /// Return `self * other`.
     #[must_use]
     fn times(self, other: Self) -> Self;
 
-    /// `self / other`.
+    /// Return `self / other`.
     #[must_use]
     fn over(self, other: Self) -> Self;
 
-    /// `-self`.
+    /// Return `-self`.
     #[must_use]
     fn negated(self) -> Self;
 
-    /// `self^n`.
+    /// Return `self^n`.
     #[must_use]
     fn powi(self, n: i32) -> Self;
 
-    /// The principal `n`-th root.
+    /// Return the principal `n`-th root.
     #[must_use]
     fn root(self, n: i32) -> Self;
 }
 
-/// The arithmetic of a [`Scalar`] type, by its operators.
+/// Implements the arithmetic of a [`Scalar`] type by its operators.
 macro_rules! scalar_arithmetic {
     () => {
         fn plus(self, other: Self) -> Self {
@@ -129,7 +133,8 @@ impl Scalar for f64 {
 
 impl Scalar for Complex<f64> {
     scalar_arithmetic!();
-    /// Both parts scaled; an offset (°C ↔ K) has no meaning for a complex number.
+    /// Scale both parts.
+    /// An offset (°C ↔ K) has no meaning for a complex number.
     fn convert(self, c: &Converter, from: &Unit, to: &Unit) -> Result<Self, UnitError> {
         if c.offset() != 0.0 {
             return Err(UnitError::ComplexOffset {
@@ -147,18 +152,18 @@ impl Scalar for Complex<f64> {
     }
 }
 
-/// Something that names a unit: a [`Unit`], a [`UnitId`], or a string to parse.
+/// A value that names a unit: a [`Unit`], a [`UnitId`], or a string to parse.
 pub trait IntoUnit: Sized {
-    /// The unit.
+    /// Return the unit.
     ///
     /// # Errors
-    /// [`UnitError`] if a string does not parse.
+    /// Returns a [`UnitError`] if a string does not parse.
     fn into_unit(self) -> Result<Unit, UnitError>;
 
-    /// The unit, interned.
+    /// Return the unit, interned.
     ///
     /// # Errors
-    /// As for [`into_unit`](Self::into_unit), and [`UnitError::InternFull`].
+    /// Returns the errors of [`into_unit`](Self::into_unit), and [`UnitError::InternFull`].
     fn into_unit_id(self) -> Result<UnitId, UnitError> {
         UnitId::intern(self.into_unit()?)
     }
@@ -205,24 +210,26 @@ impl IntoUnit for &String {
 
 /// A number with a unit.
 ///
-/// `Quantity<Length>`, `Quantity<Velocity>`, …: the dimension is part of the type (see
-/// [`dims`](crate::dims)), checked once when the quantity is made and by the compiler after
-/// that: lengths add to lengths, and a length over a time *is* a velocity. The unit itself
-/// (km or m, °C or K) is a runtime value, kept as declared, as in arrays: adding different
-/// scales of the same dimension needs an explicit [`to`](Self::to), and absolute
-/// temperatures neither add nor multiply. Operations that can meet those cases return
-/// `Result`.
+/// In `Quantity<Length>`, `Quantity<Velocity>` and similar types, the dimension is part of the
+/// type (see [`dims`](crate::dims)).
+/// It is checked once when the quantity is made, and by the compiler after that: lengths add to
+/// lengths, and a length over a time *is* a velocity.
+/// The unit itself (km or m, °C or K) is a runtime value, kept as declared, as in arrays.
+/// Adding different scales of the same dimension requires an explicit [`to`](Self::to), and
+/// absolute temperatures neither add nor multiply.
+/// Operations that can meet those cases return `Result`.
 ///
-/// `Quantity<Dyn>` (the default) checks dimensions at run time, for units only known then.
+/// The default `Quantity<Dyn>` checks dimensions at run time, for units known only then.
 /// Typed and dynamic quantities meet through [`dynamic`](Self::dynamic) and
 /// [`cast`](Self::cast).
 ///
-/// A quantity is `Copy`: its unit is a [`UnitId`], interned when the quantity is made (from a
-/// string, parsed once per spelling).
+/// A quantity is `Copy`, because its unit is a [`UnitId`], interned when the quantity is made.
+/// A unit given as a string is parsed once per spelling.
 ///
-/// The number is an `f64` (the default) or, for `Quantity<K, Complex<f64>>`, a complex number:
-/// conversion scales both parts (a unit with an offset, such as °C, is refused), and complex
-/// quantities have no order (no `<`). A real quantity becomes a complex one with `into()`.
+/// The number is an `f64` (the default) or, for `Quantity<K, Complex<f64>>`, a complex number.
+/// Conversion scales both parts, and a unit with an offset, such as °C, is rejected.
+/// Complex quantities have no order, so they do not support `<`.
+/// A real quantity becomes a complex one with `into()`.
 ///
 /// ```
 /// use annoray_units::Quantity;
@@ -274,105 +281,109 @@ impl<K: Kind, T: Scalar> Quantity<K, T> {
         }
     }
 
-    /// `value` in `unit` (a [`Unit`], a [`UnitId`] or a string).
+    /// Return `value` in `unit`, which is a [`Unit`], a [`UnitId`] or a string.
     ///
     /// # Errors
-    /// [`UnitError`] if the unit does not parse, or ([`UnitError::Incompatible`]) is not of
-    /// this quantity's dimension; [`UnitError::InternFull`] for a new unit when the table of
-    /// interned units is full.
+    /// Returns a [`UnitError`] if the unit does not parse, and [`UnitError::Incompatible`] if it
+    /// is not of the dimension of this quantity.
+    /// Returns [`UnitError::InternFull`] for a new unit when the table of interned units is
+    /// full.
     pub fn new(value: T, unit: impl IntoUnit) -> Result<Self, UnitError> {
         let unit = unit.into_unit_id()?;
         K::check(&unit)?;
         Ok(Self::raw(value, unit))
     }
 
-    /// The number, in [`unit`](Self::unit).
+    /// Return the number, in [`unit`](Self::unit).
     #[must_use]
     pub const fn value(&self) -> T {
         self.value
     }
 
-    /// The unit.
+    /// Return the unit.
     #[must_use]
     pub fn unit(&self) -> &'static Unit {
         self.unit.unit()
     }
 
-    /// The unit's handle.
+    /// Return the handle of the unit.
     #[must_use]
     pub const fn unit_id(&self) -> UnitId {
         self.unit
     }
 
-    /// The value and the unit.
+    /// Return the value and the unit.
     #[must_use]
     pub fn into_parts(self) -> (T, Unit) {
         (self.value, self.unit.into())
     }
 
-    /// The same quantity in another unit of its dimension.
+    /// Return the same quantity in another unit of its dimension.
     ///
     /// # Errors
-    /// [`UnitError`] if the unit does not parse or measures something else;
-    /// [`UnitError::ComplexOffset`] for a complex quantity and a unit with an offset;
-    /// [`UnitError::InternFull`].
+    /// Returns a [`UnitError`] if the unit does not parse or measures another quantity.
+    /// Returns [`UnitError::ComplexOffset`] for a complex quantity and a unit with an offset.
+    /// Returns [`UnitError::InternFull`] if the table of interned units is full.
     pub fn to(&self, unit: impl IntoUnit) -> Result<Self, UnitError> {
         let unit = unit.into_unit_id()?;
         let c = self.unit.converter_to(&unit)?;
         Ok(Self::raw(self.value.convert(&c, self.unit(), &unit)?, unit))
     }
 
-    /// As a quantity whose dimension is checked at run time.
+    /// Return this quantity as one whose dimension is checked at run time.
     #[must_use]
     pub fn dynamic(self) -> Quantity<Dyn, T> {
         Quantity::raw(self.value, self.unit)
     }
 
-    /// As a quantity of dimension `D`, if its unit is one.
+    /// Return this quantity as one of dimension `D`, if its unit has that dimension.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] if the unit has another dimension.
+    /// Returns [`UnitError::Incompatible`] if the unit has another dimension.
     pub fn cast<D: Kind>(self) -> Result<Quantity<D, T>, UnitError> {
         D::check(&self.unit)?;
         Ok(Quantity::raw(self.value, self.unit))
     }
 
-    /// `self^n` (dimension checked at run time; for a typed result, multiply).
+    /// Return `self^n`, with the dimension checked at run time.
+    /// A typed result requires multiplication instead.
     ///
     /// # Errors
-    /// [`UnitError`] for non-linear units (absolute temperatures, …);
-    /// [`UnitError::InternFull`].
+    /// Returns a [`UnitError`] for non-linear units, such as absolute temperatures.
+    /// Returns [`UnitError::InternFull`] if the table of interned units is full.
     pub fn powi(&self, n: i32) -> Result<Quantity<Dyn, T>, UnitError> {
         let unit = self.keep(self.unit.powi(n)?, &[])?;
         Ok(Quantity::raw(self.value.powi(n), unit))
     }
 
-    /// The `n`-th root, the principal one of a complex number (dimension checked at run
-    /// time).
+    /// Return the `n`-th root, which is the principal root for a complex number, with the
+    /// dimension checked at run time.
     ///
     /// # Errors
-    /// [`UnitError::InexactRoot`] if the unit has no exact root; [`UnitError::InternFull`].
+    /// Returns [`UnitError::InexactRoot`] if the unit has no exact root.
+    /// Returns [`UnitError::InternFull`] if the table of interned units is full.
     pub fn root(&self, n: i32) -> Result<Quantity<Dyn, T>, UnitError> {
         let unit = self.keep(self.unit.root(n)?, &[])?;
         Ok(Quantity::raw(self.value.root(n), unit))
     }
 
-    /// The value in the dimensionless unit `1` (`5 %` is `0.05`).
+    /// Return the value in the dimensionless unit `1`, so `5 %` gives `0.05`.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] unless the quantity is dimensionless.
+    /// Returns [`UnitError::Incompatible`] unless the quantity is dimensionless.
     pub fn as_number(&self) -> Result<T, UnitError> {
         let one = Unit::one();
         self.value
             .convert(&self.unit.converter_to(&one)?, self.unit(), &one)
     }
 
-    /// `self + rhs` or `self - rhs` under `policy` (`+`/`-` use the strict policy: the units
-    /// must match).
+    /// Return `self + rhs` or `self - rhs` under `policy`.
+    /// The operators `+` and `-` use the strict policy, under which the units must match.
     ///
     /// # Errors
-    /// Unit errors: other dimensions, other scales (strict policy), absolute temperatures;
-    /// [`UnitError::InternFull`].
+    /// Returns a unit error for other dimensions, other scales (strict policy) and absolute
+    /// temperatures.
+    /// Returns [`UnitError::InternFull`] if the table of interned units is full.
     pub fn add_with(&self, rhs: &Self, sub: bool, policy: UnitPolicy) -> Result<Self, UnitError> {
         let plan = if sub {
             self.unit.plan_sub(&rhs.unit, policy)?
@@ -391,13 +402,14 @@ impl<K: Kind, T: Scalar> Quantity<K, T> {
         Ok(Self::raw(if sub { a.minus(b) } else { a.plus(b) }, unit))
     }
 
-    /// The same quantity, as kind `B` (only called where `K` and `B` are the same type).
+    /// Return the same quantity as kind `B`, where `K` and `B` are the same type.
     fn same<B: Kind>(self) -> Quantity<B, T> {
         Quantity::raw(self.value, self.unit)
     }
 
-    /// The handle of a result unit: this quantity's or one of `others` when spelled the same
-    /// (no lookup in the table), otherwise interned.
+    /// Return the handle of a result unit.
+    /// It is the handle of this quantity or of one of `others` when the spelling is the same,
+    /// without a lookup in the table, and otherwise a newly interned handle.
     fn keep(&self, unit: Unit, others: &[UnitId]) -> Result<UnitId, UnitError> {
         let same = |id: &UnitId| **id == unit && id.label() == unit.label();
         match std::iter::once(&self.unit)
@@ -428,7 +440,8 @@ impl<K: Kind, T: Scalar> Quantity<K, T> {
         Ok((v, u))
     }
 
-    /// Both values in one unit, converting compatible ones; `None` if incompatible.
+    /// Return both values in one unit, converting compatible ones, or `None` if the units are
+    /// incompatible.
     fn common(&self, other: &Self) -> Option<(T, T)> {
         let plan = self
             .unit
@@ -448,7 +461,7 @@ impl<K: Kind, T: Scalar> Quantity<K, T> {
 
 impl<K: Kind> Quantity<K> {
     /// Compare with another quantity of the same kind, converting compatible units.
-    /// `None` if the units are incompatible (possible for `Dyn`) or a value is NaN.
+    /// Returns `None` if the units are incompatible (possible for `Dyn`) or a value is NaN.
     #[must_use]
     pub fn compare(&self, other: &Self) -> Option<Ordering> {
         let (a, b) = self.common(other)?;
@@ -457,48 +470,50 @@ impl<K: Kind> Quantity<K> {
 }
 
 impl<K: Kind> Quantity<K, Complex<f64>> {
-    /// The real part, in the same unit.
+    /// Return the real part, in the same unit.
     #[must_use]
     pub fn re(&self) -> Quantity<K> {
         Quantity::raw(self.value.re, self.unit)
     }
 
-    /// The imaginary part, in the same unit.
+    /// Return the imaginary part, in the same unit.
     #[must_use]
     pub fn im(&self) -> Quantity<K> {
         Quantity::raw(self.value.im, self.unit)
     }
 
-    /// The complex conjugate.
+    /// Return the complex conjugate.
     #[must_use]
     pub fn conj(&self) -> Self {
         Self::raw(self.value.conj(), self.unit)
     }
 
-    /// The magnitude (absolute value), in the same unit.
+    /// Return the magnitude (absolute value), in the same unit.
     #[must_use]
     pub fn norm(&self) -> Quantity<K> {
         Quantity::raw(self.value.norm(), self.unit)
     }
 
-    /// The argument (phase), in radians.
+    /// Return the argument (phase), in radians.
     ///
     /// # Errors
-    /// Never in practice: `rad` is a known unit.
+    /// Returns [`UnitError::InternFull`] if the unit `rad` is not yet interned and the table of
+    /// interned units is full.
     pub fn arg(&self) -> Result<Quantity<Dyn>, UnitError> {
         Quantity::new(self.value.arg(), "rad")
     }
 }
 
 impl<K: Kind> From<Quantity<K>> for Quantity<K, Complex<f64>> {
-    /// A real quantity as a complex one with no imaginary part.
+    /// Convert a real quantity to a complex one without an imaginary part.
     fn from(q: Quantity<K>) -> Self {
         Self::raw(Complex::new(q.value, 0.0), q.unit)
     }
 }
 
 impl<K: Kind, T: Scalar> PartialEq for Quantity<K, T> {
-    /// Equal after converting compatible units (`1 km == 1000 m`).
+    /// Compare two quantities for equality after converting compatible units, so
+    /// `1 km == 1000 m`.
     fn eq(&self, other: &Self) -> bool {
         self.common(other).is_some_and(|(a, b)| a == b)
     }
@@ -511,7 +526,8 @@ impl<K: Kind> PartialOrd for Quantity<K> {
 }
 
 impl<K: Kind, T: Scalar> fmt::Display for Quantity<K, T> {
-    /// `2.5 km`, `3+4i V`; the format spec applies to the number (`{:.2}` gives `2.50 km`).
+    /// Format the quantity as `2.5 km` or `3+4i V`.
+    /// The format spec applies to the number, so `{:.2}` gives `2.50 km`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.value, f)?;
         write!(f, " {}", self.unit)
@@ -538,7 +554,8 @@ impl<K: Kind, T: Scalar> Neg for &Quantity<K, T> {
     }
 }
 
-/// Each operator for owned and borrowed operands alike: the borrowed form does the work.
+/// Implements each operator for owned and borrowed operands alike, and the borrowed form does
+/// the work.
 macro_rules! forward {
     (impl[$($g:tt)*] $tr:ident $m:ident for $l:ty, $r:ty => $out:ty $(where $($w:tt)*)?) => {
         impl<$($g)*> $tr<$r> for $l $(where $($w)*)? {
@@ -562,8 +579,8 @@ macro_rules! forward {
     };
 }
 
-/// Quantities of kind `Self` and `Rhs` add and subtract: they have the same dimension.
-/// (Implemented only for a kind with itself; the message explains a mismatch.)
+/// Quantities of kinds `Self` and `Rhs` add and subtract, because they have the same dimension.
+/// The trait is implemented only for a kind with itself, and the message explains a mismatch.
 #[diagnostic::on_unimplemented(
     message = "quantities of different dimensions do not add or subtract",
     label = "this has a different dimension from the other operand",

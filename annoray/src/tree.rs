@@ -1,11 +1,13 @@
-//! [`DataTree`]: a tree of datasets, as netCDF-4 groups are (xarray's `DataTree`).
+//! [`DataTree`]: a tree of datasets, as netCDF-4 groups form one (`DataTree` of xarray).
 //!
-//! Each node holds its own dataset and named children. Dimension (index) coordinates are
-//! inherited, as in xarray: a node's [`inherited`](DataTree::inherited) dataset adds its
-//! ancestors' dimension coordinates (those it does not define itself), first. Other
-//! coordinates stay with the node that defines them. A child must agree with what it
-//! inherits: a dimension shared with an inherited dimension coordinate must have the same
-//! length, and a coordinate of the same name must have the same values.
+//! Each node holds its own dataset and named children.
+//! Dimension (index) coordinates are inherited, as in xarray: the
+//! [`inherited`](DataTree::inherited) dataset of a node adds the dimension coordinates of its
+//! ancestors that it does not define itself, first.
+//! Other coordinates stay with the node that defines them.
+//! A child must agree with what it inherits.
+//! A dimension shared with an inherited dimension coordinate must have the same length, and a
+//! coordinate of the same name must have the same values.
 
 use std::fmt;
 
@@ -33,7 +35,7 @@ fn split(path: &str) -> impl Iterator<Item = &str> {
 }
 
 impl DataTree {
-    /// A tree with one node.
+    /// Create a tree with one node.
     #[must_use]
     pub fn new(dataset: Dataset) -> Self {
         Self {
@@ -42,11 +44,11 @@ impl DataTree {
         }
     }
 
-    /// Add a child (a whole subtree).
+    /// Add a child, a whole subtree.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] if the name is taken or contains `/`;
-    /// [`CoreError::CannotCombine`] if the subtree disagrees with this node's coordinates.
+    /// [`CoreError::NameConflict`] if the name is taken or contains `/`, and
+    /// [`CoreError::CannotCombine`] if the subtree disagrees with the coordinates of this node.
     pub fn add_child(&mut self, name: impl Into<Name>, child: DataTree) -> Result<()> {
         let name = name.into();
         if name.contains('/') || name.is_empty() || self.children.contains_key(&name) {
@@ -57,7 +59,7 @@ impl DataTree {
         Ok(())
     }
 
-    /// [`add_child`](Self::add_child), by value.
+    /// Run [`add_child`](Self::add_child), taking and returning the tree by value.
     ///
     /// # Errors
     /// As for [`add_child`](Self::add_child).
@@ -66,13 +68,13 @@ impl DataTree {
         Ok(self)
     }
 
-    /// This node's own dataset.
+    /// The own dataset of this node.
     #[must_use]
     pub fn dataset(&self) -> &Dataset {
         &self.dataset
     }
 
-    /// Replace this node's dataset.
+    /// Replace the dataset of this node.
     ///
     /// # Errors
     /// [`CoreError::CannotCombine`] if the children disagree with the new coordinates.
@@ -95,16 +97,16 @@ impl DataTree {
         &self.children
     }
 
-    /// This node's dataset and its children, by value (nothing is copied).
+    /// Return the dataset of this node and its children, by value, without a copy.
     #[must_use]
     pub fn into_parts(self) -> (Dataset, IndexMap<Name, DataTree>) {
         (self.dataset, self.children)
     }
 
-    /// The node at a `/`-separated path (`""` or `"/"` for this one).
+    /// Return the node at a `/`-separated path (`""` or `"/"` for this node).
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] (naming the path) if there is no such node.
+    /// [`CoreError::NoSuchVariable`], naming the path, if there is no such node.
     pub fn get(&self, path: &str) -> Result<&DataTree> {
         let mut node = self;
         for part in split(path) {
@@ -116,7 +118,7 @@ impl DataTree {
         Ok(node)
     }
 
-    /// The dataset at `path` with the coordinates it inherits from its ancestors.
+    /// Return the dataset at `path` with the coordinates that it inherits from its ancestors.
     ///
     /// # Errors
     /// As for [`get`](Self::get).
@@ -148,7 +150,7 @@ impl DataTree {
         Ok(ds)
     }
 
-    /// Every node's path, depth first, this one (`"/"`) first.
+    /// The path of every node, depth first, with this node (`"/"`) first.
     #[must_use]
     pub fn paths(&self) -> Vec<String> {
         fn walk(t: &DataTree, path: &str, out: &mut Vec<String>) {
@@ -166,10 +168,10 @@ impl DataTree {
         out
     }
 
-    /// A tree of the same shape with `f` applied to every node's own dataset.
+    /// Return a tree of the same shape with `f` applied to the own dataset of every node.
     ///
     /// # Errors
-    /// Whatever `f` returns, or [`CoreError::CannotCombine`] if the results disagree.
+    /// The error that `f` returns, or [`CoreError::CannotCombine`] if the results disagree.
     pub fn map_over_datasets(
         &self,
         f: &mut dyn FnMut(&Dataset) -> Result<Dataset>,
@@ -193,7 +195,8 @@ impl DataTree {
         Ok(())
     }
 
-    /// The coordinates the node at `path` inherits from its ancestors (not its own).
+    /// Return the coordinates that the node at `path` inherits from its ancestors, without its
+    /// own.
     fn inherited_at(&self, path: &str) -> Result<IndexMap<Name, Variable>> {
         let mut inherited: IndexMap<Name, Variable> = IndexMap::new();
         let mut node = self;
@@ -218,12 +221,15 @@ impl DataTree {
         Ok(node)
     }
 
-    /// Replace the dataset of the node at `path`, returning the old one. The new dataset must
-    /// agree with the coordinates the node inherits, and its descendants with it.
+    /// Replace the dataset of the node at `path`, returning the old one.
+    /// The new dataset must agree with the coordinates that the node inherits, and the descendants
+    /// of
+    /// the node must agree with the new dataset.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] for a missing node; [`CoreError::CannotCombine`] for a
-    /// disagreement. The tree is unchanged on error.
+    /// [`CoreError::NoSuchVariable`] for a missing node, and [`CoreError::CannotCombine`] for a
+    /// disagreement.
+    /// The tree is unchanged on error.
     pub fn set_dataset_at(&mut self, path: &str, dataset: Dataset) -> Result<Dataset> {
         let inherited = self.inherited_at(path)?;
         let node = self.node_mut(path)?;
@@ -238,13 +244,15 @@ impl DataTree {
         Ok(std::mem::replace(&mut node.dataset, dataset))
     }
 
-    /// Set child `name` of the node at `path` to `child` (added, or replacing the subtree of
-    /// that name, which is returned). The subtree must agree with what it inherits there.
+    /// Set the child `name` of the node at `path` to `child`, adding it or replacing the subtree
+    /// of that name, which is returned.
+    /// The subtree must agree with what it inherits there.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] for a name with `/` or empty; [`CoreError::NoSuchVariable`]
-    /// for a missing node; [`CoreError::CannotCombine`] for a disagreement. The tree is
-    /// unchanged on error.
+    /// [`CoreError::NameConflict`] for an empty name or a name with `/`;
+    /// [`CoreError::NoSuchVariable`] for a missing node; and [`CoreError::CannotCombine`] for a
+    /// disagreement.
+    /// The tree is unchanged on error.
     pub fn set_child_at(
         &mut self,
         path: &str,
@@ -267,7 +275,7 @@ impl DataTree {
         Ok(node.children.insert(name, child))
     }
 
-    /// Remove child `name` of the node at `path`, returning its subtree.
+    /// Remove the child `name` of the node at `path`, returning its subtree.
     ///
     /// # Errors
     /// [`CoreError::NoSuchVariable`] if there is no such node or child.
@@ -278,7 +286,8 @@ impl DataTree {
             .ok_or_else(|| CoreError::NoSuchVariable(Name::from(name)))
     }
 
-    /// The coordinates children inherit: dimension (index) coordinates only, as in xarray.
+    /// Return the coordinates that children inherit: dimension (index) coordinates only, as in
+    /// xarray.
     /// Other coordinates stay with the node that defines them.
     fn index_coords(&self) -> IndexMap<Name, Variable> {
         self.dataset

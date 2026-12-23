@@ -4,14 +4,15 @@ use crate::Error;
 
 use crate::bad;
 
-/// Sizes of file offsets and lengths, from the superblock.
+/// The sizes of file offsets and lengths, from the superblock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sizes {
     pub(crate) offset: u8,
     pub(crate) length: u8,
 }
 
-/// A position in the file. Every read checks bounds.
+/// A position in the file.
+/// Every read checks bounds.
 #[derive(Debug, Clone)]
 pub(crate) struct Cursor<'a> {
     buf: &'a [u8],
@@ -19,7 +20,7 @@ pub(crate) struct Cursor<'a> {
     pub(crate) sizes: Sizes,
 }
 
-/// The "undefined address" value (all bits set) at a given width.
+/// The undefined address (all bits set) at the given width.
 pub(crate) fn undefined(width: u8) -> u64 {
     if width >= 8 {
         u64::MAX
@@ -80,7 +81,7 @@ impl<'a> Cursor<'a> {
         ))
     }
 
-    /// An unsigned little-endian integer of `n` (≤ 8) bytes.
+    /// Read an unsigned little-endian integer of `n` bytes, at most 8.
     pub(crate) fn uvar(&mut self, n: usize) -> Result<u64, Error> {
         if n > 8 {
             return Err(bad(format!("integer field of {n} bytes")));
@@ -92,19 +93,19 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_le_bytes(b))
     }
 
-    /// A file address; `None` for the undefined address.
+    /// Read a file address, returning `None` for the undefined address.
     pub(crate) fn addr(&mut self) -> Result<Option<u64>, Error> {
         let w = self.sizes.offset;
         let v = self.uvar(usize::from(w))?;
         Ok((v != undefined(w)).then_some(v))
     }
 
-    /// A length field.
+    /// Read a length field.
     pub(crate) fn length(&mut self) -> Result<u64, Error> {
         self.uvar(usize::from(self.sizes.length))
     }
 
-    /// A length field that must fit in memory.
+    /// Read a length field whose value must fit in memory.
     pub(crate) fn len_usize(&mut self) -> Result<usize, Error> {
         usize::try_from(self.length()?).map_err(|_| bad("length too large"))
     }
@@ -128,7 +129,8 @@ pub(crate) fn align8(x: usize) -> Option<usize> {
     x.checked_add(7).map(|v| v & !7)
 }
 
-/// Bytes needed to encode `n` (HDF5's `H5VM_limit_enc_size`: ⌊log2 n⌋/8 + 1).
+/// The number of bytes required to encode `n`, ⌊log2 n⌋/8 + 1, as HDF5's `H5VM_limit_enc_size`
+/// computes it.
 pub(crate) fn enc_size(n: u64) -> usize {
     let log2 = if n == 0 {
         0

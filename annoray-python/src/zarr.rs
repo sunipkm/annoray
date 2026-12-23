@@ -1,5 +1,5 @@
-//! `Dataset.to_zarr`: Zarr v2/v3 directory stores, as xarray's `to_zarr` (opening goes
-//! through `open_dataset`, which recognises stores).
+//! Implements `Dataset.to_zarr`, which writes Zarr v2 and v3 directory stores as xarray does.
+//! Stores are opened with `open_dataset`, which recognizes them.
 
 use std::path::PathBuf;
 
@@ -12,7 +12,8 @@ use pyo3::types::PyDict;
 use crate::convert::OrPy;
 use crate::native::{PyDataset, dict_iter, xr_error};
 
-/// Encoding keys `to_zarr` understands (the compressor is chosen for the whole store).
+/// Lists the encoding keys that `to_zarr` accepts.
+/// The compressor is chosen for the whole store.
 const ZARR_ENCODING_KEYS: &[&str] = &[
     "chunks",
     "dtype",
@@ -39,10 +40,12 @@ const ZARR_ENCODING_KEYS: &[&str] = &[
 
 #[pymethods]
 impl PyDataset {
-    /// Write a Zarr store. `mode` is `"w-"` (fail if it exists, xarray's default) or `"w"`
-    /// (replace); `zarr_format` 2 or 3 (default 3); consolidated metadata unless
-    /// `consolidated=False`; `encoding` may set per-variable `chunks` (and the CF encoding
-    /// keys `to_netcdf` takes).
+    /// Write the dataset as a Zarr store.
+    /// `mode` is `"w-"`, the default of xarray, or `"w"`.
+    /// Mode `"w-"` raises `FileExistsError` if the store exists, and mode `"w"` replaces the store.
+    /// `zarr_format` is 2 or 3, and defaults to 3.
+    /// The metadata is consolidated unless `consolidated=False`.
+    /// `encoding` may set `chunks` per variable and the CF encoding keys that `to_netcdf` accepts.
     #[pyo3(signature = (store, mode=None, group=None, encoding=None, consolidated=None, zarr_format=None, **kwargs))]
     #[allow(clippy::too_many_arguments)]
     fn to_zarr(
@@ -107,8 +110,8 @@ impl PyDataset {
 
 #[pymethods]
 impl crate::tree::PyDataTree {
-    /// Write this node's subtree as a Zarr store, groups as subgroups (`mode`, `zarr_format`
-    /// and `consolidated` as `Dataset.to_zarr`).
+    /// Write the subtree of this node as a Zarr store, with groups as subgroups.
+    /// `mode`, `zarr_format` and `consolidated` have the meanings they have in `Dataset.to_zarr`.
     #[pyo3(signature = (store, mode=None, consolidated=None, zarr_format=None))]
     fn to_zarr(
         &self,

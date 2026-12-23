@@ -1,10 +1,12 @@
-"""Dicts that write changes back to the DataArray or Dataset they came from: ``attrs``
-(``da.attrs["k"] = v``) and ``coords`` (``ds.coords["x"] = …``).
+"""Dicts that write changes back to the DataArray or Dataset they came from.
+
+These dicts are ``attrs`` (``da.attrs["k"] = v``) and ``coords`` (``ds.coords["x"] = …``).
 
 They are ``dict`` subclasses, so ``json.dumps``, ``isinstance(…, dict)`` and copying behave
-as for plain dicts; a pickle or ``copy()`` is a plain, detached ``dict``. Each change is
-applied to the owner first and the dict refreshed from it, so a refused change leaves both
-as they were.
+as for plain dicts.
+A pickle or a ``copy()`` of one is a plain, detached ``dict``.
+Each change is applied to the owner first, and the dict is then refreshed from the owner.
+A rejected change of one key therefore leaves both as they were.
 """
 
 from __future__ import annotations
@@ -58,9 +60,12 @@ class _LiveDict(dict):  # pyright: ignore[reportMissingTypeArgument]
 
 
 class AttrsDict(_LiveDict):
-    """``obj.attrs``: changes apply to ``obj`` (and, for an array taken from a dataset, to
-    that dataset's variable). Only the keys changed are converted; the others keep their
-    exact types (a file's ``int16`` or ``float32`` attribute is written back as it was)."""
+    """The dict ``obj.attrs``, whose changes apply to ``obj``.
+
+    For an array taken from a dataset, the changes also apply to the variable of that
+    dataset.
+    Only the changed keys are converted, and the others keep their exact types: an ``int16``
+    or ``float32`` attribute of a file is written back as it was."""
 
     __slots__ = ()
 
@@ -88,8 +93,11 @@ class AttrsDict(_LiveDict):
 
 
 class EncodingDict(AttrsDict):
-    """``obj.encoding``: changes apply to ``obj`` (and to the dataset variable an array came
-    from). Keys are xarray's (netCDF4-python's) names."""
+    """The dict ``obj.encoding``, whose changes apply to ``obj``.
+
+    For an array taken from a dataset, the changes also apply to the variable of that
+    dataset.
+    The keys are the names of xarray, which are those of netCDF4-python."""
 
     __slots__ = ()
 
@@ -103,8 +111,9 @@ class EncodingDict(AttrsDict):
 
 
 class CoordsDict(_LiveDict):
-    """``obj.coords``: ``obj.coords[name] = value`` adds or replaces a coordinate, ``del``
-    removes one."""
+    """The dict ``obj.coords``.
+
+    ``obj.coords[name] = value`` adds or replaces a coordinate, and ``del`` removes one."""
 
     __slots__ = ()
 

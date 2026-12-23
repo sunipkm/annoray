@@ -1,5 +1,6 @@
-//! Parsing netCDF-3 files. Every read is bounds-checked; malformed files give errors, never
-//! panics or allocations larger than the file.
+//! Parsing of netCDF-3 files.
+//! Every read is bounds-checked.
+//! A malformed file gives an error, never a panic or an allocation larger than the file.
 
 use crate::io::{IoError, RawDataset, RawDim, RawVariable, Storage};
 use crate::{Attrs, Name, Owned, TypedArray};
@@ -46,7 +47,7 @@ impl<'a> Cursor<'a> {
         Ok(i64::from_be_bytes(self.array()?))
     }
 
-    /// A count or length: 32-bit, or 64-bit in CDF-5.
+    /// Read a count or a length: 32-bit, or 64-bit in CDF-5.
     fn non_neg(&mut self) -> Result<u64, IoError> {
         let v = if self.v == Version::Cdf5 {
             self.i64()?
@@ -56,7 +57,7 @@ impl<'a> Cursor<'a> {
         u64::try_from(v).map_err(|_| bad("negative count"))
     }
 
-    /// A file offset: 32-bit in CDF-1, 64-bit otherwise.
+    /// Read a file offset: 32-bit in CDF-1, 64-bit otherwise.
     fn offset(&mut self) -> Result<u64, IoError> {
         let v = if self.v == Version::Cdf1 {
             i64::from(self.i32()?)
@@ -83,7 +84,7 @@ impl<'a> Cursor<'a> {
         Ok(Name::from(s))
     }
 
-    /// A list header: `tag count`, or `ABSENT` (zero, zero). Returns the count.
+    /// Read a list header, `tag count` or `ABSENT` (zero, zero), and returns the count.
     fn list(&mut self, tag: i32) -> Result<usize, IoError> {
         let t = self.i32()?;
         let n = self.usize()?;
@@ -119,7 +120,7 @@ struct VarHeader {
     begin: u64,
 }
 
-/// Parse the header and work out where every variable's data lives (no data is read).
+/// Parse the header and locate the data of every variable, without reading any data.
 pub(crate) fn parse_header(buf: &[u8]) -> Result<Header, IoError> {
     let magic = buf.get(..4).ok_or_else(|| bad("file too short"))?;
     let v = match magic {
@@ -294,8 +295,8 @@ pub(crate) struct VarInfo {
     record: bool,
 }
 
-/// Append the rows of the box `[start, start + count)` of a row-major array (dims `dims`,
-/// `esize` bytes per element) stored at `base` in `buf`.
+/// Append the rows of the box `[start, start + count)` of a row-major array, with dimensions
+/// `dims` and `esize` bytes per element, stored at `base` in `buf`.
 fn append_box(
     buf: &[u8],
     base: usize,
@@ -353,8 +354,8 @@ fn append_box(
     Ok(())
 }
 
-/// Read the hyperslab `[start, start + count)` of a variable. Only the records and rows it
-/// spans are touched.
+/// Read the hyperslab `[start, start + count)` of a variable.
+/// Only the records and rows that the hyperslab spans are read.
 pub(crate) fn read_slice(
     buf: &[u8],
     h: &Header,
@@ -423,7 +424,7 @@ pub(crate) fn read_var(buf: &[u8], h: &Header, v: &VarInfo) -> Result<TypedArray
     read_slice(buf, h, v, &start, &v.shape)
 }
 
-/// Everything, as a raw dataset.
+/// Read every variable and attribute as a raw dataset.
 pub(crate) fn to_raw(buf: &[u8], h: &Header) -> Result<RawDataset<'static>, IoError> {
     let mut ds = RawDataset {
         attrs: h.attrs.clone(),

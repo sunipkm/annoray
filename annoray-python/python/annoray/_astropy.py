@@ -1,12 +1,15 @@
 """Conversions between annoray and astropy units, quantities and arrays.
 
 Both systems treat angle as a dimension, so units correspond through their decomposition into
-the SI base units plus the radian. A unit keeps its name when the other side parses that name
-as the same unit (``km / s``, ``erg``, ``Angstrom``); names that mean different units on the two
-sides (UDUNITS' ``yr`` is the tropical year, astropy's the Julian year) are detected by that
-check and fall back to the decomposed form (``31557600 s``). °C and °F map to astropy's
-``deg_C`` and ``deg_F``; other non-multiplicative units (epochs, logarithmic units) have no
-counterpart and raise :class:`UnitError`.
+the SI base units and the radian.
+A unit keeps its name when the other side parses that name as the same unit (``km / s``,
+``erg``, ``Angstrom``).
+The same check detects names that mean different units on the two sides, such as ``yr``,
+which is the tropical year in UDUNITS and the Julian year in astropy.
+Such names fall back to the decomposed form (``31557600 s``).
+The units °C and °F map to the astropy units ``deg_C`` and ``deg_F``.
+Other non-multiplicative units, such as epochs and logarithmic units, have no counterpart
+and raise :class:`UnitError`.
 """
 
 from __future__ import annotations
@@ -62,7 +65,7 @@ def _close(a: float, b: float) -> bool:
 
 
 def _decompose(unit: au.UnitBase) -> tuple[float, dict[str, int]]:
-    """Scale and base-dimension exponents of an astropy unit."""
+    """Return the scale and the base-dimension exponents of an astropy unit."""
     a = _au()
     bases = [getattr(a, sym) for _, sym in _BASES]
     try:
@@ -87,7 +90,7 @@ def _matches(unit: Unit, scale: float, exponents: Mapping[str, int]) -> bool:
 
 
 def unit_from_astropy(unit: Any) -> Unit:
-    """The annoray unit of an astropy unit (by name where both agree, else decomposed)."""
+    """Return the annoray unit of an astropy unit, by name where both agree, else decomposed."""
     a = _au()
     from astropy.units import imperial
 
@@ -122,7 +125,7 @@ def unit_from_astropy(unit: Any) -> Unit:
 
 
 def unit_to_astropy(unit: Unit) -> Any:
-    """The astropy unit of an annoray unit (by name where both agree, else composed)."""
+    """Return the astropy unit of an annoray unit, by name where both agree, else composed."""
     a = _au()
     from astropy.units import imperial
 
@@ -153,8 +156,9 @@ def unit_to_astropy(unit: Unit) -> Any:
 
 
 def to_astropy(obj: Unit | Quantity | DataArray) -> Any:
-    """An annoray unit, quantity or array as its astropy counterpart (arrays lose their
-    coordinates and attributes)."""
+    """Convert an annoray unit, quantity or array to its astropy counterpart.
+
+    Arrays lose their coordinates and attributes."""
     a = _au()
     if isinstance(obj, Unit):
         return unit_to_astropy(obj)
@@ -167,7 +171,7 @@ def to_astropy(obj: Unit | Quantity | DataArray) -> Any:
 
 
 def quantity_parts(q: Any) -> tuple[float | complex, Unit]:
-    """Value (real or complex) and annoray unit of a scalar astropy quantity."""
+    """Return the value, real or complex, and the annoray unit of a scalar astropy quantity."""
     if not q.isscalar:
         raise TypeError("an array-valued astropy Quantity becomes a DataArray: use from_astropy")
     value = complex(q.value) if np.iscomplexobj(q.value) else float(q.value)
@@ -181,8 +185,11 @@ def from_astropy(
     name: str | None = None,
     attrs: Mapping[str, Any] | None = None,
 ) -> Unit | Quantity | DataArray:
-    """An astropy unit or quantity as annoray's: a :class:`Unit`, a :class:`Quantity` for
-    scalars, a :class:`DataArray` (with ``dims``, ``coords``, ...) for arrays."""
+    """Convert an astropy unit or quantity to its annoray counterpart.
+
+    A unit becomes a :class:`Unit`, a scalar quantity a :class:`Quantity`, and an array
+    quantity a :class:`DataArray`, with ``dims``, ``coords`` and the other arguments of
+    :class:`DataArray`."""
     a = _au()
     if isinstance(obj, a.UnitBase):
         return unit_from_astropy(obj)

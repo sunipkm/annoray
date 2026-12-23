@@ -1,21 +1,23 @@
-"""Named dimensions: explicit, composable, and checked; the Python side of Rust's `dims`.
+"""Named dimensions: explicit, composable and checked; the Python side of the Rust `dims`.
 
-A dimension is the exponents of the base quantities (the seven SI ones and angle). The
-names here are classes that stand for one. They:
+A dimension is the set of exponents of the base quantities, the seven SI ones and angle.
+The names in this module are classes that each stand for one dimension.
+They support three uses:
 
-- **make checked quantities:** ``Length(2.5, "km")`` is a ``Quantity[Length]``, and its unit
-  must be a length (``Length(1, "s")`` raises ``UnitError``);
-- **recognise them:** ``isinstance(q, Velocity)`` asks whether ``q`` (a ``Quantity`` or a
-  ``DataArray``) has that dimension, however it was made: ``isinstance(d / t, Velocity)``;
-- **compose:** ``Length / Time**3`` is a ``Dimension``; declare a name for it with a class::
+- **Making checked quantities.** ``Length(2.5, "km")`` is a ``Quantity[Length]``, and its
+  unit must be a length: ``Length(1, "s")`` raises ``UnitError``.
+- **Recognising them.** ``isinstance(q, Velocity)`` tests whether ``q``, a ``Quantity`` or a
+  ``DataArray``, has that dimension, however it was made: ``isinstance(d / t, Velocity)``.
+- **Composing.** ``Length / Time**3`` is a ``Dimension``; declare a name for it with a class::
 
       class Jerk(Dim, dimension=Length / Time**3):
           '''Rate of change of acceleration.'''
 
   Names that describe the same exponents are interchangeable, as in Rust.
 
-Annotate with ``Quantity[Length]`` (or ``DataArray[Velocity]``), the spelling of Rust's
-``Quantity<Length>``; type checkers accept it, and ``@checked`` enforces it at each call::
+Annotate with ``Quantity[Length]`` or ``DataArray[Velocity]``, the spelling of the Rust
+``Quantity<Length>``.
+Type checkers accept the annotation, and ``@checked`` enforces it at each call::
 
     @checked
     def speed(d: Quantity[Length], t: Quantity[Time]) -> Quantity[Velocity]:
@@ -84,7 +86,7 @@ def _as_dimension(d: Dimension | DimensionType) -> Dimension:
 
 
 class DimensionType(type):
-    """The type of named dimensions (``Length``, ``Velocity``, your own ``Dim`` classes)."""
+    """The type of named dimensions: ``Length``, ``Velocity`` and user-defined ``Dim`` classes."""
 
     dimension: Dimension
 
@@ -103,14 +105,15 @@ class DimensionType(type):
         return cls
 
     def __call__(cls: type[D], magnitude: float, units: Any = None) -> Quantity[D]:  # type: ignore[misc]
-        """A quantity of this dimension: ``Length(2.5, "km")``."""
+        """Create a quantity of this dimension, as in ``Length(2.5, "km")``."""
         q: Quantity[D] = Quantity(magnitude, units)
         typing.cast("DimensionType", cls).check(q)
         return q
 
     def check(cls, value: Any) -> Any:
-        """``value`` itself if it has this dimension (Rust's ``cast``); ``UnitError``
-        otherwise."""
+        """Return ``value`` itself if it has this dimension, as the Rust ``cast`` does.
+
+        A value of another dimension raises ``UnitError``."""
         if not cls.__instancecheck__(value):
             got = getattr(value, "dimension", None)
             raise UnitError(f"expected {cls.__name__} [{cls.dimension}], got {name_of(got) or got}")
@@ -145,23 +148,27 @@ class DimensionType(type):
 
 
 class Dim(metaclass=DimensionType):
-    """Base of named dimensions: ``class Jerk(Dim, dimension=Length / Time**3): ...``."""
+    """The base of named dimensions: ``class Jerk(Dim, dimension=Length / Time**3): ...``."""
 
 
 def dimension(name: str, dim: Dimension | DimensionType, doc: str | None = None) -> DimensionType:
-    """A named dimension made at run time. In code that type checkers read, prefer a class
-    (``class Jerk(Dim, dimension=...)``): they accept classes in annotations."""
+    """Create a named dimension at run time.
+
+    In code that type checkers read, a class (``class Jerk(Dim, dimension=...)``) is
+    preferred, because type checkers accept classes in annotations."""
     d = _as_dimension(dim)
     return DimensionType(name, (Dim,), {"__doc__": doc or f"{name} [{d}]."}, dimension=d)
 
 
 def name_of(d: object) -> str | None:
-    """The name given to a dimension (the first one, if several), or ``None``."""
+    """Return the name given to a dimension (the first one, if several), or ``None``."""
     return _names.get(d) if isinstance(d, Dimension) else None
 
 
 def _dims_in(annotation: object) -> DimensionType | None:
-    """The dimension an annotation names: ``Quantity[Length]``, ``DataArray[Length]``,
+    """Return the dimension that an annotation names.
+
+    The annotation is ``Quantity[Length]``, ``DataArray[Length]``,
     ``Annotated[..., Length]`` or ``Length`` itself."""
     if isinstance(annotation, DimensionType):
         return annotation
@@ -174,9 +181,10 @@ def _dims_in(annotation: object) -> DimensionType | None:
 
 
 def checked(func: F) -> F:
-    """Check dimension annotations of ``func``'s arguments and result at each call:
-    ``def speed(d: Quantity[Length], t: Quantity[Time]) -> Quantity[Velocity]``. Other
-    annotations are left alone."""
+    """Check the dimension annotations of the arguments and result of ``func`` at each call.
+
+    An example is ``def speed(d: Quantity[Length], t: Quantity[Time]) -> Quantity[Velocity]``.
+    Other annotations are left alone."""
     sig = inspect.signature(func)
     # String annotations (`from __future__ import annotations`) may name dimensions imported
     # where the function is defined, not only at module level.
@@ -212,7 +220,7 @@ def checked(func: F) -> F:
 
 
 class Dimensionless(Dim, dimension=Dimension()):
-    """No dimension (pure numbers, ratios)."""
+    """No dimension: pure numbers and ratios."""
 
 
 class Mass(Dim, dimension=Dimension(mass=1)):
@@ -244,7 +252,7 @@ class Luminosity(Dim, dimension=Dimension(luminosity=1)):
 
 
 class Angle(Dim, dimension=Dimension(angle=1)):
-    """Plane angle (rad): a dimension of its own here, as in whippyunits."""
+    """Plane angle (rad), a base dimension in annoray, as in whippyunits."""
 
 
 # ----- common derived dimensions (as Rust's `annoray::dims`) -----
@@ -279,7 +287,9 @@ class Momentum(Dim, dimension=Mass * Velocity):
 
 
 class Energy(Dim, dimension=Force * Length):
-    """Energy, work and heat (J = N m). Torque has the same dimension."""
+    """Energy, work and heat (J = N m).
+
+    Torque has the same dimension."""
 
 
 class Power(Dim, dimension=Energy / Time):

@@ -1,5 +1,7 @@
-"""Module functions of xarray written on top of annoray's: ``combine_nested``, ``cross``,
-``infer_freq``, ``set_options``, ``open_dataarray``, ``save_mfdataset``, ``map_blocks``."""
+"""Module functions of xarray implemented on top of those of annoray.
+
+The functions are ``combine_nested``, ``cross``, ``infer_freq``, ``set_options``,
+``open_dataarray``, ``save_mfdataset`` and ``map_blocks``, among others."""
 
 from __future__ import annotations
 
@@ -19,8 +21,11 @@ def combine_nested(
     join: Literal["inner", "outer", "left", "right", "exact"] = "outer",
     **kwargs: Any,
 ) -> Any:
-    """Combine a nested list of datasets (or arrays): the outer level along the first of
-    ``concat_dim``, the next along the second, …; ``None`` merges that level."""
+    """Combine a nested list of datasets or arrays.
+
+    The outer level is combined along the first dimension of ``concat_dim``, the next level
+    along the second, and so on.
+    A ``None`` entry in ``concat_dim`` merges that level."""
     dims = [concat_dim] if isinstance(concat_dim, (str, type(None))) else list(concat_dim)
 
     def go(objs: Any, depth: int) -> Any:
@@ -38,7 +43,7 @@ def combine_nested(
 
 
 def cross(a: DataArray, b: DataArray, *, dim: str) -> DataArray:
-    """The cross product of two 3-vectors along ``dim`` (units multiply)."""
+    """Return the cross product of two 3-vectors along ``dim``; the units multiply."""
     for v in (a, b):
         if v.sizes.get(dim) != 3:
             raise ValueError(f"cross needs {dim!r} of length 3 in both arrays")
@@ -58,8 +63,10 @@ def cross(a: DataArray, b: DataArray, *, dim: str) -> DataArray:
 
 
 def infer_freq(index: Any) -> str | None:
-    """The frequency string of regularly spaced times (pandas' ``infer_freq``), from a 1-D
-    DataArray of times or a sequence of them; ``None`` if irregular."""
+    """Return the frequency string of regularly spaced times, as pandas' ``infer_freq`` does.
+
+    The times are a 1-D DataArray of times or a sequence of them.
+    Irregular times give ``None``."""
     import pandas as pd
 
     values = np.asarray(index.values if isinstance(index, DataArray) else index)
@@ -109,10 +116,13 @@ _FIXED: dict[str, tuple[Any, ...]] = {
 
 
 class set_options:
-    """xarray's ``set_options``, as a call or a ``with`` block. annoray has no global
-    options: display and performance options are accepted with no effect; options that
-    change results are accepted only at the value annoray always uses (``keep_attrs=True``,
-    ``arithmetic_join="inner"``, …) and refused otherwise."""
+    """The ``set_options`` of xarray, used as a call or in a ``with`` block.
+
+    The annoray package has no global options.
+    Display and performance options are accepted and have no effect.
+    Options that change results are accepted only at the value that annoray always uses
+    (``keep_attrs=True``, ``arithmetic_join="inner"`` and others).
+    Other values of these options are rejected, and so are unknown options."""
 
     def __init__(self, **kwargs: Any) -> None:
         for k, v in kwargs.items():
@@ -134,7 +144,7 @@ class set_options:
 
 
 def open_dataarray(filename_or_obj: Any, **kwargs: Any) -> DataArray:
-    """Open a file holding one data variable, as a DataArray."""
+    """Open a file that holds one data variable, as a DataArray."""
     from annoray._io import open_dataset
 
     ds = open_dataset(filename_or_obj, **kwargs)
@@ -171,8 +181,9 @@ def map_blocks(
     kwargs: dict[str, Any] | None = None,
     template: Any = None,
 ) -> Any:
-    """``func(obj, *args, **kwargs)``: without dask the object is a single block, which is
-    what xarray does for unchunked data."""
+    """Return ``func(obj, *args, **kwargs)``.
+
+    Without dask, the object is a single block, as xarray treats data without chunks."""
     return func(obj, *args, **(kwargs or {}))
 
 
@@ -190,11 +201,15 @@ def date_range(
     tz: Any = None,
     unit: str = "ns",
 ) -> Any:
-    """Regular dates (xarray's ``date_range``; annoray's ``date_range(start, periods, freq)``
-    positional form also works): numpy ``datetime64`` for the standard
-    calendars (through pandas, as xarray; ``periods`` without pandas), CF dates for other
-    calendars or with ``use_cftime=True`` (fixed steps and period starts ``MS``/``QS``/``YS``,
-    from ``start`` with ``periods`` or up to ``end``)."""
+    """Return regular dates, as the ``date_range`` of xarray does.
+
+    The positional form ``date_range(start, periods, freq)`` of earlier annoray versions is
+    also accepted.
+    For the standard calendars, the dates are NumPy ``datetime64`` values computed with
+    pandas, as in xarray; without pandas, only ``start`` with ``periods`` is supported.
+    For other calendars, or with ``use_cftime=True``, the dates are CF dates, with fixed
+    steps or the period starts ``MS``, ``QS`` and ``YS``, from ``start`` with ``periods`` or
+    up to ``end``."""
     from annoray._annoray import _date_range_in
     from annoray._annoray import date_range as _native
 
@@ -247,7 +262,7 @@ def date_range(
 
 
 def cftime_range(*args: Any, calendar: str = "standard", **kwargs: Any) -> Any:
-    """``date_range`` as CF dates (xarray's deprecated ``cftime_range``)."""
+    """Return ``date_range`` as CF dates (the deprecated ``cftime_range`` of xarray)."""
     return date_range(*args, calendar=calendar, use_cftime=True, **kwargs)
 
 
@@ -257,8 +272,9 @@ def align(
     exclude: Any = (),
     **kwargs: Any,
 ) -> tuple[Any, ...]:
-    """Align objects on their shared dimension coordinates; dimensions in ``exclude`` are
-    left as they are (not aligned)."""
+    """Align objects on their shared dimension coordinates.
+
+    Dimensions in ``exclude`` are left as they are, without alignment."""
     from annoray._annoray import align as _align
 
     copy = kwargs.pop("copy", True)
@@ -281,17 +297,17 @@ def align(
 
 
 def unify_chunks(*objects: Any) -> tuple[Any, ...]:
-    """No-op without dask: the objects as they are."""
+    """Return the objects as they are; without dask, this function has no effect."""
     return objects
 
 
 def get_options() -> dict[str, Any]:
-    """The options annoray always uses (see ``set_options``)."""
+    """Return the options that annoray always uses (see ``set_options``)."""
     return {k: v[0] for k, v in _FIXED.items()}
 
 
 def show_versions(file: Any = None) -> None:
-    """The versions of annoray, Python, numpy and the optional dependencies."""
+    """Print the versions of annoray, Python, NumPy and the optional dependencies."""
     import importlib.metadata
     import platform
     import sys

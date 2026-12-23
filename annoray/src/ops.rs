@@ -1,21 +1,27 @@
 //! Unit-aware arithmetic on data arrays, broadcasting by dimension name.
 //!
-//! - **Broadcasting** is by name: the result has the left operand's dimensions followed by the
-//!   right operand's extra ones. Shared dimensions must have equal lengths.
-//! - **Coordinates**: operands are first aligned on shared dimensions with an inner join
-//!   (only labels present in both are kept, see [`align`](crate::align)); the result keeps
-//!   the union of both operands' coordinates.
-//! - **Units** follow `annoray-units`: `+`/`-` need compatible units and, under the default strict
-//!   policy, equal scales; `*`/`/` combine units. A missing unit counts as dimensionless.
-//! - **Element types**: two `f32` operands stay `f32`; integers of the same type stay integers
-//!   (checked, so overflow is an error) except for division; everything else is `f64`.
-//!   Complex numbers support `+`, `-`, `*` and `/` with any numeric operand: `complex64`
-//!   when both operands are `complex64` or `float32`, else `complex128`. They have no order
-//!   (no `maximum`/`minimum`), and an affine unit (°C) cannot convert them.
+//! - **Broadcasting** is by name: the result has the dimensions of the left operand, followed by
+//!   the extra dimensions of the right operand.
+//!   Shared dimensions must have equal lengths.
+//! - **Coordinates**: the operands are first aligned on shared dimensions with an inner join, which
+//!   keeps only the labels present in both (see [`align`](crate::align)).
+//!   The result keeps the union of the coordinates of both operands.
+//! - **Units** follow `annoray-units`: `+` and `-` require compatible units and, under the default
+//!   strict policy, equal scales.
+//!   `*` and `/` combine units.
+//!   A missing unit counts as dimensionless.
+//! - **Element types**: two `f32` operands stay `f32`.
+//!   Integers of the same type stay integers, with a check that makes overflow an error, except
+//!   for division.
+//!   Every other combination gives `f64`.
+//!   Complex numbers support `+`, `-`, `*` and `/` with any numeric operand: the result is
+//!   `complex64` when both operands are `complex64` or `float32`, and `complex128` otherwise.
+//!   Complex numbers have no order (`maximum` and `minimum` are rejected), and an affine unit (°C)
+//!   cannot convert them.
 //!   Datetimes and durations support the usual differences and offsets.
-//! - **Operators** return `Result<DataArray>` and accept a `Result` on either side of a data
-//!   array, so `(&a + &b * &c)?` works with a single `?`. (Rust's orphan rules forbid
-//!   `Result + Result` and `Result * f64`; use `?` first there.)
+//! - **Operators** return `Result<DataArray>` and accept a `Result` on either side of a data array,
+//!   so that `(&a + &b * &c)?` works with a single `?`.
+//!   The orphan rules of Rust forbid `Result + Result` and `Result * f64`; apply `?` first there.
 
 use std::ops::{Add, Div, Mul, Sub};
 
@@ -35,18 +41,21 @@ use crate::{
 /// An arithmetic operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
-    /// `+`
+    /// The `+` operation.
     Add,
-    /// `-`
+    /// The `-` operation.
     Sub,
-    /// `*`
+    /// The `*` operation.
     Mul,
-    /// `/`
+    /// The `/` operation.
     Div,
-    /// The elementwise maximum (numpy's `maximum`: NaN wins). Units as for a comparison:
-    /// the right operand is converted into the left's unit, which the result keeps.
+    /// The elementwise maximum (`maximum` of NumPy, where NaN wins).
+    /// Units are handled as for a comparison: the right operand is converted into the unit of the
+    /// left
+    /// operand, which the result keeps.
     Max,
-    /// The elementwise minimum (numpy's `minimum`: NaN wins); units as for [`Max`](Self::Max).
+    /// The elementwise minimum (`minimum` of NumPy, where NaN wins); units are handled as for
+    /// [`Max`](Self::Max).
     Min,
 }
 
@@ -83,11 +92,12 @@ pub fn variables_equal<S: Repr, R: Repr>(a: &VariableBase<S>, b: &VariableBase<R
 
 // ----- broadcasting -----
 
-/// Reorder `v`'s axes into `out_dims` order and insert length-1 axes for missing dimensions.
+/// Reorder the axes of `v` into the order of `out_dims`, and inserts axes of length 1 for missing
+/// dimensions.
 ///
 /// # Errors
-/// [`CoreError::DimCountMismatch`] unless `dims` names each axis of `v` once and all of them
-/// are in `out_dims`.
+/// [`CoreError::DimCountMismatch`] unless `dims` names each axis of `v` once and all of them are in
+/// `out_dims`.
 pub(crate) fn broadcast_to_dims<'a, T>(
     v: ArrayViewD<'a, T>,
     dims: &[Name],
@@ -184,7 +194,7 @@ fn is_time(d: DType) -> bool {
     matches!(d, DType::DateTime | DType::CfDate | DType::TimeDelta)
 }
 
-/// Dimensions and shape of the broadcast result.
+/// Return the dimensions and shape of the broadcast result.
 pub(crate) fn out_dims(
     a: &[(Name, usize)],
     b: &[(Name, usize)],
@@ -208,7 +218,7 @@ pub(crate) fn out_dims(
     Ok(sizes.into_iter().unzip())
 }
 
-/// A duration of `ns` nanoseconds, or `None` if out of range.
+/// Return a duration of `ns` nanoseconds, or `None` if it is out of range.
 pub(crate) fn td_from_ns(ns: i128) -> Option<Duration> {
     i64::try_from(ns)
         .ok()
@@ -216,7 +226,7 @@ pub(crate) fn td_from_ns(ns: i128) -> Option<Duration> {
         .filter(|d| !d.is_nat())
 }
 
-/// A duration in nanoseconds (`None` for NaT).
+/// Return a duration in nanoseconds, or `None` for NaT.
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn td_ns(td: &Duration) -> Option<i128> {
     (!td.is_nat()).then(|| i128::from(td.nanos()))
@@ -246,7 +256,8 @@ macro_rules! int_op {
     };
 }
 
-/// Compute `a op b` on raw data, broadcasting by name. Unit conversions are already decided.
+/// Compute `a op b` on raw data, broadcasting by name.
+/// The unit conversions are decided beforehand.
 fn compute(
     op: BinOp,
     (a, ad, ac): (&TypedArray<View<'_>>, &[Name], Option<&Converter>),
@@ -306,7 +317,7 @@ fn is_complex(d: DType) -> bool {
     matches!(d, DType::C64 | DType::C128)
 }
 
-/// `a op b` where either operand is complex.
+/// Compute `a op b` where either operand is complex.
 fn complex_op(
     op: BinOp,
     (a, ad, ac): (&TypedArray<View<'_>>, &[Name], Option<&Converter>),
@@ -342,7 +353,7 @@ fn complex_op(
     Ok(TypedArray::C128(float_zip(&x, &y, shape, op)?))
 }
 
-/// `complex64` or `float32` data as `complex64`.
+/// Convert `complex64` or `float32` data to `complex64`.
 pub(crate) fn to_c64(a: &TypedArray<View<'_>>) -> Result<ArrayD<Complex<f32>>> {
     match a {
         TypedArray::C64(x) => Ok(x.to_owned()),
@@ -354,7 +365,7 @@ pub(crate) fn to_c64(a: &TypedArray<View<'_>>) -> Result<ArrayD<Complex<f32>>> {
     }
 }
 
-/// Numeric data as `complex128`, in the unit `conv` converts to.
+/// Convert numeric data to `complex128`, in the unit that `conv` converts to.
 pub(crate) fn to_c128(
     a: &TypedArray<View<'_>>,
     conv: Option<&Converter>,
@@ -378,7 +389,7 @@ pub(crate) fn to_c128(
     })
 }
 
-/// `y = x op y`, elementwise in place (same shapes).
+/// Compute `y = x op y` elementwise in place, for equal shapes.
 fn in_place<F: num_like::Float + Send + Sync>(x: &ArrayViewD<'_, F>, y: &mut ArrayD<F>, op: BinOp) {
     fn go<F: Copy + Send + Sync>(
         x: &ArrayViewD<'_, F>,
@@ -404,13 +415,14 @@ fn in_place<F: num_like::Float + Send + Sync>(x: &ArrayViewD<'_, F>, y: &mut Arr
     }
 }
 
-/// Elements above which elementwise float arithmetic is split across threads.
+/// The number of elements above which elementwise float arithmetic is split across threads.
 #[cfg(feature = "rayon")]
 const PAR_ELEMENTS: usize = 1 << 16;
 
-/// Elementwise float arithmetic, broadcasting both operands to `shape`. Each operator gets
-/// its own loop (no per-element dispatch), and a single-element operand is applied as a
-/// constant over the other one (no zero-stride broadcasting).
+/// Compute elementwise float arithmetic, broadcasting both operands to `shape`.
+/// Each operator has its own loop, without per-element dispatch.
+/// A single-element operand is applied as a constant over the other operand, without zero-stride
+/// broadcasting.
 fn float_zip<F: num_like::Float + Send + Sync>(
     x: &ArrayViewD<'_, F>,
     y: &ArrayViewD<'_, F>,
@@ -472,15 +484,16 @@ fn map_one<F: Copy + Send + Sync>(
 }
 
 mod num_like {
-    /// `f32` or `f64`. IEEE arithmetic never panics (it yields ±∞ or NaN instead).
+    /// The float types `f32` and `f64`.
+    /// IEEE arithmetic never panics: it yields ±∞ or NaN instead.
     pub(crate) trait Float: Copy {
         fn add(self, q: Self) -> Self;
         fn sub(self, q: Self) -> Self;
         fn mul(self, q: Self) -> Self;
         fn div(self, q: Self) -> Self;
-        /// numpy's `maximum`: NaN if either is NaN.
+        /// The `maximum` of NumPy: NaN if either value is NaN.
         fn max_nan(self, q: Self) -> Self;
-        /// numpy's `minimum`: NaN if either is NaN.
+        /// The `minimum` of NumPy: NaN if either value is NaN.
         fn min_nan(self, q: Self) -> Self;
     }
 
@@ -502,8 +515,10 @@ mod num_like {
     }
     float!(f32, f64);
 
-    /// Complex numbers have no order: `maximum`/`minimum` are refused before any arithmetic
-    /// (see `complex_op`), so `max_nan`/`min_nan` only exist to share the kernels.
+    /// Complex numbers have no order: `maximum` and `minimum` are rejected before any arithmetic
+    /// (see
+    /// `complex_op`).
+    /// The `max_nan` and `min_nan` methods exist only so that the kernels can be shared.
     macro_rules! complex {
         ($($t:ty),*) => {$(
             impl Float for num_complex::Complex<$t> {
@@ -631,11 +646,11 @@ fn time_op(
 // ----- data-array arithmetic -----
 
 impl<S: Repr> DataArrayBase<S> {
-    /// `self op rhs` with an explicit unit policy.
+    /// Compute `self op rhs` with an explicit unit policy.
     ///
     /// # Errors
     /// Unit errors ([`UnitError::ScaleMismatch`](annoray_units::UnitError::ScaleMismatch) under the
-    /// strict policy, incompatible units), [`CoreError::DimLengthMismatch`],
+    /// strict policy, and incompatible units), [`CoreError::DimLengthMismatch`],
     /// [`CoreError::NotAligned`], [`CoreError::UnsupportedDType`], or
     /// [`CoreError::ArithmeticOverflow`] for integer overflow.
     pub fn binary<R: Repr>(
@@ -715,7 +730,7 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// The units of `self op rhs`, and how to convert each operand first.
+    /// Return the units of `self op rhs`, and the conversion of each operand to apply first.
     fn plan_units<R: Repr>(
         &self,
         op: BinOp,
@@ -761,9 +776,10 @@ impl<S: Repr> DataArrayBase<S> {
         Ok((unit, lconv, rconv))
     }
 
-    /// The result of a binary operation from its data: the unit (keeping the left operand's
-    /// spelling when unchanged), the union of the coordinates (left first), and the name if
-    /// both operands share it.
+    /// Assemble the result of a binary operation from its data.
+    /// The result has the unit (with the spelling of the left operand when unchanged), the union of
+    /// the
+    /// coordinates (left first), and the name if both operands share it.
     pub(crate) fn assemble<'a>(
         &self,
         mut var: Variable,
@@ -795,9 +811,11 @@ impl<S: Repr> DataArrayBase<S> {
         DataArrayBase::from_parts(name, var, coords)
     }
 
-    /// [`binary`](Self::binary) taking ownership of `rhs`: when nothing needs aligning,
-    /// broadcasting or converting and both operands are floats of one type, the result is
-    /// written into `rhs`'s buffer instead of a new one. Otherwise as `binary`.
+    /// Run [`binary`](Self::binary), taking ownership of `rhs`.
+    /// When nothing requires aligning, broadcasting or converting, and both operands are floats of
+    /// one
+    /// type, the result is written into the buffer of `rhs` instead of a new one.
+    /// Otherwise the method behaves as `binary`.
     pub(crate) fn binary_reusing_rhs(
         &self,
         op: BinOp,
@@ -858,7 +876,7 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// `self + rhs` (strict units).
+    /// Compute `self + rhs` with strict units.
     ///
     /// # Errors
     /// As for [`binary`](Self::binary).
@@ -866,7 +884,7 @@ impl<S: Repr> DataArrayBase<S> {
         self.binary(BinOp::Add, rhs, UnitPolicy::Strict)
     }
 
-    /// `self - rhs` (strict units).
+    /// Compute `self - rhs` with strict units.
     ///
     /// # Errors
     /// As for [`binary`](Self::binary).
@@ -874,7 +892,7 @@ impl<S: Repr> DataArrayBase<S> {
         self.binary(BinOp::Sub, rhs, UnitPolicy::Strict)
     }
 
-    /// `self * rhs`.
+    /// Compute `self * rhs`.
     ///
     /// # Errors
     /// As for [`binary`](Self::binary).
@@ -882,7 +900,7 @@ impl<S: Repr> DataArrayBase<S> {
         self.binary(BinOp::Mul, rhs, UnitPolicy::Strict)
     }
 
-    /// `self / rhs` (always floating point).
+    /// Compute `self / rhs`, always in floating point.
     ///
     /// # Errors
     /// As for [`binary`](Self::binary).
@@ -890,12 +908,13 @@ impl<S: Repr> DataArrayBase<S> {
         self.binary(BinOp::Div, rhs, UnitPolicy::Strict)
     }
 
-    /// `self op scalar`, where the scalar is dimensionless; for `f32` data the scalar is
-    /// taken as `f32` (numpy's weak scalars), so the result stays `f32`.
+    /// Compute `self op scalar`, where the scalar is dimensionless.
+    /// For `f32` data the scalar is taken as `f32` (the weak scalars of NumPy), so the result stays
+    /// `f32`.
     ///
     /// # Errors
-    /// As for [`binary`](Self::binary): adding a plain number to data with a dimensional unit
-    /// is an error.
+    /// As for [`binary`](Self::binary): adding a plain number to data with a dimensional unit is an
+    /// error.
     pub fn binary_scalar(&self, op: BinOp, scalar: f64) -> Result<DataArray> {
         // A plain number takes the data's float type, as numpy's weak scalars: `f32` data
         // stays `f32`.
@@ -911,7 +930,8 @@ impl<S: Repr> DataArrayBase<S> {
         self.binary(op, &s, UnitPolicy::Strict)
     }
 
-    /// Convert the data to another unit: `f32` data stays `f32`, other numbers become `f64`.
+    /// Convert the data to another unit.
+    /// `f32` data stays `f32`, and other numbers become `f64`.
     ///
     /// # Errors
     /// Unit errors if the units are incompatible, or [`CoreError::UnsupportedDType`].
@@ -942,7 +962,7 @@ impl<S: Repr> DataArrayBase<S> {
 
 // ----- lazy elementwise operations -----
 
-/// One operand of a lazy operation: its source, dimensions and unit conversion.
+/// One operand of a lazy operation: its source, its dimensions and its unit conversion.
 #[derive(Debug)]
 struct Operand {
     src: std::sync::Arc<dyn crate::LazySource>,
@@ -951,8 +971,8 @@ struct Operand {
 }
 
 impl Operand {
-    /// The operand's part of the result box `[start, start + count)` (dimensions it lacks
-    /// are broadcast).
+    /// Read the part of the operand in the result box `[start, start + count)`, broadcasting the
+    /// dimensions that the operand lacks.
     fn read(
         &self,
         od: &[Name],
@@ -973,7 +993,8 @@ impl Operand {
     }
 }
 
-/// `lhs op rhs` computed for whichever box is read (nothing is read when it is made).
+/// The result of `lhs op rhs` computed for whichever box is read; nothing is read when it is
+/// created.
 #[derive(Debug)]
 struct BinarySource {
     op: BinOp,
@@ -1099,13 +1120,14 @@ impl crate::LazySource for ConvertSource {
 }
 
 #[cfg(feature = "netcdf4")]
-/// Unit conversion in one pass (on several threads for large arrays).
+/// Unit conversion in one pass, on several threads for large arrays.
 #[allow(clippy::cast_possible_truncation)] // f32 data stays f32
-/// `v`'s values converted to `unit`, as an owned variable with `v`'s attributes and encoding
-/// (`f32` stays `f32`, other numbers become `f64`).
+/// Convert the values of `v` to `unit`, as an owned variable with the attributes and encoding of
+/// `v`.
+/// `f32` stays `f32`, and other numbers become `f64`.
 ///
 /// # Errors
-/// Unit errors for incompatible units; [`CoreError::UnsupportedDType`].
+/// Unit errors for incompatible units, and [`CoreError::UnsupportedDType`].
 pub(crate) fn variable_in_unit<R: crate::Repr>(
     v: &crate::VariableBase<R>,
     unit: &Unit,
@@ -1238,8 +1260,9 @@ mod tests {
         )
     }
 
-    /// Reusing the right operand's buffer gives exactly what `binary` gives, for every
-    /// operator (order matters for `-` and `/`), and falls back where it cannot apply.
+    /// Reusing the buffer of the right operand gives exactly what `binary` gives, for every
+    /// operator
+    /// (the order matters for `-` and `/`), and falls back where it cannot apply.
     #[test]
     fn reusing_rhs_matches_binary() {
         let n = 1 << 17; // above the parallel threshold

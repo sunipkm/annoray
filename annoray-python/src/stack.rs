@@ -45,8 +45,8 @@ impl Stack for Dataset {
     }
 }
 
-/// `{new: dims}` from `dim` and keywords; `...` in `dims` stands for the dimensions not
-/// named.
+/// Build `{new: dims}` from `dim` and the keywords.
+/// An ellipsis (`...`) in `dims` stands for the dimensions not named.
 fn stacks<T: Stack>(
     obj: &T,
     dim: Option<&Bound<'_, PyAny>>,
@@ -131,9 +131,10 @@ fn do_unstack<T: Stack + Clone>(
 
 #[pymethods]
 impl PyDataArray {
-    /// Flatten dimensions into new ones at the end: `da.stack(z=("x", "y"))` (`...` for the
-    /// dimensions not named). The stacked dimensions' coordinates become levels along `z`;
-    /// `create_index` is accepted for compatibility (levels are always recorded).
+    /// Flatten dimensions into new dimensions at the end: `da.stack(z=("x", "y"))`.
+    /// An ellipsis (`...`) stands for the dimensions not named.
+    /// The coordinates of the stacked dimensions become levels along `z`.
+    /// `create_index` is accepted for compatibility, and the levels are always recorded.
     #[pyo3(signature = (dim=None, create_index=true, **kwargs))]
     fn stack(
         &self,
@@ -147,8 +148,8 @@ impl PyDataArray {
         new_da(py, do_stack(py, &self.inner, plan)?)
     }
 
-    /// Split stacked dimensions (all of them by default) back into their levels; absent
-    /// combinations get `fill_value` (NaN/NaT by default).
+    /// Split stacked dimensions back into their levels, all stacked dimensions by default.
+    /// Absent combinations receive `fill_value`, which defaults to NaN or NaT.
     #[pyo3(signature = (dim=None, fill_value=None, sparse=false))]
     fn unstack(
         &self,
@@ -166,7 +167,7 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// `DataArray.stack` of every variable.
+    /// Apply `DataArray.stack` to every variable.
     #[pyo3(signature = (dim=None, create_index=true, **kwargs))]
     fn stack(
         &self,
@@ -180,7 +181,7 @@ impl PyDataset {
         new_ds(py, do_stack(py, &self.inner, plan)?)
     }
 
-    /// `DataArray.unstack` of every variable.
+    /// Apply `DataArray.unstack` to every variable.
     #[pyo3(signature = (dim=None, fill_value=None, sparse=false))]
     fn unstack(
         &self,

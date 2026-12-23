@@ -1,9 +1,9 @@
-"""xarray backend: ``xr.open_dataset(path, engine="annoray")``.
+"""The xarray backend of annoray: ``xr.open_dataset(path, engine="annoray")``.
 
-Files are opened by annoray's pure-Rust readers (netCDF-3, netCDF-4/HDF5), memory-mapped,
-and read slice by slice on demand with the GIL released. The variables handed to xarray are
-*raw* (as stored), so xarray's own CF decoder runs on top and results match its other
-engines.
+Files are opened by the pure-Rust readers of annoray (netCDF-3, netCDF-4 and HDF5),
+memory-mapped, and read slice by slice on demand with the GIL released.
+The variables handed to xarray are *raw*, as stored, so the CF decoder of xarray runs on top
+and the results match those of its other engines.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ _MAGIC = (b"CDF\x01", b"CDF\x02", b"CDF\x05", b"\x89HDF\r\n\x1a\n")
 
 
 def _basic_box(key: tuple, shape: tuple[int, ...]):
-    """A basic-indexing key as the box to read plus the selection within it."""
+    """Return a basic-indexing key as the box to read and the selection within it."""
     start, count, local = [], [], []
     for k, n in zip(key, shape, strict=True):
         if isinstance(k, slice):
@@ -61,7 +61,7 @@ def _basic_box(key: tuple, shape: tuple[int, ...]):
 
 
 class AnnorayArray(BackendArray):
-    """One variable, read on demand: only the box a selection needs is read from the file."""
+    """One variable, read on demand: only the box that a selection requires is read."""
 
     def __init__(self, group: RawGroup, name: str, shape, dtype):
         self.group = group
@@ -159,7 +159,7 @@ def _iter_groups(group: RawGroup, prefix: str = "/"):
 
 
 class AnnorayBackendEntrypoint(BackendEntrypoint):
-    """Open netCDF-3, netCDF-4 and HDF5 files with annoray's pure-Rust readers."""
+    """The entry point that opens netCDF-3, netCDF-4 and HDF5 files with annoray."""
 
     description = "Open netCDF and HDF5 files with annoray (pure Rust, no C libraries)"
     url = "https://github.com/sunipkm/xarray-rs"

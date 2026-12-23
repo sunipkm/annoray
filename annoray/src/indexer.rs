@@ -6,36 +6,43 @@ use std::str::FromStr;
 
 use crate::{IndexError, Name};
 
-/// A Python-style slice: `start:stop:step`, any part optional, negatives counting from the end.
+/// A Python-style slice, `start:stop:step`, in which every part is optional and negative values
+/// count from the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PySlice {
-    /// First index (inclusive). `None` means the start (or the end, for a negative step).
+    /// The first index, inclusive.
+    /// `None` means the start, or the end for a negative step.
     pub start: Option<isize>,
-    /// Last index (exclusive). `None` means the end (or the start, for a negative step).
+    /// The last index, exclusive.
+    /// `None` means the end, or the start for a negative step.
     pub stop: Option<isize>,
-    /// Stride. `None` means `1`. Must not be `0`.
+    /// The stride.
+    /// `None` means `1`, and the stride must not be `0`.
     pub step: Option<isize>,
 }
 
-/// A slice resolved against a concrete axis length: `len` elements, starting at `start`, `step` apart.
+/// A slice resolved against a concrete axis length: `len` elements, starting at `start`, `step`
+/// apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliceIndices {
-    /// Index of the first selected element. Meaningless when `len == 0`.
+    /// The index of the first selected element.
+    /// It has no meaning when `len == 0`.
     pub start: usize,
-    /// Distance between consecutive selected elements. Never `0`.
+    /// The distance between consecutive selected elements, which is never `0`.
     pub step: isize,
-    /// Number of selected elements.
+    /// The number of selected elements.
     pub len: usize,
 }
 
-/// One positional indexer: what to select along a single axis.
+/// One positional indexer, which selects along a single axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Indexer {
-    /// Select one element and drop the axis. Negative values count from the end.
+    /// Selects one element and drops the axis.
+    /// Negative values count from the end.
     Int(isize),
-    /// Select a slice and keep the axis.
+    /// Selects a slice and keeps the axis.
     Slice(PySlice),
-    /// In positional indexing, stands for as many full slices as needed (Python's `...`).
+    /// Stands, in positional indexing, for as many full slices as required, as Python's `...` does.
     Ellipsis,
 }
 
@@ -53,12 +60,13 @@ impl PySlice {
         Self { start, stop, step }
     }
 
-    /// Resolve against an axis of length `len`, exactly like Python's `slice.indices(len)`.
+    /// Resolve the slice against an axis of length `len`, exactly as Python's `slice.indices(len)`
+    /// does.
     /// Out-of-range bounds are clamped.
     ///
     /// # Errors
-    /// [`IndexError::ZeroStep`] if the step is zero, [`IndexError::Overflow`] if `len`
-    /// exceeds `isize::MAX`.
+    /// [`IndexError::ZeroStep`] if the step is zero.
+    /// [`IndexError::Overflow`] if `len` exceeds `isize::MAX`.
     pub fn indices(&self, len: usize) -> Result<SliceIndices, IndexError> {
         let step = self.step.unwrap_or(1);
         if step == 0 {
@@ -113,7 +121,7 @@ impl PySlice {
 }
 
 impl SliceIndices {
-    /// The selected indices, in order.
+    /// Return the selected indices, in order.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let mut next = Some(self.start);
         (0..self.len).map_while(move |_| {
@@ -123,10 +131,10 @@ impl SliceIndices {
         })
     }
 
-    /// The equivalent ndarray slice.
+    /// Return the equivalent ndarray slice.
     ///
     /// # Errors
-    /// [`IndexError::Overflow`] if the slice end cannot be represented.
+    /// [`IndexError::Overflow`] if the end of the slice cannot be represented.
     pub(crate) fn to_ndarray(self) -> Result<ndarray::Slice, IndexError> {
         let ovf = || IndexError::Overflow;
         let start = isize::try_from(self.start).map_err(|_| ovf())?;
@@ -152,7 +160,7 @@ impl SliceIndices {
     }
 }
 
-/// Resolve a possibly negative scalar index against an axis of length `len`.
+/// Resolve a scalar index, which may be negative, against an axis of length `len`.
 ///
 /// # Errors
 /// [`IndexError::OutOfBounds`] if the index is outside `-len..len`.
@@ -203,7 +211,8 @@ impl fmt::Display for Indexer {
 impl FromStr for PySlice {
     type Err = IndexError;
 
-    /// Parse `"start:stop"` or `"start:stop:step"`, any part optional (`"::-1"`, `"-5:"`).
+    /// Parse `"start:stop"` or `"start:stop:step"`, in which every part is optional, such as
+    /// `"::-1"` or `"-5:"`.
     fn from_str(s: &str) -> Result<Self, IndexError> {
         let err = |reason| IndexError::Parse {
             input: s.to_owned(),
@@ -232,7 +241,7 @@ impl FromStr for PySlice {
 impl FromStr for Indexer {
     type Err = IndexError;
 
-    /// Parse an integer (`"-1"`), a slice (`"1:10:2"`), or an ellipsis (`".."` / `"..."`).
+    /// Parse an integer (`"-1"`), a slice (`"1:10:2"`) or an ellipsis (`".."` or `"..."`).
     fn from_str(s: &str) -> Result<Self, IndexError> {
         let t = s.trim();
         if t == ".." || t == "..." {
@@ -256,7 +265,8 @@ impl From<PySlice> for Indexer {
 
 /// Conversion into an [`Indexer`], used by the indexing methods and macros.
 ///
-/// Implemented for all primitive integers, Rust ranges of them, [`PySlice`] and [`Indexer`].
+/// The trait is implemented for all primitive integers, Rust ranges of them, [`PySlice`] and
+/// [`Indexer`].
 /// Values that do not fit in `isize` are rejected rather than wrapped.
 pub trait IntoIndexer {
     /// Perform the conversion.

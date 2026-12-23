@@ -7,7 +7,8 @@ use crate::{
     CoreError, IndexError, Indexer, IntoIndexer, IntoLabelIndexer, Name, Repr, Result, VariableBase,
 };
 
-/// Named indexers, validated: no `..`, no repeated dimension, every dimension in `dims`.
+/// Validate named indexers: they contain no `..` and no repeated dimension, and every dimension is
+/// in `dims`.
 pub(crate) fn named_indexers<I, K, X>(
     indexers: I,
     has_dim: &dyn Fn(&str) -> bool,
@@ -34,7 +35,7 @@ where
     Ok(out)
 }
 
-/// Label indexers translated to positional ones using each dimension's coordinate.
+/// Translate label indexers to positional ones, using the coordinate of each dimension.
 pub(crate) fn label_indexers<I, K, X, R>(
     indexers: I,
     has_dim: &dyn Fn(&str) -> bool,
@@ -66,8 +67,8 @@ where
     Ok(out)
 }
 
-/// Positions of each label along `dim` (fancy label indexing). Partial date strings expand to
-/// every position they cover.
+/// Return the positions of each label along `dim` (fancy label indexing).
+/// Partial date strings expand to every position that they cover.
 pub(crate) fn label_positions<R: Repr>(
     coords: &IndexMap<Name, VariableBase<R>>,
     dim: &str,
@@ -121,7 +122,7 @@ pub(crate) fn isel_map<R: Repr>(
         .collect()
 }
 
-/// Check that `var`'s dimension lengths agree with `sizes`, then record any new ones.
+/// Check that the dimension lengths of `var` agree with `sizes`, then record any new ones.
 pub(crate) fn merge_sizes<R: Repr>(
     sizes: &mut IndexMap<Name, usize>,
     var: &VariableBase<R>,

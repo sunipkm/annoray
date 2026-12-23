@@ -1,4 +1,4 @@
-//! Unit-aware numpy ufuncs on data arrays (`__array_ufunc__`) and the unary operators.
+//! Implements the unit-aware NumPy ufuncs (`__array_ufunc__`) and unary operators of data arrays.
 
 use annoray::{BinOp, CmpOp, DataArray, LogicOp, MathFn};
 use pyo3::exceptions::PyTypeError;
@@ -32,7 +32,7 @@ fn compare_op(name: &str) -> Option<CmpOp> {
     })
 }
 
-/// numpy's logical and bitwise ufuncs (on booleans they agree).
+/// Map the logical and bitwise ufuncs of NumPy to logical operations, which agree on booleans.
 fn logic_op(name: &str) -> Option<LogicOp> {
     Some(match name {
         "logical_and" | "bitwise_and" => LogicOp::And,
@@ -56,15 +56,17 @@ impl PyDataArray {
         new_da(py, py.detach(|| self.inner.math(MathFn::Abs)).py_err()?)
     }
 
-    /// A unit-aware function by its numpy name, for those numpy spells as attributes or
-    /// plain functions rather than ufuncs (`"real"`, `"imag"`, `"angle"`).
+    /// Apply a unit-aware function by its NumPy name.
+    /// It serves the functions that NumPy provides as attributes or plain functions, not as ufuncs:
+    /// `"real"`, `"imag"` and `"angle"`.
     fn _math(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyDataArray>> {
         let f = MathFn::from_numpy(name)
             .ok_or_else(|| PyTypeError::new_err(format!("unknown function {name:?}")))?;
         new_da(py, py.detach(|| self.inner.math(f)).py_err()?)
     }
 
-    /// `da ** e` for a number `e`: the unit is raised (or rooted for `1/n`).
+    /// Compute `da ** e` for a number `e`.
+    /// The unit is raised to the power `e`, or rooted when `e` is `1/n`.
     fn __pow__(
         &self,
         py: Python<'_>,
@@ -80,8 +82,9 @@ impl PyDataArray {
         Ok(new_da(py, py.detach(|| self.inner.pow(x)).py_err()?)?.into_any())
     }
 
-    /// numpy ufuncs: the unit-aware ones (`np.sqrt`, `np.sin`, `np.add`, `np.maximum`, …)
-    /// keep labels and units; others apply to unitless data and refuse data with a unit.
+    /// Apply a NumPy ufunc to the data array.
+    /// The unit-aware ufuncs, such as `np.sqrt`, `np.add` and `np.maximum`, keep labels and units.
+    /// Other ufuncs apply only to data without a unit, and data with a unit is rejected.
     #[pyo3(signature = (ufunc, method, *inputs, **kwargs))]
     fn __array_ufunc__(
         slf: &Bound<'_, Self>,

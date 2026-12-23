@@ -1,11 +1,13 @@
 """Times at the boundary with Python.
 
-Values with a time zone (``whenever`` instants and zoned or offset date-times,
-timezone-aware ``datetime.datetime`` and pandas timestamps, and pandas' timezone-aware
-arrays) become ``datetime64[ns]`` values in UTC, exactly (whole nanoseconds, no floats), with
-the zone they share; numpy is never asked to convert them (it warns, or reads whenever's
-zoned date-times as dates). ``whenever.PlainDateTime`` has no zone and is refused: the zone
-is the caller's to choose (``.assume_utc()``, ``.assume_tz(...)``).
+Values with a time zone become ``datetime64[ns]`` values in UTC, exactly, in whole
+nanoseconds without floats, together with the zone they share.
+These values are ``whenever`` instants and zoned or offset date-times, timezone-aware
+``datetime.datetime`` values and pandas timestamps, and the timezone-aware arrays of pandas.
+NumPy is never asked to convert them, because it warns, or reads the zoned date-times of
+whenever as dates.
+``whenever.PlainDateTime`` has no zone and is rejected, because the caller chooses the zone
+(``.assume_utc()``, ``.assume_tz(...)``).
 """
 
 from __future__ import annotations
@@ -29,14 +31,16 @@ def _offset_name(seconds: int) -> str:
 
 
 def _seconds(delta: Any) -> int:
-    """Whole seconds of a ``datetime.timedelta`` or ``whenever.TimeDelta``."""
+    """Return the whole seconds of a ``datetime.timedelta`` or ``whenever.TimeDelta``."""
     if isinstance(delta, _dt.timedelta):
         return int(delta.total_seconds())
     return int(delta.total("seconds"))
 
 
 def zone_name(tz: Any) -> str | None:
-    """The name annoray gives a zone: ``None``, a name, a ``zoneinfo.ZoneInfo``, a pytz zone, a
+    """Return the name that annoray gives a zone.
+
+    The zone is ``None``, a name, a ``zoneinfo.ZoneInfo``, a pytz zone, or a
     ``datetime.timezone`` (UTC or a fixed offset)."""
     if tz is None or isinstance(tz, str):
         return tz
@@ -62,7 +66,9 @@ def _is_whenever(x: Any) -> bool:
 
 @functools.cache
 def _check_whenever() -> None:
-    """whenever 0.11 or later (its `timestamp(unit=...)` and `tz_id`), or a clear error."""
+    """Require whenever 0.11 or later, for `timestamp(unit=...)` and `tz_id`.
+
+    An earlier version raises ``ImportError``."""
     import whenever
 
     major, minor = (int(p) for p in whenever.__version__.split(".")[:2])
@@ -71,7 +77,7 @@ def _check_whenever() -> None:
 
 
 def _nanos(x: Any) -> int:
-    """Nanoseconds since the epoch of a whenever instant or exact date-time."""
+    """Return the nanoseconds since the epoch of a whenever instant or exact date-time."""
     _check_whenever()
     return x.timestamp(unit="nanosecond")
 
@@ -84,7 +90,7 @@ def _from_nanos(n: int) -> Any:
 
 
 def _is_missing(x: Any) -> bool:
-    """``None``, NaN, numpy's NaT or pandas' ``NaT``."""
+    """Return whether ``x`` is ``None``, NaN, the NaT of NumPy or the ``NaT`` of pandas."""
     if x is None:
         return True
     if isinstance(x, float | np.floating):
@@ -95,7 +101,7 @@ def _is_missing(x: Any) -> bool:
 
 
 def _one(x: Any) -> tuple[int, str | None, bool] | None:
-    """``(ns, zone, has_zone)`` for a time with a zone, or ``None`` for anything else."""
+    """Return ``(ns, zone, has_zone)`` for a time with a zone, or ``None`` otherwise."""
     if _is_whenever(x):
         kind = type(x).__name__
         if kind == "PlainDateTime":
@@ -120,7 +126,9 @@ def _one(x: Any) -> tuple[int, str | None, bool] | None:
 
 
 def _pandas_aware(obj: Any) -> tuple[np.ndarray, str | None] | None:
-    """pandas' timezone-aware arrays: their UTC values without a copy through objects."""
+    """Return the UTC values and zone of a timezone-aware pandas array, or ``None``.
+
+    The values are taken without a copy through Python objects."""
     tz = getattr(getattr(obj, "dtype", None), "tz", None)
     if tz is None or type(obj).__module__.split(".")[0] != "pandas":
         return None
@@ -133,9 +141,11 @@ def _pandas_aware(obj: Any) -> tuple[np.ndarray, str | None] | None:
 
 
 def coerce(obj: Any) -> tuple[Any, str | None]:
-    """``(values, zone)``: times with a zone as ``datetime64[ns]`` in UTC and the zone they
-    share (``None`` for UTC, ``whenever.Instant``\\ s, or zones that differ); anything else as
-    ``numpy.asarray`` gives it, with no zone."""
+    """Return ``(values, zone)``.
+
+    Times with a zone become ``datetime64[ns]`` in UTC, with the zone they share; the zone
+    is ``None`` for UTC, for ``whenever.Instant``\\ s, or for zones that differ.
+    Any other input is returned as ``numpy.asarray`` gives it, without a zone."""
     if isinstance(obj, np.ndarray) and obj.dtype.kind != "O":
         return obj, None
     aware = _pandas_aware(obj)
@@ -170,8 +180,10 @@ def coerce(obj: Any) -> tuple[Any, str | None]:
 
 
 def to_whenever(values: np.ndarray, zone: str | None) -> np.ndarray:
-    """``datetime64[ns]`` values (UTC) as whenever objects: ``ZonedDateTime`` in an IANA zone,
-    ``OffsetDateTime`` at a fixed offset, ``Instant`` without a zone; ``None`` for NaT."""
+    """Return ``datetime64[ns]`` values in UTC as whenever objects.
+
+    The objects are ``ZonedDateTime`` in an IANA zone, ``OffsetDateTime`` at a fixed offset,
+    and ``Instant`` without a zone; NaT becomes ``None``."""
     import whenever
 
     ns = np.asarray(values).astype("datetime64[ns]").view("int64")

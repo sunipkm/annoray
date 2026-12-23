@@ -1,5 +1,6 @@
-//! `Ck`: checked integer arithmetic with operator syntax. Overflow (and division by zero)
-//! propagates as `None`; nothing panics. Allow-listed in `clippy.toml` as `ck::Ck`.
+//! The `Ck` type, which performs checked integer arithmetic with operator syntax.
+//! Overflow and division by zero propagate as `None`, and no operation panics.
+//! The type is listed as `ck::Ck` in `arithmetic-side-effects-allowed` in `clippy.toml`.
 
 use std::ops::{Add, Div, Mul, Rem, Sub};
 

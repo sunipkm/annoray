@@ -1,5 +1,6 @@
-//! HDF5's N-bit filter (5): only each value's `precision` significant bits are stored, packed
-//! most significant first. Atomic (integer and float) types are supported.
+//! The N-bit filter of HDF5 (5), which stores only the `precision` significant bits of each value,
+//! packed most significant bit first.
+//! The filter supports atomic (integer and floating-point) types.
 
 use crate::Error;
 
@@ -13,8 +14,9 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// Decode an N-bit chunk into at most `limit` bytes. `cd`: parameter count, "needs no
-/// compression" flag, element count, then the type: class, size, byte order, precision,
+/// Decode an N-bit chunk into at most `limit` bytes.
+/// The client values `cd` are the parameter count, the flag that marks data requiring no
+/// compression, the element count, and then the type: class, size, byte order, precision and
 /// offset.
 pub(crate) fn decompress(data: &[u8], cd: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let get = |i: usize| -> Result<usize, Error> {

@@ -1,25 +1,31 @@
-//! Elementwise mathematical functions with units (numpy's unary ufuncs), and powers.
+//! Elementwise mathematical functions with units (the unary ufuncs of NumPy), and powers.
 //!
-//! - Sign and magnitude (`Neg`, `Abs`) keep a ratio-scale or logarithmic unit and refuse
-//!   interval and epoch units (−5 °C is not the negation of 5 °C); rounding (`Floor`, `Ceil`,
-//!   `Trunc`, `Rint`) keeps any unit.
-//! - Roots and powers transform the unit (`Sqrt` of m² is m; an inexact root, such as the
-//!   square root of m, is an error); `Reciprocal` inverts it.
-//! - Exponentials, logarithms and hyperbolic functions need a dimensionless argument (scaled
-//!   ones such as percent are converted to plain numbers first) and give a dimensionless
-//!   result. `Sin`, `Cos`, `Tan` take angles (converted to radians) or plain numbers; the
-//!   inverse functions take plain numbers and give radians. `Sign` gives plain numbers.
-//! - Types as numpy: `f32` stays `f32`; integers stay integers for `Neg`, `Abs`, `Square`,
-//!   `Conj`, `Real` and `Imag` (checked; overflow is an error), and become `f64` otherwise;
-//!   booleans and non-numeric data are refused. NaN propagates.
-//! - Complex numbers: `Conj`, `Real`, `Imag` and `Angle` (radians) take any numeric data
-//!   (for real data the conjugate and real part are the data, the imaginary part zero, the
-//!   angle 0 or π). `Abs`, `Real`, `Imag` and `Angle` of complex data are real (`float32` for
-//!   `complex64`); `Neg`, `Square`, `Reciprocal`, `Sqrt`, the exponential and logarithms, and
-//!   the trigonometric and hyperbolic functions and their inverses stay complex (principal
-//!   branches). Rounding, `Sign`, `Cbrt`, `Exp2`, `Expm1` and `Log1p` are refused for complex
-//!   data, as are units with an offset (°C).
-//! - Lazy data stays lazy (applied block by block when read).
+//! - Sign and magnitude (`Neg`, `Abs`) keep a ratio-scale or logarithmic unit, and reject interval
+//!   and epoch units, because −5 °C is not the negation of 5 °C.
+//!   Rounding (`Floor`, `Ceil`, `Trunc`, `Rint`) keeps any unit.
+//! - Roots and powers transform the unit: `Sqrt` of m² is m, and an inexact root, such as the
+//!   square root of m, is an error.
+//!   `Reciprocal` inverts the unit.
+//! - Exponentials, logarithms and hyperbolic functions require a dimensionless argument, and give a
+//!   dimensionless result.
+//!   Scaled dimensionless units such as percent are converted to plain numbers first.
+//!   `Sin`, `Cos` and `Tan` take angles (converted to radians) or plain numbers.
+//!   The inverse functions take plain numbers and give radians.
+//!   `Sign` gives plain numbers.
+//! - Types follow NumPy: `f32` stays `f32`.
+//!   Integers stay integers for `Neg`, `Abs`, `Square`, `Conj`, `Real` and `Imag`, with a check
+//!   (overflow is an error), and become `f64` otherwise.
+//!   Booleans and non-numeric data are rejected.
+//!   NaN propagates.
+//! - Complex numbers: `Conj`, `Real`, `Imag` and `Angle` (in radians) take any numeric data.
+//!   For real data, the conjugate and the real part are the data, the imaginary part is zero, and
+//!   the angle is 0 or π.
+//!   `Abs`, `Real`, `Imag` and `Angle` of complex data are real (`float32` for `complex64`).
+//!   `Neg`, `Square`, `Reciprocal`, `Sqrt`, the exponential and the logarithms, and the
+//!   trigonometric and hyperbolic functions and their inverses stay complex (principal branches).
+//!   Rounding, `Sign`, `Cbrt`, `Exp2`, `Expm1` and `Log1p` are rejected for complex data, as are
+//!   units with an offset (°C).
+//! - Lazy data stays lazy: the function is applied block by block when the data is read.
 
 use annoray_units::{Converter, Unit, UnitError, UnitKind};
 use ndarray::ArrayD;
@@ -29,7 +35,7 @@ use crate::{
     CoreError, DType, DataArray, DataArrayBase, Repr, Result, TypedArray, Variable, VariableBase,
 };
 
-/// An elementwise function (numpy's ufunc of the same name).
+/// An elementwise function, the NumPy ufunc of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 #[allow(missing_docs)]
@@ -75,7 +81,7 @@ pub enum MathFn {
 }
 
 impl MathFn {
-    /// The function for a numpy ufunc name (`"sqrt"`, `"negative"`, `"absolute"`, …).
+    /// The function for a NumPy ufunc name (`"sqrt"`, `"negative"`, `"absolute"` and others).
     #[must_use]
     pub fn from_numpy(name: &str) -> Option<Self> {
         Some(match name {
@@ -222,7 +228,7 @@ impl MathFn {
     }
 }
 
-/// The input conversion and result unit of `f` for data in `unit`.
+/// Return the input conversion and the result unit of `f` for data in `unit`.
 fn plan(f: MathFn, unit: Option<&Unit>) -> Result<(Option<Converter>, Option<Unit>)> {
     let refuse = |u: &Unit| -> CoreError {
         UnitError::UnsupportedOp {
@@ -335,8 +341,9 @@ fn compute(
     }
 }
 
-/// `f` of complex data with parts of type `P`: complex results wrapped by `complex`, real
-/// ones (`Abs`, `Real`, `Imag`, `Angle`) by `real`.
+/// Apply `f` to complex data with parts of type `P`.
+/// Complex results are wrapped by `complex`, and real results (`Abs`, `Real`, `Imag`, `Angle`) by
+/// `real`.
 fn complex_math<P: num_traits_float::Part>(
     f: MathFn,
     a: &ArrayD<Complex<P>>,
@@ -387,8 +394,9 @@ fn complex_math<P: num_traits_float::Part>(
     })
 }
 
-/// Complex data in the unit `conv` converts to. Scaling (percent to plain numbers, degrees to
-/// radians) applies to both parts; an offset (°C) has no meaning for a complex number.
+/// Convert complex data into the unit that `conv` converts to.
+/// Scaling (percent to plain numbers, degrees to radians) applies to both parts.
+/// An offset (°C) has no meaning for a complex number.
 fn complex_scaled<P: num_traits_float::Part>(
     a: &ArrayD<Complex<P>>,
     conv: Option<&Converter>,
@@ -413,13 +421,13 @@ mod num_traits_float {
 
     use crate::DType;
 
-    /// `f32` or `f64`, the parts of `complex64` and `complex128`.
+    /// The part types `f32` and `f64` of `complex64` and `complex128`.
     pub(crate) trait Part:
         num_traits::Float + num_traits::FloatConst + Send + Sync + 'static
     {
         /// The complex element type with these parts.
         const COMPLEX: DType;
-        /// `c` applied to `x` (a scaling: the caller has refused offsets).
+        /// Apply `c` to `x`; it is a scaling, because the caller has rejected offsets.
         fn scaled(x: Self, c: &Converter) -> Self;
     }
 
@@ -439,7 +447,8 @@ mod num_traits_float {
     }
 }
 
-/// `|x|` for signed and unsigned integers (`None` for the minimum of a signed type).
+/// The absolute value `|x|` of signed and unsigned integers, or `None` for the minimum of a signed
+/// type.
 trait IntAbs: Copy {
     fn int_abs(self) -> Option<Self>;
 }
@@ -457,8 +466,9 @@ fn int_abs<T: IntAbs>(x: T) -> Option<T> {
     x.int_abs()
 }
 
-/// `x^e` elementwise, with the unit's power (`e` whole, or `1/n` for a root; any other
-/// exponent needs a dimensionless unit).
+/// Plan `x^e` elementwise, with the unit raised to the power.
+/// The exponent `e` is whole, or `1/n` for a root; any other exponent requires a dimensionless
+/// unit.
 fn pow_plan(e: f64, unit: Option<&Unit>) -> Result<(Option<Converter>, Option<Unit>)> {
     let Some(u) = unit else {
         return Ok((None, None));
@@ -519,7 +529,7 @@ fn pow_values(
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// [`DataArrayBase::math`] of the values.
+    /// Apply [`DataArrayBase::math`] to the values.
     ///
     /// # Errors
     /// As for [`DataArrayBase::math`].
@@ -528,7 +538,7 @@ impl<S: Repr> VariableBase<S> {
         self.mapped(f.name(), unit, move |t| compute(f, &t, conv.as_ref()))
     }
 
-    /// [`DataArrayBase::pow`] of the values.
+    /// Apply [`DataArrayBase::pow`] to the values.
     ///
     /// # Errors
     /// As for [`DataArrayBase::pow`].
@@ -537,7 +547,7 @@ impl<S: Repr> VariableBase<S> {
         self.mapped("power", unit, move |t| pow_values(&t, e, conv.as_ref()))
     }
 
-    /// `f` of every block (lazily for lazy data), with `unit` and the attributes.
+    /// Apply `f` to every block, lazily for lazy data, with `unit` and the attributes.
     fn mapped(
         &self,
         what: &'static str,
@@ -559,11 +569,11 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// `f` of every value, with its unit rule; see the module notes.
+    /// Apply `f` to every value, with its unit rule; see the module documentation.
     ///
     /// # Errors
-    /// [`UnitError::UnsupportedOp`] for a unit the function does not accept;
-    /// [`UnitError::InexactRoot`]; [`CoreError::UnsupportedDType`] for non-numeric data;
+    /// [`UnitError::UnsupportedOp`] for a unit that the function does not accept,
+    /// [`UnitError::InexactRoot`], [`CoreError::UnsupportedDType`] for non-numeric data, and
     /// [`CoreError::ArithmeticOverflow`] for integers.
     pub fn math(&self, f: MathFn) -> Result<DataArray> {
         Ok(DataArrayBase::from_parts(
@@ -576,9 +586,9 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// Every value to the power `e` (`f64` result; `f32` stays `f32`). The unit is raised
-    /// to `e` when it is whole, rooted when it is `1/n`; otherwise the data must be
-    /// dimensionless.
+    /// Raise every value to the power `e`, with an `f64` result; `f32` stays `f32`.
+    /// The unit is raised to `e` when `e` is whole, and rooted when `e` is `1/n`.
+    /// Otherwise the data must be dimensionless.
     ///
     /// # Errors
     /// As for [`math`](Self::math).
@@ -594,7 +604,7 @@ impl<S: Repr> DataArrayBase<S> {
     }
 }
 
-/// `-x`: negation with its unit rule ([`MathFn::Neg`]).
+/// Negate, with the unit rule of [`MathFn::Neg`].
 impl<S: Repr> std::ops::Neg for &DataArrayBase<S> {
     type Output = Result<DataArray>;
     fn neg(self) -> Result<DataArray> {

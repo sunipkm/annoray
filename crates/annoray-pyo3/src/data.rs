@@ -1,5 +1,5 @@
 //! Data arrays, datasets and trees: [`ArDataArray`], [`ArDataset`], [`ArDataTree`], and the
-//! borrowed [`ArDataArrayRef`] for reading values in place.
+//! borrowed [`ArDataArrayRef`], which reads values in place.
 
 use annoray::{DataArray, DataTree, Dataset, Unit, Variable};
 use numpy::{PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn};
@@ -11,12 +11,12 @@ use crate::compat::annoray_module;
 use crate::parts;
 use crate::units::{is_annoray, not_a};
 
-/// No values are lent from this side: they are moved or copied.
+/// Lend no values from this side, because they are moved or copied.
 fn copy<'py>(_: &Variable) -> PyResult<Option<Bound<'py, PyAny>>> {
     Ok(None)
 }
 
-/// `annoray._annoray.<function>(arg)`.
+/// Call `annoray._annoray.<function>(arg)`.
 fn call<'py>(
     py: Python<'py>,
     function: &str,
@@ -25,7 +25,8 @@ fn call<'py>(
     annoray_module(py)?.getattr(function)?.call1((arg,))
 }
 
-/// The parts of `obj`, an instance of `annoray.<class>`, from `annoray._annoray.<function>`.
+/// Return the parts of `obj`, an instance of `annoray.<class>`, from
+/// `annoray._annoray.<function>`.
 fn parts_of<'py>(
     obj: &Bound<'py, PyAny>,
     class: &str,
@@ -49,7 +50,7 @@ macro_rules! boundary {
             type Output = Bound<'py, PyAny>;
             type Error = PyErr;
 
-            /// Moves the values into numpy (no copy for numbers), then into annoray (one copy).
+            /// Move the values into NumPy, and annoray reads numbers in place without a copy.
             fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 call(py, $from_parts, &$into(py, self.0)?.into_any())
             }
@@ -60,7 +61,7 @@ macro_rules! boundary {
             type Output = Bound<'py, PyAny>;
             type Error = PyErr;
 
-            /// Copies the values into numpy, then into annoray (two copies of numbers).
+            /// Copy the values into NumPy, and annoray reads numbers in place (one copy).
             fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 call(py, $from_parts, &$to(py, &self.0, &copy)?.into_any())
             }
@@ -69,7 +70,8 @@ macro_rules! boundary {
         impl<'a, 'py> FromPyObject<'a, 'py> for $name {
             type Error = PyErr;
 
-            /// annoray lends its values (read-only numpy views); they are copied once here.
+            /// Read the values that annoray lends as read-only NumPy views, in place for
+            /// numbers, date-times and durations.
             fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
                 let obj = obj.to_owned();
                 Ok(Self($from(&parts_of(&obj, $class, $to_parts)?)?))
@@ -79,26 +81,36 @@ macro_rules! boundary {
 }
 
 boundary!(
-    /// A data array at the boundary with Python: `annoray.DataArray` in Python, with its
-    /// dimensions, coordinates, units, time zones, attributes, name and values of every
-    /// element type.
-    ArDataArray(DataArray), "DataArray", parts::dataarray_into_parts, parts::dataarray_to_parts,
-    parts::dataarray_from_parts, "_array_from_parts", "_array_to_parts"
+    /// A data array at the boundary with Python, which is an `annoray.DataArray` in Python.
+    /// It carries the dimensions, coordinates, units, time zones, attributes, name and values
+    /// of every element type.
+    ArDataArray(DataArray),
+    "DataArray",
+    parts::dataarray_into_parts,
+    parts::dataarray_to_parts,
+    parts::dataarray_from_parts,
+    "_array_from_parts",
+    "_array_to_parts"
 );
 
 boundary!(
-    /// A dataset at the boundary with Python: `annoray.Dataset` in Python.
-    ArDataset(Dataset), "Dataset", parts::dataset_into_parts, parts::dataset_to_parts,
-    parts::dataset_from_parts, "_dataset_from_parts", "_dataset_to_parts"
+    /// A dataset at the boundary with Python, which is an `annoray.Dataset` in Python.
+    ArDataset(Dataset),
+    "Dataset",
+    parts::dataset_into_parts,
+    parts::dataset_to_parts,
+    parts::dataset_from_parts,
+    "_dataset_from_parts",
+    "_dataset_to_parts"
 );
 
-/// A tree of datasets at the boundary with Python: `annoray.DataTree` in Python, with the
-/// root's name (`None` unless the tree has one).
+/// A tree of datasets at the boundary with Python, which is an `annoray.DataTree` in Python.
+/// It carries the name of the root, which is `None` unless the tree has one.
 #[derive(Debug, Clone)]
 pub struct ArDataTree {
     /// The tree.
     pub tree: DataTree,
-    /// The root's name.
+    /// The name of the root.
     pub name: Option<String>,
 }
 
@@ -107,7 +119,7 @@ impl<'py> IntoPyObject<'py> for ArDataTree {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
-    /// Moves the values into numpy (no copy for numbers), then into annoray (one copy).
+    /// Move the values into NumPy, and annoray reads numbers in place without a copy.
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let parts = parts::tree_into_parts(py, self.tree, self.name.as_deref())?;
         call(py, "_tree_from_parts", &parts.into_any())
@@ -117,7 +129,8 @@ impl<'py> IntoPyObject<'py> for ArDataTree {
 impl<'a, 'py> FromPyObject<'a, 'py> for ArDataTree {
     type Error = PyErr;
 
-    /// The subtree at this node, copied twice (trees do not lend their values).
+    /// Read the subtree at this node, which annoray copies once, because trees do not lend
+    /// their values.
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         let obj = obj.to_owned();
         let (tree, name) = parts::tree_from_parts(&parts_of(&obj, "DataTree", "_tree_to_parts")?)?;
@@ -125,7 +138,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ArDataTree {
     }
 }
 
-/// One variable of an [`ArDataArrayRef`]: its metadata, and its values in place.
+/// A variable of an [`ArDataArrayRef`]: its metadata, and its values in place.
 #[derive(Debug, Clone)]
 pub struct ArVariableRef<'py> {
     parts: Bound<'py, PyDict>,
@@ -147,18 +160,18 @@ impl<'py> ArVariableRef<'py> {
         }
     }
 
-    /// The dimensions.
+    /// Return the dimensions.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn dims(&self) -> PyResult<Vec<String>> {
         self.get("dims")?.extract()
     }
 
-    /// The unit, if any.
+    /// Return the unit, if any.
     ///
     /// # Errors
-    /// `annoray.UnitError` if it does not parse.
+    /// Returns `annoray.UnitError` if the unit does not parse.
     pub fn unit(&self) -> PyResult<Option<Unit>> {
         let py = self.parts.py();
         self.opt("units")?
@@ -169,28 +182,31 @@ impl<'py> ArVariableRef<'py> {
             .transpose()
     }
 
-    /// The kind of values: `"number"`, `"text"`, `"datetime"`, `"timedelta"` or `"cfdate"`.
+    /// Return the kind of values: `"number"`, `"text"`, `"datetime"`, `"timedelta"` or
+    /// `"cfdate"`.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn kind(&self) -> PyResult<String> {
         self.get("kind")?.extract()
     }
 
-    /// The values as Python sees them (a read-only numpy view of annoray's data for numbers,
-    /// date-times and durations).
+    /// Return the values as Python sees them.
+    /// For numbers, date-times and durations, they are a read-only NumPy view of the data of
+    /// annoray.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn values(&self) -> PyResult<Bound<'py, PyAny>> {
         self.get("values")
     }
 
-    /// The values in place, as `T` (for date-times and durations, `i64` nanoseconds): a
-    /// read-only view of annoray's own data, without a copy.
+    /// Return the values in place as `T`, and as `i64` nanoseconds for date-times and
+    /// durations.
+    /// The result is a read-only view of the data of annoray, without a copy.
     ///
     /// # Errors
-    /// `TypeError` if the values are not of type `T` (or are text or CF dates).
+    /// Returns `TypeError` if the values are not of type `T`, or are text or CF dates.
     pub fn view<T: numpy::Element>(&self) -> PyResult<PyReadonlyArrayDyn<'py, T>> {
         let values = self.values()?;
         let values = match self.kind()?.as_str() {
@@ -212,17 +228,17 @@ impl<'py> ArVariableRef<'py> {
         Ok(arr.readonly())
     }
 
-    /// The variable, copied into Rust.
+    /// Return the variable, copied into Rust.
     ///
     /// # Errors
-    /// As for [`parts::variable_from_parts`].
+    /// Returns the errors of [`parts::variable_from_parts`].
     pub fn to_variable(&self) -> PyResult<Variable> {
         parts::variable_from_parts(self.parts.as_any())
     }
 }
 
-/// An `annoray.DataArray` borrowed from Python: its values read in place, without a copy
-/// (see [`ArVariableRef::view`]), for as long as the GIL is held.
+/// An `annoray.DataArray` borrowed from Python, whose values are read in place without a copy
+/// (see [`ArVariableRef::view`]) for as long as the GIL is held.
 #[derive(Debug, Clone)]
 pub struct ArDataArrayRef<'py> {
     parts: Bound<'py, PyDict>,
@@ -235,10 +251,10 @@ impl<'py> ArDataArrayRef<'py> {
         })
     }
 
-    /// The name, if any.
+    /// Return the name, if any.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn name(&self) -> PyResult<Option<String>> {
         match self.parts.get_item("name")? {
             Some(n) if !n.is_none() => n.extract().map(Some),
@@ -246,10 +262,10 @@ impl<'py> ArDataArrayRef<'py> {
         }
     }
 
-    /// The data variable.
+    /// Return the data variable.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn variable(&self) -> PyResult<ArVariableRef<'py>> {
         let v = self
             .parts
@@ -258,10 +274,10 @@ impl<'py> ArDataArrayRef<'py> {
         self.variable_at(&v)
     }
 
-    /// The coordinates, by name, in order.
+    /// Return the coordinates, by name, in order.
     ///
     /// # Errors
-    /// For malformed parts.
+    /// Returns an error for malformed parts.
     pub fn coords(&self) -> PyResult<Vec<(String, ArVariableRef<'py>)>> {
         let c = self
             .parts
@@ -273,10 +289,10 @@ impl<'py> ArDataArrayRef<'py> {
             .collect()
     }
 
-    /// The data array, copied into Rust.
+    /// Return the data array, copied into Rust.
     ///
     /// # Errors
-    /// As for [`parts::dataarray_from_parts`].
+    /// Returns the errors of [`parts::dataarray_from_parts`].
     pub fn to_dataarray(&self) -> PyResult<DataArray> {
         parts::dataarray_from_parts(self.parts.as_any())
     }

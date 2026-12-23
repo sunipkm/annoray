@@ -1,7 +1,9 @@
-//! Conveniences of xarray's DataArray and Dataset: `copy`, `astype`, `assign_attrs`, `pipe`,
-//! Python scalars (`float(da)`, `da.item()`), dataset renames and `expand_dims`, the
-//! mapping methods (`items`, `values`, `get`), `.loc`, and the module functions `where`,
-//! `full_like` (`zeros_like` and `ones_like` are written in Python on top of it).
+//! Implements the convenience methods of the `DataArray` and `Dataset` of xarray.
+//! They are `copy`, `astype`, `assign_attrs`, `pipe`, `.loc` and the dataset renames.
+//! They also include the Python scalars (`float(da)`, `da.item()`) and `expand_dims`.
+//! The dataset mapping methods are `items`, `values` and `get`.
+//! The module functions are `where` and `full_like`.
+//! `zeros_like` and `ones_like` are written in Python on top of `full_like`.
 
 use annoray::units::{Quantity, Unit, UnitKind};
 use annoray::{DType, DataArray, Dataset, Name, Variable};
@@ -16,7 +18,7 @@ use crate::native::{
 };
 use crate::units::PyQuantity;
 
-/// A numpy dtype (`"float32"`, `np.int16`, `int`, …) as ours.
+/// Convert a NumPy dtype (`"float32"`, `np.int16`, `int`, …) into an annoray `DType`.
 pub(crate) fn dtype_arg(py: Python<'_>, d: &Bound<'_, PyAny>) -> PyResult<DType> {
     let name: String = py
         .import("numpy")?
@@ -28,7 +30,7 @@ pub(crate) fn dtype_arg(py: Python<'_>, d: &Bound<'_, PyAny>) -> PyResult<DType>
         .ok_or_else(|| PyTypeError::new_err(format!("dtype {name} is not supported")))
 }
 
-/// Names given as one string or a sequence of strings.
+/// Read names given as one string or a sequence of strings.
 fn names_arg(names: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     match names.extract::<String>() {
         Ok(n) => Ok(vec![n]),
@@ -36,7 +38,7 @@ fn names_arg(names: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     }
 }
 
-/// `old → new` pairs from a mapping and keyword arguments.
+/// Read `old → new` pairs from a mapping and keyword arguments.
 fn pairs_arg(
     mapping: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
@@ -54,8 +56,9 @@ fn as_refs(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// `func(obj, *args, **kwargs)`, or with `func` a `(callable, "keyword")` pair,
-/// `callable(*args, keyword=obj, **kwargs)` (xarray's `pipe`).
+/// Call `func(obj, *args, **kwargs)`, as the `pipe` of xarray does.
+/// If `func` is a `(callable, "keyword")` pair, the call passes `obj` as that keyword:
+/// `callable(*args, keyword=obj, **kwargs)`.
 fn pipe_call<'py>(
     obj: &Bound<'py, PyAny>,
     func: &Bound<'py, PyAny>,
@@ -82,15 +85,15 @@ fn pipe_call<'py>(
     func.call(PyTuple::new(py, all)?, kwargs)
 }
 
-/// One new dimension of `expand_dims`: its name, and either a size or labels.
+/// Describes one new dimension of `expand_dims`: its name, and either a size or labels.
 struct NewDim<'py> {
     name: String,
     size: usize,
     labels: Option<Bound<'py, PyAny>>,
 }
 
-/// The dimensions of `expand_dims(dim, **dim_kwargs)`: a name, names, or a mapping to sizes
-/// or labels.
+/// Read the dimensions of `expand_dims(dim, **dim_kwargs)`.
+/// They are a name, several names, or a mapping to sizes or labels.
 fn new_dims<'py>(
     dim: Option<&Bound<'py, PyAny>>,
     kwargs: Option<&Bound<'py, PyDict>>,
@@ -139,7 +142,7 @@ fn new_dims<'py>(
     Ok(out)
 }
 
-/// What `expand_dims` needs of a data array or dataset.
+/// Declares what `expand_dims` requires of a data array or dataset.
 pub(crate) trait Expand: Sized {
     fn expand(&self, dim: &str, axis: isize) -> annoray::Result<Self>;
     fn repeat(&self, dim: &str, n: usize) -> annoray::Result<Self>;
@@ -178,9 +181,10 @@ impl Expand for Dataset {
     }
 }
 
-/// xarray's `expand_dims`: each new dimension inserted at its `axis` (0 by default, in
-/// order, so `["a", "b"]` gives `("a", "b", …)`), repeated to its size, labelled if labels
-/// are given.
+/// Implement the `expand_dims` of xarray.
+/// Each new dimension is inserted at its `axis`, which defaults to 0.
+/// The dimensions are inserted in order, so `["a", "b"]` gives `("a", "b", …)`.
+/// Each is repeated to its size, and labelled if labels are given.
 pub(crate) fn do_expand<T: Expand + Clone>(
     py: Python<'_>,
     obj: &T,
@@ -221,14 +225,14 @@ pub(crate) fn do_expand<T: Expand + Clone>(
     Ok(out)
 }
 
-/// A scalar `other` of `where`: a number, or a quantity.
+/// Holds a scalar `other` of `where`: a number or a quantity.
 pub(crate) enum WhereOther {
     Number(f64),
     Quantity(Quantity),
 }
 
 impl WhereOther {
-    /// `o` as a scalar `other`, or `None` if it is not a number or quantity.
+    /// Read `o` as a scalar `other`, or returns `None` if it is not a number or quantity.
     fn parse(o: &Bound<'_, PyAny>) -> PyResult<Option<Self>> {
         if let Ok(q) = o.cast::<PyQuantity>() {
             // A complex quantity takes the general path (an array operand).
@@ -249,13 +253,16 @@ impl WhereOther {
         Ok(o.extract::<f64>().ok().map(Self::Number))
     }
 
-    /// `o` as a scalar `other` (for a Dataset, where nothing else is accepted).
+    /// Read `o` as a scalar `other`.
+    /// It serves a `Dataset`, for which nothing else is accepted.
     pub(crate) fn from_py(o: &Bound<'_, PyAny>) -> PyResult<Self> {
         Self::parse(o)?.ok_or_else(|| PyTypeError::new_err("other must be a number or a quantity"))
     }
 
-    /// The value in `unit`: a quantity converted; a bare number beside data with a unit only
-    /// when it is NaN, or 0 in a ratio-scale or logarithmic unit.
+    /// Return the value in `unit`.
+    /// A quantity is converted.
+    /// Beside data with a unit, a bare number is accepted only when it is NaN.
+    /// A bare 0 is also accepted in a ratio-scale or logarithmic unit.
     fn value_in(&self, unit: Option<&Unit>) -> annoray::Result<f64> {
         match (self, unit) {
             (Self::Quantity(q), Some(u)) => Ok(q.to(u.clone())?.value()),
@@ -277,13 +284,13 @@ impl WhereOther {
         }
     }
 
-    /// `v.where(c, self)`.
+    /// Compute `v.where(c, self)`.
     pub(crate) fn apply(&self, v: &DataArray, c: &DataArray) -> annoray::Result<DataArray> {
         v.where_or(c, self.value_in(v.unit())?)
     }
 }
 
-/// `cond`, or `cond(obj)` when it is callable (xarray accepts both).
+/// Return `cond`, or `cond(obj)` when `cond` is callable, as xarray accepts both.
 fn condition<'py>(
     obj: &Bound<'py, PyAny>,
     cond: &Bound<'py, PyAny>,
@@ -295,8 +302,8 @@ fn condition<'py>(
     }
 }
 
-/// A variable of `data` replacing `like`'s values: `like`'s dimensions, unit (unless `data`
-/// carries one), attributes and encoding.
+/// Build a variable that replaces the values of `like` with `data`.
+/// It keeps the dimensions, attributes and encoding of `like`, and its unit unless `data` has one.
 fn replaced_data(py: Python<'_>, like: &Variable, data: &Bound<'_, PyAny>) -> PyResult<Variable> {
     let dims = PyTuple::new(py, like.dims().iter().map(Name::as_str))?;
     let unit = match quantity_parts(data)? {
@@ -316,7 +323,7 @@ fn replaced_data(py: Python<'_>, like: &Variable, data: &Bound<'_, PyAny>) -> Py
     Ok(v.with_encoding(like.encoding().clone()))
 }
 
-/// The attributes `assign_attrs(*args, **kwargs)` gives, one dict in order of precedence.
+/// Merge the attributes of `assign_attrs(*args, **kwargs)` into one dict, in order of precedence.
 fn attrs_update<'py>(
     py: Python<'py>,
     args: &Bound<'py, PyTuple>,
@@ -350,13 +357,14 @@ fn size_one(n: usize, what: &str) -> PyResult<()> {
 }
 
 impl PyDataArray {
-    /// The single value as a Python scalar, without its unit.
+    /// Return the single value as a Python scalar, without its unit.
     fn plain_item<'py>(slf: &Bound<'py, Self>, what: &str) -> PyResult<Bound<'py, PyAny>> {
         size_one(slf.borrow().inner.len(), what)?;
         slf.getattr("values")?.call_method0("item")
     }
 
-    /// The single value as a number (a dimensionless quantity converted: 5 % is 0.05).
+    /// Return the single value as a number.
+    /// A dimensionless quantity is converted, so 5 % is 0.05.
     fn number(slf: &Bound<'_, Self>, what: &str) -> PyResult<f64> {
         let v = Self::plain_item(slf, what)?;
         match slf.borrow().inner.unit() {
@@ -375,10 +383,11 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataArray {
-    /// A copy, with its values replaced by `data` (same shape) if given. `deep=False` shares
-    /// the buffers with this array, `deep=True` gives them memory of their own; attributes
-    /// and coordinates are independent either way, and values are immutable, so the two
-    /// differ only in memory.
+    /// Return a copy, with its values replaced by `data` of the same shape if `data` is given.
+    /// `deep=False` shares the buffers with this array.
+    /// `deep=True` gives the copy its own memory.
+    /// Attributes and coordinates are independent either way.
+    /// Values are immutable, so the two modes differ only in memory.
     #[pyo3(signature = (deep=true, data=None))]
     fn copy(
         &self,
@@ -408,8 +417,10 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// The values converted to `dtype`. Unlike numpy, values with no counterpart (NaN as an
-    /// integer, 300 as `uint8`) are errors; floats truncate toward zero as integers.
+    /// Return the values converted to `dtype`.
+    /// Unlike in NumPy, a value without a counterpart in `dtype` is an error.
+    /// Examples are NaN as an integer and 300 as `uint8`.
+    /// Floats truncate toward zero when converted to integers.
     #[pyo3(signature = (dtype, *, keep_attrs=true))]
     fn astype(
         &self,
@@ -425,7 +436,7 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// A copy with attributes added or replaced: `da.assign_attrs(units_note="…")`.
+    /// Return a copy with attributes added or replaced: `da.assign_attrs(units_note="…")`.
     #[pyo3(signature = (*args, **kwargs))]
     fn assign_attrs(
         &self,
@@ -442,8 +453,8 @@ impl PyDataArray {
         new_da(py, out)
     }
 
-    /// A copy without the named coordinates; `errors="ignore"` skips names that are not
-    /// coordinates.
+    /// Return a copy without the named coordinates.
+    /// `errors="ignore"` skips names that are not coordinates.
     #[pyo3(signature = (names, *, errors="raise"))]
     fn drop_vars(
         &self,
@@ -459,8 +470,8 @@ impl PyDataArray {
         new_da(py, self.inner.drop_coords(&refs).py_err()?)
     }
 
-    /// `func(self, *args, **kwargs)`; `func` may be `(callable, "keyword")` to pass the
-    /// array as that keyword.
+    /// Call `func(self, *args, **kwargs)`.
+    /// `func` may be a `(callable, "keyword")` pair, which passes the array as that keyword.
     #[pyo3(signature = (func, *args, **kwargs))]
     fn pipe<'py>(
         slf: &Bound<'py, Self>,
@@ -471,8 +482,9 @@ impl PyDataArray {
         pipe_call(slf.as_any(), func, args, kwargs)
     }
 
-    /// An element as a Python scalar (`da.item()` for a single value, `da.item(i)` or
-    /// `da.item(i, j)` by position); with a unit, a `Quantity`.
+    /// Return an element as a Python scalar, or as a `Quantity` if the data has a unit.
+    /// `da.item()` returns the single value.
+    /// `da.item(i)` and `da.item(i, j)` select an element by position.
     #[pyo3(signature = (*args))]
     fn item<'py>(
         slf: &Bound<'py, Self>,
@@ -493,12 +505,14 @@ impl PyDataArray {
         }
     }
 
-    /// The single value as a float; only dimensionless data converts (`float(5 %)` is 0.05).
+    /// Return the single value as a float.
+    /// Only dimensionless data converts, so `float(5 %)` is 0.05.
     fn __float__(slf: &Bound<'_, Self>) -> PyResult<f64> {
         Self::number(slf, "Python scalars")
     }
 
-    /// The single value as an int (floats truncated); only dimensionless data converts.
+    /// Return the single value as an int, with floats truncated.
+    /// Only dimensionless data converts.
     fn __int__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let builtins = slf.py().import("builtins")?;
         if slf.borrow().inner.unit().is_some() {
@@ -509,8 +523,9 @@ impl PyDataArray {
         builtins.getattr("int")?.call1((v,))
     }
 
-    /// The truth of the single value; ambiguous (an error) for more than one value, and
-    /// for a unit with an offset or reference (0 °C is not "nothing").
+    /// Return the truth of the single value.
+    /// The truth is ambiguous, and raises an error, for more than one value.
+    /// It is also ambiguous for a unit with an offset or reference, because 0 °C is not "nothing".
     fn __bool__(slf: &Bound<'_, Self>) -> PyResult<bool> {
         let n = slf.borrow().inner.len();
         if n != 1 {
@@ -529,8 +544,8 @@ impl PyDataArray {
         Self::plain_item(slf, "bool")?.is_truthy()
     }
 
-    /// Label-based indexing by position: `da.loc[10.0]`, `da.loc[:, "a":"c"]`,
-    /// `da.loc[{"x": 10.0}]` (read only).
+    /// The label-based indexer, read only, with labels given in dimension order or as a mapping.
+    /// Examples are `da.loc[10.0]`, `da.loc[:, "a":"c"]` and `da.loc[{"x": 10.0}]`.
     #[getter]
     fn loc<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         loc_indexer(slf.as_any())
@@ -539,11 +554,12 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// A copy, with the data of variables replaced from `data` (a mapping of name to values of
-    /// the same shape) if given. `deep=False` shares the buffers with this dataset, `deep=True`
-    /// gives them memory of their own; attributes and the mapping of variables are independent
-    /// either way, so a later `update` or attribute write on this dataset does not reach the
-    /// copy.
+    /// Return a copy, with the data of variables replaced from `data` if `data` is given.
+    /// `data` maps names to values of the same shape.
+    /// `deep=False` shares the buffers with this dataset.
+    /// `deep=True` gives the copy its own memory.
+    /// Attributes and the mapping of variables are independent either way.
+    /// A later `update` or attribute write on this dataset therefore does not reach the copy.
     #[pyo3(signature = (deep=true, data=None))]
     fn copy(
         &self,
@@ -568,8 +584,8 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// Every data variable converted to `dtype` (coordinates unchanged); see
-    /// `DataArray.astype`.
+    /// Convert every data variable to `dtype`, and leaves the coordinates unchanged.
+    /// The rules are those of `DataArray.astype`.
     #[pyo3(signature = (dtype, *, keep_attrs=true))]
     fn astype(
         &self,
@@ -585,7 +601,7 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// A copy with dataset attributes added or replaced.
+    /// Return a copy with dataset attributes added or replaced.
     #[pyo3(signature = (*args, **kwargs))]
     fn assign_attrs(
         &self,
@@ -599,7 +615,7 @@ impl PyDataset {
         new_ds(py, out)
     }
 
-    /// `func(self, *args, **kwargs)`; see `DataArray.pipe`.
+    /// Call `func(self, *args, **kwargs)`; see `DataArray.pipe`.
     #[pyo3(signature = (func, *args, **kwargs))]
     fn pipe<'py>(
         slf: &Bound<'py, Self>,
@@ -610,7 +626,7 @@ impl PyDataset {
         pipe_call(slf.as_any(), func, args, kwargs)
     }
 
-    /// Variables and dimensions renamed: `ds.rename({"t": "temp"})`, `ds.rename(x="lon")`.
+    /// Rename variables and dimensions: `ds.rename({"t": "temp"})`, `ds.rename(x="lon")`.
     #[pyo3(signature = (name_dict=None, **names))]
     fn rename(
         &self,
@@ -622,7 +638,8 @@ impl PyDataset {
         new_ds(py, self.inner.rename(&as_refs(&pairs)).py_err()?)
     }
 
-    /// Variables (data variables and coordinates) renamed; dimensions kept.
+    /// Rename variables, both data variables and coordinates.
+    /// Dimensions keep their names.
     #[pyo3(signature = (name_dict=None, **names))]
     fn rename_vars(
         &self,
@@ -634,7 +651,8 @@ impl PyDataset {
         new_ds(py, self.inner.rename_vars(&as_refs(&pairs)).py_err()?)
     }
 
-    /// Dimensions renamed; variable names kept.
+    /// Rename dimensions.
+    /// Variables keep their names.
     #[pyo3(signature = (dims_dict=None, **dims))]
     fn rename_dims(
         &self,
@@ -646,8 +664,9 @@ impl PyDataset {
         new_ds(py, self.inner.rename_dims(&as_refs(&pairs)).py_err()?)
     }
 
-    /// New dimensions in every data variable: a name, names, or `{name: size or labels}`
-    /// (also as keywords), at `axis` (0 by default).
+    /// Add new dimensions to every data variable at `axis`, which defaults to 0.
+    /// `dim` is a name, several names, or `{name: size or labels}`.
+    /// The mapping may also be given as keywords.
     #[pyo3(signature = (dim=None, axis=None, **dim_kwargs))]
     fn expand_dims(
         &self,
@@ -659,7 +678,7 @@ impl PyDataset {
         new_ds(py, do_expand(py, &self.inner, dim, axis, dim_kwargs)?)
     }
 
-    /// This dataset merged with `other` (a dataset, or a named data array); see `merge`.
+    /// Merge this dataset with `other`, a dataset or a named data array; see `merge`.
     #[pyo3(signature = (other, *, join="exact", compat="override"))]
     fn merge<'py>(
         slf: &Bound<'py, Self>,
@@ -675,21 +694,21 @@ impl PyDataset {
         )
     }
 
-    /// `(name, DataArray)` pairs of the data variables.
+    /// Return the `(name, DataArray)` pairs of the data variables.
     fn items<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyList>> {
         let names = slf.borrow().keys();
         let d = PyDataset::children(slf, names)?;
         PyList::new(slf.py(), d.items())
     }
 
-    /// The data variables, as data arrays.
+    /// Return the data variables as data arrays.
     fn values<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyList>> {
         let names = slf.borrow().keys();
         let d = PyDataset::children(slf, names)?;
         PyList::new(slf.py(), d.values())
     }
 
-    /// The variable (or coordinate) `key`, or `default` if there is none.
+    /// Return the variable or coordinate `key`, or `default` if there is none.
     #[pyo3(signature = (key, default=None))]
     fn get(slf: &Bound<'_, Self>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
         let found = {
@@ -706,15 +725,17 @@ impl PyDataset {
         }
     }
 
-    /// Label-based indexing with a mapping: `ds.loc[{"x": 10.0}]` (read only).
+    /// The label-based indexer, which takes a mapping and is read only: `ds.loc[{"x": 10.0}]`.
     #[getter]
     fn loc<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         loc_indexer(slf.as_any())
     }
 }
 
-/// `cond ? x : y`, elementwise (xarray's `xr.where`): `x` and `y` data arrays, quantities or
-/// numbers. Operands are aligned exactly and broadcast; `y` is converted into `x`'s unit.
+/// Select elementwise between `x` where `cond` holds and `y` elsewhere, as `xr.where` does.
+/// `x` and `y` are data arrays, quantities or numbers.
+/// The operands are aligned exactly and broadcast.
+/// `y` is converted into the unit of `x`.
 #[pyfunction]
 #[pyo3(name = "where", signature = (cond, x, y, keep_attrs=None))]
 pub(crate) fn where_(
@@ -745,9 +766,10 @@ pub(crate) fn where_(
     new_da(py, out)
 }
 
-/// A DataArray or Dataset shaped like `other`, filled with `fill_value` (in `other`'s unit,
-/// or a quantity converted into it) as `dtype` (`other`'s by default). An integer or boolean
-/// fill must be exact: numpy truncates 0.5 to 0.
+/// Return a `DataArray` or `Dataset` shaped like `other`, filled with `fill_value`.
+/// `fill_value` is in the unit of `other`, or is a quantity converted into it.
+/// The result has the type `dtype`, which defaults to that of `other`.
+/// An integer or boolean fill must be exact, where NumPy truncates 0.5 to 0.
 #[pyfunction]
 #[pyo3(signature = (other, fill_value, dtype=None))]
 pub(crate) fn full_like(
@@ -790,8 +812,8 @@ pub(crate) fn full_like(
     ))
 }
 
-/// `DataArray.where` with `other` a data array, quantity or number (see `scalar_in`), and
-/// `cond` possibly a callable.
+/// Implement `DataArray.where`.
+/// `other` is a data array, a quantity or a number (see `scalar_in`), and `cond` may be a callable.
 pub(crate) fn where_method(
     slf: &Bound<'_, PyDataArray>,
     cond: &Bound<'_, PyAny>,
@@ -832,7 +854,7 @@ pub(crate) fn where_method(
     new_da(py, out.py_err()?)
 }
 
-/// `where(cond, other, drop=True)` of a DataArray or Dataset.
+/// Implement `where(cond, other, drop=True)` of a `DataArray` or `Dataset`.
 pub(crate) fn where_drop(
     obj: &Bound<'_, PyAny>,
     cond: &Bound<'_, PyAny>,
@@ -846,7 +868,7 @@ pub(crate) fn where_drop(
         .unbind())
 }
 
-/// `Dataset.where`'s condition: `cond`, or `cond(ds)` when callable.
+/// Return the condition of `Dataset.where`: `cond`, or `cond(ds)` when `cond` is callable.
 pub(crate) fn dataset_condition<'py>(
     slf: &Bound<'py, PyDataset>,
     cond: &Bound<'py, PyAny>,

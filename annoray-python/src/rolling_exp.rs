@@ -1,4 +1,5 @@
-//! `rolling_exp`: exponentially weighted moving statistics (native; see the core module).
+//! Implements `rolling_exp`, the exponentially weighted moving statistics, natively.
+//! The algorithms are documented in the module `annoray::rolling_exp`.
 
 use annoray::{DataArray, WindowType};
 use pyo3::exceptions::PyValueError;
@@ -13,7 +14,7 @@ enum Owner {
     Ds(Py<PyDataset>),
 }
 
-/// Exponentially weighted moving statistics along one dimension (`rolling_exp`).
+/// Computes exponentially weighted moving statistics along one dimension (`rolling_exp`).
 #[pyclass(frozen, name = "RollingExp", module = "annoray")]
 pub(crate) struct PyRollingExp {
     owner: Owner,
@@ -127,37 +128,37 @@ impl PyRollingExp {
 
 #[pymethods]
 impl PyRollingExp {
-    /// The exponentially weighted moving mean.
+    /// Return the exponentially weighted moving mean.
     #[pyo3(signature = (keep_attrs=None))]
     fn mean(&self, py: Python<'_>, keep_attrs: Option<bool>) -> PyResult<Py<PyAny>> {
         self.apply(py, keep_attrs, |r| r.mean())
     }
 
-    /// The exponentially weighted moving sum.
+    /// Return the exponentially weighted moving sum.
     #[pyo3(signature = (keep_attrs=None))]
     fn sum(&self, py: Python<'_>, keep_attrs: Option<bool>) -> PyResult<Py<PyAny>> {
         self.apply(py, keep_attrs, |r| r.sum())
     }
 
-    /// The exponentially weighted moving variance (bias-corrected; numerically stable).
+    /// Return the exponentially weighted moving variance, bias-corrected and numerically stable.
     #[pyo3(signature = (keep_attrs=None))]
     fn var(&self, py: Python<'_>, keep_attrs: Option<bool>) -> PyResult<Py<PyAny>> {
         self.apply(py, keep_attrs, |r| r.var())
     }
 
-    /// The exponentially weighted moving standard deviation.
+    /// Return the exponentially weighted moving standard deviation.
     #[pyo3(signature = (keep_attrs=None))]
     fn std(&self, py: Python<'_>, keep_attrs: Option<bool>) -> PyResult<Py<PyAny>> {
         self.apply(py, keep_attrs, |r| r.std())
     }
 
-    /// The decayed count of values.
+    /// Return the decayed count of values.
     #[pyo3(signature = (keep_attrs=None))]
     fn count(&self, py: Python<'_>, keep_attrs: Option<bool>) -> PyResult<Py<PyAny>> {
         self.apply(py, keep_attrs, |r| r.count())
     }
 
-    /// The exponentially weighted moving covariance with `other` (a DataArray).
+    /// Return the exponentially weighted moving covariance with `other`, a `DataArray`.
     #[pyo3(signature = (other, keep_attrs=None))]
     fn cov(
         &self,
@@ -169,7 +170,7 @@ impl PyRollingExp {
         self.apply(py, keep_attrs, |r| r.cov(&o))
     }
 
-    /// The exponentially weighted moving correlation with `other` (a DataArray).
+    /// Return the exponentially weighted moving correlation with `other`, a `DataArray`.
     #[pyo3(signature = (other, keep_attrs=None))]
     fn corr(
         &self,
@@ -191,9 +192,9 @@ impl PyRollingExp {
 
 #[pymethods]
 impl PyDataArray {
-    /// Exponentially weighted moving statistics: `da.rolling_exp(time=10).mean()`
-    /// (`window_type` `"span"`, `"com"`, `"halflife"` or `"alpha"`; native and numerically
-    /// stable, no numbagg needed).
+    /// Create exponentially weighted moving statistics: `da.rolling_exp(time=10).mean()`.
+    /// `window_type` is `"span"`, `"com"`, `"halflife"` or `"alpha"`.
+    /// The computation is native and numerically stable, and does not require numbagg.
     #[pyo3(signature = (window=None, window_type="span", min_weight=0.0, **window_kwargs))]
     fn rolling_exp(
         slf: &Bound<'_, Self>,
@@ -208,7 +209,7 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Exponentially weighted moving statistics of every variable along the dimension.
+    /// Create exponentially weighted moving statistics of every variable along the dimension.
     #[pyo3(signature = (window=None, window_type="span", min_weight=0.0, **window_kwargs))]
     fn rolling_exp(
         slf: &Bound<'_, Self>,

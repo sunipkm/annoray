@@ -1,4 +1,4 @@
-//! [`DatasetBase`]: named variables sharing dimensions and coordinates.
+//! The [`DatasetBase`] type: named variables that share dimensions and coordinates.
 
 use std::borrow::Borrow;
 use std::sync::Arc;
@@ -15,8 +15,9 @@ use crate::{
 
 /// A collection of data variables and coordinates whose shared dimensions agree in length.
 ///
-/// Use the aliases [`Dataset`], [`DatasetView`] and [`DatasetViewMut`]. In a mutable view, data
-/// variables can be written; coordinates are shared views and cannot.
+/// The aliases [`Dataset`], [`DatasetView`] and [`DatasetViewMut`] name its forms.
+/// In a mutable view the data variables can be written, and the coordinates are shared views that
+/// cannot be written.
 pub struct DatasetBase<S: Repr> {
     data_vars: IndexMap<Name, VariableBase<S>>,
     coords: Coords<S>,
@@ -28,7 +29,7 @@ pub struct DatasetBase<S: Repr> {
 pub type Dataset = DatasetBase<Owned>;
 /// A shared view of a dataset.
 pub type DatasetView<'a> = DatasetBase<View<'a>>;
-/// A view whose data variables can be modified; coordinates and attributes are read-only.
+/// A view whose data variables can be modified, with read-only coordinates and attributes.
 pub type DatasetViewMut<'a> = DatasetBase<ViewMut<'a>>;
 
 impl Default for Dataset {
@@ -38,7 +39,7 @@ impl Default for Dataset {
 }
 
 impl Dataset {
-    /// An empty dataset.
+    /// Create an empty dataset.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -57,12 +58,13 @@ impl Dataset {
         merge_sizes(&mut sizes, var)
     }
 
-    /// Add a data variable. One named after its only dimension is that dimension's
-    /// coordinate, and is added as one (as in xarray).
+    /// Add a data variable.
+    /// A variable named after its only dimension is the coordinate of that dimension, and is added
+    /// as a coordinate, as in xarray.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] if the name is taken; [`CoreError::DimLengthMismatch`] if a
-    /// dimension's length disagrees with the dataset.
+    /// [`CoreError::NameConflict`] if the name is taken.
+    /// [`CoreError::DimLengthMismatch`] if the length of a dimension disagrees with the dataset.
     pub fn add_var(&mut self, name: impl Into<Name>, var: Variable) -> Result<()> {
         let name = name.into();
         self.check_new(&name, &var)?;
@@ -77,7 +79,7 @@ impl Dataset {
     /// Add a coordinate.
     ///
     /// # Errors
-    /// As for [`add_var`](Self::add_var).
+    /// The same errors as [`add_var`](Self::add_var).
     pub fn add_coord(&mut self, name: impl Into<Name>, coord: Variable) -> Result<()> {
         let name = name.into();
         self.check_new(&name, &coord)?;
@@ -85,33 +87,35 @@ impl Dataset {
         Ok(())
     }
 
-    /// Builder form of [`add_var`](Self::add_var).
+    /// Add a data variable, as [`add_var`](Self::add_var) does, in builder form.
     ///
     /// # Errors
-    /// As for [`add_var`](Self::add_var).
+    /// The same errors as [`add_var`](Self::add_var).
     pub fn with_var(mut self, name: impl Into<Name>, var: Variable) -> Result<Self> {
         self.add_var(name, var)?;
         Ok(self)
     }
 
-    /// Builder form of [`add_coord`](Self::add_coord).
+    /// Add a coordinate, as [`add_coord`](Self::add_coord) does, in builder form.
     ///
     /// # Errors
-    /// As for [`add_var`](Self::add_var).
+    /// The same errors as [`add_var`](Self::add_var).
     pub fn with_coord(mut self, name: impl Into<Name>, coord: Variable) -> Result<Self> {
         self.add_coord(name, coord)?;
         Ok(self)
     }
 
-    /// Add a data array: its data becomes a data variable (named `name`), its coordinates
-    /// are merged in. A coordinate must agree with an existing one of the same name, except
-    /// that a dimension coordinate (an index) takes precedence over a non-index one, which
-    /// is dropped, whichever comes first (xarray's merge rule: `ds = Dataset({"v": a, "w":
-    /// a.isel(z=0)})` keeps `z` as `v`'s index and drops `w`'s scalar `z`).
+    /// Add a data array: its data becomes the data variable `name`, and its coordinates are merged
+    /// in.
+    /// A coordinate must agree with an existing coordinate of the same name.
+    /// The exception is that a dimension coordinate, which is an index, takes precedence over a
+    /// non-index coordinate, which is dropped, whichever comes first.
+    /// This is the merge rule of xarray: `ds = Dataset({"v": a, "w": a.isel(z=0)})` keeps `z` as
+    /// the index of `v` and drops the scalar `z` of `w`.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] if a coordinate of the same name differs and neither or
-    /// both are indexes.
+    /// [`CoreError::NameConflict`] if a coordinate of the same name differs and neither or both are
+    /// indexes.
     pub fn add_array(&mut self, name: impl Into<Name>, array: DataArray) -> Result<()> {
         let name = name.into();
         let (_, var, coords) = array.into_parts();
@@ -142,8 +146,9 @@ impl Dataset {
         self
     }
 
-    /// An independent copy: every loaded value gets memory of its own, where a
-    /// [`clone`](Clone::clone) shares it until one of the two is written to.
+    /// Return an independent copy, in which every loaded value has memory of its own.
+    /// A [`clone`](Clone::clone), in contrast, shares the memory until one of the two is written
+    /// to.
     #[must_use]
     pub fn deep_copy(&self) -> Self {
         let mut out = self.clone();
@@ -153,14 +158,14 @@ impl Dataset {
         out
     }
 
-    /// The data variables and coordinates, mutably (for setters that keep them consistent).
+    /// Return the data variables and coordinates mutably, for setters that keep them consistent.
     pub(crate) fn parts_mut(
         &mut self,
     ) -> (&mut IndexMap<Name, Variable>, &mut IndexMap<Name, Variable>) {
         (&mut self.data_vars, &mut self.coords)
     }
 
-    /// Mutable access to the global attributes.
+    /// Return mutable access to the global attributes.
     pub fn attrs_mut(&mut self) -> &mut Attrs {
         &mut self.attrs
     }
@@ -168,7 +173,7 @@ impl Dataset {
     /// Remove a data variable or coordinate.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no variable or coordinate is named `name`.
     pub fn remove(&mut self, name: &str) -> Result<Variable> {
         self.data_vars
             .shift_remove(name)
@@ -176,7 +181,7 @@ impl Dataset {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Read every lazily loaded variable into memory (xarray's `load`).
+    /// Read every lazily loaded variable into memory, as xarray's `load` does.
     ///
     /// # Errors
     /// [`CoreError::Read`] if a source cannot be read.
@@ -187,7 +192,7 @@ impl Dataset {
         Ok(())
     }
 
-    /// [`load`](Self::load), by value.
+    /// Perform [`load`](Self::load) and returns the dataset by value.
     ///
     /// # Errors
     /// [`CoreError::Read`] if a source cannot be read.
@@ -196,10 +201,10 @@ impl Dataset {
         Ok(self)
     }
 
-    /// Turn a data variable into a coordinate (xarray's `set_coords`).
+    /// Turn a data variable into a coordinate, as xarray's `set_coords` does.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no data variable is named `name`.
     pub fn set_coord(&mut self, name: &str) -> Result<()> {
         let (k, v) = self
             .data_vars
@@ -211,11 +216,11 @@ impl Dataset {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// How variable (or coordinate) `name` is to be stored on disk (copied on write, so a
-    /// view can carry its own encoding without copying data).
+    /// Return mutable access to the on-disk encoding of the variable or coordinate `name`.
+    /// The encoding is copied on write, so a view can carry its own encoding without copying data.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] if there is no such variable.
+    /// [`CoreError::NoSuchVariable`] if no variable or coordinate is named `name`.
     pub fn encoding_of_mut(&mut self, name: &str) -> Result<&mut crate::Encoding> {
         if let Some(v) = self.data_vars.get_mut(name) {
             return Ok(v.encoding_mut());
@@ -226,12 +231,12 @@ impl<S: Repr> DatasetBase<S> {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Mutable access to the dataset-level encoding (copied on write).
+    /// Return mutable access to the dataset-level encoding, which is copied on write.
     pub fn encoding_mut(&mut self) -> &mut DatasetEncoding {
         Arc::make_mut(&mut self.encoding)
     }
 
-    /// Length of every dimension, in order of first appearance (coordinates first).
+    /// Return the length of every dimension, in order of first appearance, coordinates first.
     #[must_use]
     pub fn sizes(&self) -> IndexMap<Name, usize> {
         let mut sizes = IndexMap::new();
@@ -242,7 +247,7 @@ impl<S: Repr> DatasetBase<S> {
         sizes
     }
 
-    /// Dimension names.
+    /// Return the dimension names.
     #[must_use]
     pub fn dims(&self) -> Vec<Name> {
         self.sizes().into_keys().collect()
@@ -258,41 +263,41 @@ impl<S: Repr> DatasetBase<S> {
                 .any(|v| v.dims().iter().any(|d| d == dim))
     }
 
-    /// Data variables.
+    /// Return the data variables.
     #[must_use]
     pub fn data_vars(&self) -> &IndexMap<Name, VariableBase<S>> {
         &self.data_vars
     }
 
-    /// Coordinates.
+    /// Return the coordinates.
     #[must_use]
     pub fn coords(&self) -> &Coords<S> {
         &self.coords
     }
 
-    /// Dataset-level encoding (unlimited dimensions, file format hints).
+    /// Return the dataset-level encoding: unlimited dimensions and file format hints.
     #[must_use]
     pub fn encoding(&self) -> &DatasetEncoding {
         &self.encoding
     }
 
-    /// Global attributes.
+    /// Return the global attributes.
     #[must_use]
     pub fn attrs(&self) -> &Attrs {
         self.attrs.borrow()
     }
 
-    /// Whether a data variable or coordinate has this name.
+    /// Return whether a data variable or coordinate has this name.
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
         self.data_vars.contains_key(name) || self.coords.contains_key(name)
     }
 
-    /// A data variable or coordinate as a data array view, with the coordinates that apply
-    /// to it (those whose dimensions it has).
+    /// Return a data variable or coordinate as a data array view, with the coordinates that apply
+    /// to it, which are those whose dimensions it has.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no variable or coordinate is named `name`.
     pub fn get(&self, name: &str) -> Result<DataArrayView<'_>> {
         let var = match self.data_vars.get_key_value(name) {
             Some((_, v)) => v.view(),
@@ -311,7 +316,7 @@ impl<S: Repr> DatasetBase<S> {
         Ok(DataArrayBase::from_parts(Some(name.into()), var, coords))
     }
 
-    /// A shared view.
+    /// Return a shared view.
     #[must_use]
     pub fn view(&self) -> DatasetView<'_> {
         DatasetBase {
@@ -330,7 +335,7 @@ impl<S: Repr> DatasetBase<S> {
         }
     }
 
-    /// Copy into an owned dataset.
+    /// Copy the dataset into an owned dataset.
     #[must_use]
     pub fn to_owned(&self) -> Dataset {
         DatasetBase {
@@ -365,7 +370,7 @@ impl<S: Repr> DatasetBase<S> {
     /// Select by coordinate label across all variables, returning a view.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::sel`].
+    /// The same errors as [`DataArrayBase::sel`].
     pub fn sel<I, K, X>(&self, indexers: I) -> Result<DatasetView<'_>>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -375,10 +380,10 @@ impl<S: Repr> DatasetBase<S> {
         self.view().sel_move(indexers)
     }
 
-    /// [`isel`](Self::isel), consuming `self`.
+    /// Perform [`isel`](Self::isel), consuming `self`.
     ///
     /// # Errors
-    /// As for [`isel`](Self::isel).
+    /// The same errors as [`isel`](Self::isel).
     pub fn isel_move<I, K, X>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -394,10 +399,10 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// Positional selection in the order of [`dims`](Self::dims), consuming `self`.
+    /// Select by position in the order of [`dims`](Self::dims), consuming `self`.
     ///
     /// # Errors
-    /// As for [`VariableBase::isel_pos`].
+    /// The same errors as [`VariableBase::isel_pos`].
     pub fn isel_pos_move<I>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator,
@@ -407,10 +412,10 @@ impl<S: Repr> DatasetBase<S> {
         self.isel_move(named)
     }
 
-    /// [`sel`](Self::sel), consuming `self`.
+    /// Perform [`sel`](Self::sel), consuming `self`.
     ///
     /// # Errors
-    /// As for [`sel`](Self::sel).
+    /// The same errors as [`sel`](Self::sel).
     pub fn sel_move<I, K, X>(self, indexers: I) -> Result<Self>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -423,8 +428,9 @@ impl<S: Repr> DatasetBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Copy the elements at `indices` along `dim` in every variable that has it (fancy
-    /// indexing). Returns an owned dataset.
+    /// Copy the elements at `indices` along `dim` in every variable that has the dimension, as
+    /// fancy indexing does.
+    /// Returns an owned dataset.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] or [`IndexError::OutOfBounds`](crate::IndexError::OutOfBounds).
@@ -464,10 +470,10 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// Select a list of labels along `dim` in every variable (fancy label indexing).
+    /// Select a list of labels along `dim` in every variable, as fancy label indexing does.
     ///
     /// # Errors
-    /// As for [`sel`](Self::sel).
+    /// The same errors as [`sel`](Self::sel).
     pub fn sel_take<L: IntoLabelIndexer>(
         &self,
         dim: &str,
@@ -483,7 +489,8 @@ impl<S: Repr> DatasetBase<S> {
 }
 
 impl<S: ReprMut> DatasetBase<S> {
-    /// A mutable view: data variables writable, coordinates and attributes shared.
+    /// Return a mutable view, in which the data variables are writable and the coordinates and
+    /// attributes are shared.
     #[must_use]
     pub fn view_mut(&mut self) -> DatasetViewMut<'_> {
         DatasetBase {
@@ -502,10 +509,11 @@ impl<S: ReprMut> DatasetBase<S> {
         }
     }
 
-    /// One data variable, mutably viewed.
+    /// Return a mutable view of one data variable.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] (coordinates cannot be modified this way).
+    /// [`CoreError::NoSuchVariable`] if no data variable is named `name`; coordinates cannot be
+    /// modified in this way.
     pub fn data_var_mut(&mut self, name: &str) -> Result<VariableViewMut<'_>> {
         self.data_vars
             .get_mut(name)
@@ -513,10 +521,11 @@ impl<S: ReprMut> DatasetBase<S> {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// A data variable as a mutable data array view (data writable, coordinates shared).
+    /// Return a data variable as a mutable data array view, in which the data is writable and the
+    /// coordinates are shared.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no data variable is named `name`.
     pub fn get_mut(&mut self, name: &str) -> Result<DataArrayViewMut<'_>> {
         let var = self
             .data_vars
@@ -532,10 +541,10 @@ impl<S: ReprMut> DatasetBase<S> {
         Ok(DataArrayBase::from_parts(Some(name.into()), var, coords))
     }
 
-    /// [`isel`](DatasetBase::isel) returning a mutable view.
+    /// Perform [`isel`](DatasetBase::isel), returning a mutable view.
     ///
     /// # Errors
-    /// As for [`isel`](DatasetBase::isel).
+    /// The same errors as [`isel`](DatasetBase::isel).
     pub fn isel_mut<I, K, X>(&mut self, indexers: I) -> Result<DatasetViewMut<'_>>
     where
         I: IntoIterator<Item = (K, X)>,
@@ -545,10 +554,10 @@ impl<S: ReprMut> DatasetBase<S> {
         self.view_mut().isel_move(indexers)
     }
 
-    /// [`sel`](DatasetBase::sel) returning a mutable view.
+    /// Perform [`sel`](DatasetBase::sel), returning a mutable view.
     ///
     /// # Errors
-    /// As for [`sel`](DatasetBase::sel).
+    /// The same errors as [`sel`](DatasetBase::sel).
     pub fn sel_mut<I, K, X>(&mut self, indexers: I) -> Result<DatasetViewMut<'_>>
     where
         I: IntoIterator<Item = (K, X)>,

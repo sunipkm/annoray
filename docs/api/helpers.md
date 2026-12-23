@@ -5,14 +5,13 @@ kernelspec:
   display_name: Python 3
 ---
 
-# GroupBy, windows and weights
+# GroupBy, Windows and Weights
 
-Objects returned by {meth}`DataArray.groupby` / {meth}`DataArray.resample`,
-{meth}`DataArray.rolling`, {meth}`DataArray.rolling_exp`, {meth}`DataArray.coarsen` and
-{meth}`DataArray.weighted` (and their `Dataset` counterparts). Each reduction returns a new
-object with the grouped or windowed dimension reduced.
+This page is intended for Python users who group, window or weight their data.
+It documents the objects returned by {meth}`DataArray.groupby`, {meth}`DataArray.resample`, {meth}`DataArray.rolling`, {meth}`DataArray.rolling_exp`, {meth}`DataArray.coarsen` and {meth}`DataArray.weighted`, and by their `Dataset` counterparts.
+Each reduction returns a new object in which the grouped or windowed dimension is reduced.
 
-Each section has a short example; the examples share this setup:
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import numpy as np

@@ -1,4 +1,4 @@
-"""annoray: annotated arrays: labelled, units-aware N-dimensional arrays, in Rust.
+"""Annotated arrays: labelled, units-aware N-dimensional arrays, implemented in Rust.
 
     import annoray as ar
 
@@ -7,10 +7,12 @@
     t.to("degF")                                   # units are tracked and checked
     ds.to_netcdf("out.nc")                         # pure-Rust netCDF/HDF5 writers
 
-annoray does not need xarray. With xarray installed (``pip install annoray[xarray]``), the
-two interoperate: ``xr.open_dataset(path, engine="annoray")`` reads with annoray's readers,
-``ds.to_xarray()`` / ``ar.from_xarray(obj)`` convert (units become ``"units"`` attributes),
-and ``ar.to_netcdf(xr_dataset, path)`` writes an xarray dataset with annoray's writers.
+The annoray package does not require xarray.
+With xarray installed (``pip install annoray[xarray]``), the two packages interoperate.
+``xr.open_dataset(path, engine="annoray")`` reads with the readers of annoray.
+``ds.to_xarray()`` and ``ar.from_xarray(obj)`` convert between the two, and units become
+``"units"`` attributes.
+``ar.to_netcdf(xr_dataset, path)`` writes an xarray dataset with the writers of annoray.
 """
 
 from __future__ import annotations
@@ -156,32 +158,39 @@ __all__ = [
 
 
 def zeros_like(other: Any, dtype: Any = None) -> Any:
-    """A DataArray or Dataset shaped like ``other``, filled with 0 (in ``other``'s unit)."""
+    """Return a DataArray or Dataset shaped like ``other`` and filled with 0.
+
+    The values are in the unit of ``other``."""
     return full_like(other, 0, dtype=dtype)
 
 
 def ones_like(other: Any, dtype: Any = None) -> Any:
-    """A DataArray or Dataset shaped like ``other``, filled with 1 (in ``other``'s unit)."""
+    """Return a DataArray or Dataset shaped like ``other`` and filled with 1.
+
+    The values are in the unit of ``other``."""
     return full_like(other, 1, dtype=dtype)
 
 
 def open_zarr(store, group=None, **kwargs):
-    """Open a Zarr store (v2 or v3 directory) lazily and CF-decode it; `open_dataset`
-    recognises stores too."""
+    """Open a Zarr v2 or v3 directory store lazily and CF-decode it.
+
+    The function `open_dataset` also recognises Zarr stores."""
     return open_dataset(store, group=group, **kwargs)
 
 
 def to_zarr(obj, store, **kwargs) -> None:
-    """Write an annoray ``Dataset`` (or ``DataArray``, as a one-variable dataset) as a Zarr
-    store; see ``Dataset.to_zarr``."""
+    """Write an annoray ``Dataset`` as a Zarr store, as ``Dataset.to_zarr`` does.
+
+    A ``DataArray`` is written as a dataset of one variable."""
     if isinstance(obj, DataArray):
         obj = obj.to_dataset()
     obj.to_zarr(store, **kwargs)
 
 
 def to_netcdf(obj, path, **kwargs) -> None:
-    """Write an annoray ``Dataset`` or ``DataTree`` (or, with xarray installed, an
-    ``xarray.Dataset``) with annoray's pure-Rust writers."""
+    """Write an annoray ``Dataset`` or ``DataTree`` with the pure-Rust writers of annoray.
+
+    With xarray installed, the object may also be an ``xarray.Dataset``."""
     if isinstance(obj, (Dataset, DataTree)):
         obj.to_netcdf(path, **kwargs)
         return

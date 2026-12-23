@@ -1,5 +1,6 @@
-//! A bzip2 decoder (HDF5 filter 307, numcodecs' `bz2`): Huffman-coded MTF/RLE2 symbols,
-//! inverse Burrows–Wheeler transform, then RLE1, with every block's CRC checked.
+//! A bzip2 decoder (HDF5 filter 307, numcodecs `bz2`).
+//! The decoder reads Huffman-coded MTF and RLE2 symbols, applies the inverse Burrows–Wheeler
+//! transform and then RLE1, and checks the CRC of every block.
 
 use crate::Error;
 use crate::bits::{BitReader, corrupt};
@@ -14,7 +15,7 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// The CRC bzip2 uses: CRC-32 with polynomial 0x04C11DB7, most significant bit first.
+/// The CRC that bzip2 uses: CRC-32 with the polynomial 0x04C11DB7, most significant bit first.
 fn crc_update(mut crc: u32, byte: u8) -> u32 {
     crc ^= u32::from(byte) << 24;
     for _ in 0..8 {
@@ -27,7 +28,7 @@ fn crc_update(mut crc: u32, byte: u8) -> u32 {
     crc
 }
 
-/// Canonical Huffman decoding tables for one group (bzip2's limit/base/perm scheme).
+/// The canonical Huffman decoding tables of one group, in the limit, base and perm scheme of bzip2.
 struct Table {
     min_len: usize,
     limit: [i64; MAX_CODE_LEN + 2],
@@ -99,7 +100,7 @@ impl Table {
     }
 }
 
-/// Decode one block's bytes (after RLE1 decoding), appending them to `out`.
+/// Decode the bytes of one block, before RLE1 decoding, and appends them to `out`.
 fn block(
     r: &mut BitReader<'_>,
     max_block: usize,

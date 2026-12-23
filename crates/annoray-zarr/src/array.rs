@@ -8,10 +8,10 @@ use crate::data::{ArrayData, DType, Endian, Fill};
 use crate::store::{Store, join};
 use crate::{Error, ZarrFormat, bad};
 
-/// How chunk indices become keys.
+/// The encoding of chunk indices as keys.
 #[derive(Debug, Clone, PartialEq)]
 struct KeyEncoding {
-    /// v3's default encoding (`c/0/1`) rather than v2's (`0.1`).
+    /// Whether the encoding is the v3 default (`c/0/1`) rather than the v2 encoding (`0.1`).
     prefixed: bool,
     separator: char,
 }
@@ -42,8 +42,9 @@ fn usizes(v: Option<&Value>, what: &str) -> Result<Vec<usize>, Error> {
         .ok_or_else(|| bad(format!("{what} is not a list of sizes")))
 }
 
-/// Parsed metadata. Python's bare `NaN`/`Infinity` tokens (zarr-python writes them in
-/// attributes) are read as markers ([`crate::special_float`]).
+/// Parse metadata.
+/// The bare `NaN` and `Infinity` tokens of Python, which zarr-python writes in attributes, are read
+/// as markers ([`crate::special_float`]).
 pub(crate) fn json_of(bytes: &[u8], key: &str) -> Result<Value, Error> {
     serde_json::from_slice(&crate::json::quote_bare_tokens(bytes))
         .map_err(|e| bad(format!("{key}: {e}")))
@@ -53,8 +54,8 @@ impl Array {
     /// Open the array at `path` (v2 `.zarray` or v3 `zarr.json`).
     ///
     /// # Errors
-    /// [`Error::NotFound`] if there is no array; [`Error::Invalid`] for malformed metadata;
-    /// [`Error::Unsupported`] for data types, codecs or chunk grids this crate does not read.
+    /// [`Error::NotFound`] if there is no array, [`Error::Invalid`] for malformed metadata, and
+    /// [`Error::Unsupported`] for data types, codecs or chunk grids that this crate does not read.
     pub fn open(store: &Store, path: &str) -> Result<Self, Error> {
         if let Some(b) = store.get(&join(path, "zarr.json"))? {
             let meta = json_of(&b, "zarr.json")?;
@@ -232,25 +233,25 @@ impl Array {
         Ok(())
     }
 
-    /// The array's path in the store.
+    /// The path of the array in the store.
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// The format.
+    /// The format of the array.
     #[must_use]
     pub fn format(&self) -> ZarrFormat {
         self.format
     }
 
-    /// The shape.
+    /// The shape of the array.
     #[must_use]
     pub fn shape(&self) -> &[usize] {
         &self.shape
     }
 
-    /// The chunk (or shard) shape.
+    /// The chunk shape, or the shard shape for a sharded array.
     #[must_use]
     pub fn chunks(&self) -> &[usize] {
         &self.chunks
@@ -262,26 +263,27 @@ impl Array {
         self.dtype
     }
 
-    /// The fill value (`None`: unset in v2).
+    /// The fill value, or `None` when it is unset in v2.
     #[must_use]
     pub fn fill_value(&self) -> Option<&Fill> {
         self.fill.as_ref()
     }
 
-    /// Dimension names: v3 `dimension_names`, or the v2 `_ARRAY_DIMENSIONS` attribute (xarray's
-    /// convention; it is not listed among [`attrs`](Self::attrs)).
+    /// The dimension names: v3 `dimension_names`, or the v2 `_ARRAY_DIMENSIONS` attribute of the
+    /// xarray convention.
+    /// The `_ARRAY_DIMENSIONS` attribute is not listed among the [`attrs`](Self::attrs).
     #[must_use]
     pub fn dimension_names(&self) -> Option<&[String]> {
         self.dims.as_deref()
     }
 
-    /// User attributes.
+    /// The user attributes of the array.
     #[must_use]
     pub fn attrs(&self) -> &Map<String, Value> {
         &self.attrs
     }
 
-    /// The codec pipeline.
+    /// The codec pipeline of the array.
     #[must_use]
     pub fn codecs(&self) -> &[Codec] {
         &self.codecs
@@ -310,7 +312,7 @@ impl Array {
         join(&self.path, &tail)
     }
 
-    /// The chunk grid's size along each axis.
+    /// The number of chunks of the chunk grid along each axis.
     #[must_use]
     pub fn grid(&self) -> Vec<usize> {
         self.shape
@@ -320,10 +322,10 @@ impl Array {
             .collect()
     }
 
-    /// The decoded chunk at `idx` (full chunk shape), or `None` if it is not stored.
+    /// The decoded chunk at `idx`, in the full chunk shape, or `None` if the chunk is not stored.
     ///
     /// # Errors
-    /// [`Error::Io`], codec errors.
+    /// [`Error::Io`] if the store cannot be read, and the errors of the codecs.
     pub fn read_chunk(&self, idx: &[usize]) -> Result<Option<ArrayData>, Error> {
         let Some(bytes) = self.store.get(&self.chunk_key(idx))? else {
             return Ok(None);
@@ -337,7 +339,7 @@ impl Array {
             })
     }
 
-    /// Every value.
+    /// Read every value of the array.
     ///
     /// # Errors
     /// As for [`read_region`](Self::read_region).
@@ -345,11 +347,12 @@ impl Array {
         self.read_region(&vec![0; self.shape.len()], &self.shape.clone())
     }
 
-    /// The values in `start .. start + count`: only intersecting chunks are read; missing
-    /// chunks give the fill value.
+    /// Read the values in `start .. start + count`.
+    /// Only the intersecting chunks are read, and missing chunks give the fill value.
     ///
     /// # Errors
-    /// [`Error::Invalid`] for a region outside the array; [`Error::Io`]; codec errors.
+    /// [`Error::Invalid`] for a region outside the array, [`Error::Io`] if the store cannot be
+    /// read, and the errors of the codecs.
     pub fn read_region(&self, start: &[usize], count: &[usize]) -> Result<ArrayData, Error> {
         let ndim = self.shape.len();
         if start.len() != ndim || count.len() != ndim {
@@ -440,13 +443,16 @@ impl Array {
         Ok(out)
     }
 
-    /// Write the chunk at grid position `idx` from `data`, the values of that chunk's part of
-    /// the array (smaller than the chunk at the array's far edges; padded with the fill
-    /// value). A chunk equal to the fill value everywhere is removed instead (zarr-python's
-    /// default).
+    /// Write the chunk at grid position `idx` from `data`, the values of the part of the array
+    /// that the chunk covers.
+    /// At the far edges of the array, that part is smaller than the chunk, and the chunk is padded
+    /// with the fill value.
+    /// A chunk that equals the fill value everywhere is removed instead, as zarr-python does by
+    /// default.
     ///
     /// # Errors
-    /// [`Error::Invalid`] for a wrong shape or type; [`Error::Io`]; codec errors.
+    /// [`Error::Invalid`] for a wrong shape or type, [`Error::Io`] if the store cannot be written,
+    /// and the errors of the codecs.
     pub fn write_chunk(&self, idx: &[usize], data: &ArrayData) -> Result<(), Error> {
         let ndim = self.shape.len();
         if idx.len() != ndim {
@@ -484,7 +490,7 @@ impl Array {
         self.store.set(&key, &bytes)
     }
 
-    /// Write every chunk from the whole array's values.
+    /// Write every chunk from the values of the whole array.
     ///
     /// # Errors
     /// As for [`write_chunk`](Self::write_chunk).
@@ -513,7 +519,7 @@ impl Array {
         Ok(())
     }
 
-    /// The part of the array the chunk at `idx` covers: `(start, count)`.
+    /// The part of the array that the chunk at `idx` covers, as `(start, count)`.
     #[must_use]
     pub fn chunk_region(&self, idx: &[usize]) -> (Vec<usize>, Vec<usize>) {
         idx.iter()
@@ -526,10 +532,10 @@ impl Array {
             .unzip()
     }
 
-    /// Replace the user attributes (and rewrite the metadata).
+    /// Replace the user attributes and rewrites the metadata.
     ///
     /// # Errors
-    /// [`Error::Io`].
+    /// [`Error::Io`] if the metadata cannot be written.
     pub fn set_attrs(&mut self, attrs: Map<String, Value>) -> Result<(), Error> {
         self.attrs = attrs;
         self.write_meta()
@@ -591,14 +597,14 @@ impl Array {
     }
 }
 
-/// Metadata as text, markers written as bare tokens (as zarr-python writes non-finite
-/// attributes).
+/// The metadata as text, with markers written as bare tokens, as zarr-python writes non-finite
+/// attributes.
 pub(crate) fn pretty(v: &Value) -> Result<Vec<u8>, Error> {
     let text = serde_json::to_string_pretty(v).map_err(|e| bad(e.to_string()))?;
     Ok(crate::json::unquote_markers(text).into_bytes())
 }
 
-/// Advance a C-order counter over `lo..=hi`; false once it wraps.
+/// Advance a C-order counter over `lo..=hi`, and returns false once it wraps.
 fn next(idx: &mut [usize], lo: &[usize], hi: &[usize]) -> bool {
     for d in (0..idx.len()).rev() {
         let (Some(i), Some(l), Some(h)) = (idx.get_mut(d), lo.get(d), hi.get(d)) else {
@@ -613,7 +619,7 @@ fn next(idx: &mut [usize], lo: &[usize], hi: &[usize]) -> bool {
     false
 }
 
-/// `dst[dst_start .. + len] = src[src_start .. + len]`.
+/// Copy `src[src_start .. + len]` into `dst[dst_start .. + len]`.
 pub(crate) fn copy(
     dst: &mut ArrayData,
     dst_start: &[usize],
@@ -657,13 +663,13 @@ pub(crate) fn copy(
     )
 }
 
-/// `dst[start .. + src.shape] = src`.
+/// Assign `src` to `dst[start .. + src.shape]`.
 pub(crate) fn assign(dst: &mut ArrayData, start: &[usize], src: &ArrayData) -> Result<(), Error> {
     let len = src.shape().to_vec();
     copy(dst, start, src, &vec![0; len.len()], &len)
 }
 
-/// `data[start .. + shape]`, owned.
+/// Return `data[start .. + shape]` as an owned array.
 pub(crate) fn extract(
     data: &ArrayData,
     start: &[usize],
@@ -683,7 +689,7 @@ pub(crate) fn extract(
         .to_owned()))
 }
 
-/// Whether every value equals `fill` (NaN matching NaN).
+/// Whether every value equals `fill`, with NaN matching NaN.
 pub(crate) fn all_fill(data: &ArrayData, fill: &Fill) -> bool {
     match (data, fill) {
         (ArrayData::Bool(a), Fill::Bool(f)) => a.iter().all(|v| v == f),
@@ -712,12 +718,13 @@ pub(crate) fn all_fill(data: &ArrayData, fill: &Fill) -> bool {
     }
 }
 
-/// Equal, with NaN equal to NaN.
+/// Whether two parts are equal, with NaN equal to NaN.
 fn same_part(v: f64, f: f64) -> bool {
     (v.is_nan() && f.is_nan()) || v == f
 }
 
-/// `data` as stored (text for the text types; others must match exactly).
+/// The values `data` in the stored type: text for the text types, while other types must match
+/// exactly.
 fn convert(data: &ArrayData, dtype: DType) -> Result<ArrayData, Error> {
     let text = matches!(
         dtype,
@@ -736,29 +743,30 @@ fn convert(data: &ArrayData, dtype: DType) -> Result<ArrayData, Error> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Compressor {
-    /// Stored as is.
+    /// Stored uncompressed.
     None,
-    /// gzip at a level, 0–9.
+    /// The gzip codec at a level from 0 to 9.
     Gzip(u8),
-    /// zlib at a level (v2 `zlib`; v3 `numcodecs.zlib`).
+    /// The zlib codec at a level (v2 `zlib`, v3 `numcodecs.zlib`).
     Zlib(u8),
-    /// Zstandard (the level is recorded; written at the fastest level).
+    /// Zstandard; the level is recorded, and the data is written at the fastest level.
     Zstd(i32),
-    /// numcodecs' LZ4 (v2 `lz4`; v3 `numcodecs.lz4`).
+    /// The LZ4 codec of numcodecs (v2 `lz4`, v3 `numcodecs.lz4`).
     Lz4,
-    /// Blosc.
+    /// The Blosc codec.
     Blosc {
-        /// Inner compressor.
+        /// The inner compressor.
         cname: annoray_codecs::BloscCodec,
-        /// Level, 0–9.
+        /// The compression level, from 0 to 9.
         clevel: u8,
-        /// Shuffle.
+        /// The shuffle that Blosc applies before compression.
         shuffle: annoray_codecs::BloscShuffle,
     },
 }
 
 impl Default for Compressor {
-    /// Zstandard (zarr-python 3's default) when compiled in, otherwise gzip.
+    /// Zstandard, the default of zarr-python 3, when the `zstd` feature is enabled, and gzip
+    /// otherwise.
     fn default() -> Self {
         if annoray_codecs::zstd::available() {
             Self::Zstd(0)
@@ -768,7 +776,7 @@ impl Default for Compressor {
     }
 }
 
-/// Settings of a new array; [`create`](Self::create) writes its metadata.
+/// The settings of a new array; [`create`](Self::create) writes its metadata.
 #[derive(Debug, Clone)]
 pub struct ArrayBuilder {
     dtype: DType,
@@ -782,8 +790,8 @@ pub struct ArrayBuilder {
 }
 
 impl ArrayBuilder {
-    /// An array of `dtype` and `shape`, chunked as `chunks` (clipped to the shape; zero-length
-    /// axes get chunks of 1).
+    /// Create the settings of an array of `dtype` and `shape`, chunked as `chunks`.
+    /// The chunks are clipped to the shape, and zero-length axes have chunks of 1.
     #[must_use]
     pub fn new(dtype: DType, shape: &[usize], chunks: &[usize]) -> Self {
         let chunks = shape
@@ -803,47 +811,49 @@ impl ArrayBuilder {
         }
     }
 
-    /// The fill value.
+    /// Set the fill value.
     #[must_use]
     pub fn fill_value(mut self, fill: Fill) -> Self {
         self.fill = Some(fill);
         self
     }
 
-    /// The compression.
+    /// Set the compression.
     #[must_use]
     pub fn compressor(mut self, c: Compressor) -> Self {
         self.compressor = c;
         self
     }
 
-    /// v3 only: store each chunk as a shard of inner chunks of this shape (each chunk side a
-    /// multiple of the inner one).
+    /// Store each chunk as a shard of inner chunks of this shape, in v3 only.
+    /// Each side of a chunk must be a multiple of the inner one.
     #[must_use]
     pub fn shards(mut self, inner: &[usize]) -> Self {
         self.shard_inner = Some(inner.to_vec());
         self
     }
 
-    /// Dimension names.
+    /// Set the dimension names.
     #[must_use]
     pub fn dimension_names(mut self, names: Vec<String>) -> Self {
         self.dims = Some(names);
         self
     }
 
-    /// User attributes.
+    /// Set the user attributes.
     #[must_use]
     pub fn attrs(mut self, attrs: Map<String, Value>) -> Self {
         self.attrs = attrs;
         self
     }
 
-    /// Write the metadata of the array at `path` (replacing what is there) and return it.
+    /// Write the metadata of the array at `path`, replacing any existing metadata, and returns the
+    /// array.
     ///
     /// # Errors
-    /// [`Error::Invalid`] for inconsistent settings; [`Error::Unsupported`] for sharding in v2
-    /// or codecs this crate does not write; [`Error::Io`].
+    /// [`Error::Invalid`] for inconsistent settings, [`Error::Unsupported`] for sharding in v2 or
+    /// for codecs that this crate does not write, and [`Error::Io`] if the metadata cannot be
+    /// written.
     pub fn create(self, store: &Store, path: &str, format: ZarrFormat) -> Result<Array, Error> {
         if self.chunks.len() != self.shape.len() {
             return Err(bad("chunk rank differs from the shape's"));

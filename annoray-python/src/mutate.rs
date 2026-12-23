@@ -1,15 +1,17 @@
-//! Assignment on DataArray and Dataset objects (`ds["v"] = …`, `ds.coords["x"] = …`,
-//! `da.name = …`, writes to `.attrs`), and the bookkeeping that keeps it memory-safe and
-//! xarray-like.
+//! Implements assignment on `DataArray` and `Dataset` objects, and the bookkeeping behind it.
+//! Assignment covers `ds["v"] = …`, `ds.coords["x"] = …`, `da.name = …` and writes to `.attrs`.
+//! The bookkeeping keeps assignment memory-safe and consistent with xarray.
 //!
-//! - Sharing: data variables, coordinates and child arrays hold reference-counted buffers, and
-//!   a numpy view (`.values`, `to_xarray()`) holds its own reference, so a view outlives any
-//!   replacement of the variable it came from. Data buffers are never written in place: values
-//!   are immutable from Python.
-//! - Parents: a data array taken from a dataset (`ds["t"]`, `ds.t`, `ds.data_vars`, …) or a
-//!   coordinate taken from a data array shares its buffer, and remembers where it came from.
-//!   Writes to its attributes also reach the source variable, as xarray's shared variables do,
-//!   as long as the source has not replaced that variable since (a generation count per name).
+//! - Sharing: data variables, coordinates and child arrays hold reference-counted buffers.
+//!   A NumPy view (`.values`, `to_xarray()`) holds its own reference.
+//!   A view therefore outlives any replacement of the variable it came from.
+//!   Data buffers are never written in place, because values are immutable from Python.
+//! - Parents: a data array taken from a dataset (`ds["t"]`, `ds.t`, `ds.data_vars`, …) shares
+//!   the buffer of its variable and remembers where it came from.
+//!   So does a coordinate taken from a data array.
+//!   Writes to its attributes also reach the source variable, as xarray's shared variables do.
+//!   They do so as long as the source has not replaced that variable since.
+//!   A generation count per name records the replacements.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -24,12 +26,13 @@ use crate::native::{
     PyDataArray, PyDataset, new_child_da, new_da, spec_from_py, spec_with, units_attr,
 };
 
-/// How many times each variable of an object has been replaced; see the module notes.
+/// Counts how many times each variable of an object has been replaced; see the module notes.
 #[derive(Default)]
 pub(crate) struct Generations(Mutex<HashMap<Name, u64>>);
 
 impl Generations {
-    /// The generation of variable `name` (bumped whenever it is replaced or removed).
+    /// Return the generation of variable `name`.
+    /// The generation increases whenever the variable is replaced or removed.
     pub(crate) fn generation(&self, name: &str) -> u64 {
         self.0
             .lock()
@@ -38,7 +41,8 @@ impl Generations {
             .unwrap_or(0)
     }
 
-    /// Mark variables as replaced: copies taken earlier no longer write through.
+    /// Mark variables as replaced.
+    /// Copies taken earlier no longer write through.
     pub(crate) fn bump<'a>(&self, names: impl IntoIterator<Item = &'a str>) {
         if let Ok(mut g) = self.0.lock() {
             for n in names {
@@ -49,8 +53,8 @@ impl Generations {
     }
 }
 
-/// Where a data array was taken from: variable `name` of `owner` (a Dataset, or a DataArray
-/// for its coordinates), at `generation`.
+/// Records where a data array was taken from: variable `name` of `owner`, at `generation`.
+/// `owner` is a `Dataset`, or a `DataArray` for its coordinates.
 pub(crate) struct Source {
     pub(crate) owner: Py<PyAny>,
     pub(crate) name: Name,
@@ -58,7 +62,7 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    /// A link to variable `name` of `owner` as it is now.
+    /// Create a link to variable `name` of `owner` in its present state.
     pub(crate) fn of(owner: &Bound<'_, PyAny>, name: &str) -> Option<Self> {
         let generation = if let Ok(ds) = owner.cast::<PyDataset>() {
             ds.borrow().generations.generation(name)
@@ -74,8 +78,8 @@ impl Source {
         })
     }
 
-    /// Give the source variable `attrs` and `unit`, if it is still the one this array came
-    /// from.
+    /// Give the source variable `attrs` and `unit`.
+    /// It does so only if the source variable is still the one this array came from.
     pub(crate) fn write_attrs(
         &self,
         py: Python<'_>,
@@ -107,7 +111,8 @@ impl Source {
 }
 
 impl Source {
-    /// Give the source variable `enc`, if it is still the one this copy came from.
+    /// Give the source variable `enc`.
+    /// It does so only if the source variable is still the one this copy came from.
     pub(crate) fn write_encoding(&self, py: Python<'_>, enc: &annoray::Encoding) -> PyResult<()> {
         let owner = self.owner.bind(py);
         if let Ok(ds) = owner.cast::<PyDataset>() {
@@ -129,7 +134,8 @@ impl Source {
     }
 }
 
-/// `enc` with the keys of `changed` (xarray's names) set and the `removed` ones reset.
+/// Return `enc` with the keys of `changed` set and the `removed` keys reset.
+/// The keys are the names that xarray uses.
 fn edited_encoding(
     enc: &annoray::Encoding,
     changed: &Bound<'_, PyAny>,
@@ -145,10 +151,10 @@ fn edited_encoding(
 
 #[pymethods]
 impl PyDataArray {
-    /// How the data is (or will be) stored on disk, in xarray's encoding names
-    /// (`dtype`, `_FillValue`, `scale_factor`, `units`/`calendar` of times, `zlib`,
-    /// `complevel`, `chunksizes`, `compression`, …); changes apply to this array (and to
-    /// the dataset variable it came from).
+    /// How the data is or will be stored on disk, with the encoding names of xarray.
+    /// The names include `dtype`, `_FillValue`, `scale_factor`, `zlib` and `complevel`.
+    /// They also include `chunksizes`, `compression`, and the `units` and `calendar` of times.
+    /// Changes apply to this array, and to the dataset variable it came from.
     #[getter]
     fn encoding<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let d = crate::raw::encoding_to_py(slf.py(), slf.borrow().inner.variable().encoding())?;
@@ -187,7 +193,8 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Dataset-level storage settings (`unlimited_dims`); changes apply to this dataset.
+    /// The storage settings of the dataset (`unlimited_dims`).
+    /// Changes apply to this dataset.
     #[getter]
     fn encoding<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let d = Self::plain_encoding(&slf.borrow(), slf.py())?;
@@ -238,7 +245,7 @@ impl PyDataset {
     }
 }
 
-/// `cls(owner, data)` from `annoray._mapping`: a dict that writes changes back to `owner`.
+/// Build `cls(owner, data)` from `annoray._mapping`, a dict that writes changes back to `owner`.
 pub(crate) fn live_dict<'py>(
     owner: &Bound<'py, PyAny>,
     cls: &str,
@@ -251,9 +258,10 @@ pub(crate) fn live_dict<'py>(
         .call1((owner, data))
 }
 
-/// `attrs` with the keys of `changed` set (converted from Python) and the `removed` keys
-/// dropped; the other attributes are kept as they are, never converted, so their exact
-/// types (a file's `int16`, `float32`, string lists) survive any edit.
+/// Return `attrs` with the keys of `changed` set and the `removed` keys dropped.
+/// The values of `changed` are converted from Python.
+/// The other attributes are kept as they are, without conversion.
+/// Their exact types, such as `int16` and `float32` from a file, survive any edit.
 fn edited(attrs: &Attrs, changed: &Bound<'_, PyAny>, removed: Vec<String>) -> PyResult<Attrs> {
     let mut out = attrs.clone();
     for k in removed {
@@ -263,9 +271,11 @@ fn edited(attrs: &Attrs, changed: &Bound<'_, PyAny>, removed: Vec<String>) -> Py
     Ok(out)
 }
 
-/// A data array's `attrs` and `unit` after an edit of its attributes, where `"units"` stands
-/// for the unit: a string that parses becomes the unit (the values are unchanged); any other
-/// value stays an attribute, and the array then has no unit. Removing `"units"` clears both.
+/// Return the `attrs` and `unit` of a data array after an edit of its attributes.
+/// The key `"units"` stands for the unit.
+/// A string that parses becomes the unit, and the values are unchanged.
+/// Any other value stays an attribute, and the array then has no unit.
+/// Removing `"units"` clears both.
 pub(crate) fn edited_with_unit(
     attrs: &Attrs,
     unit: Option<&Unit>,
@@ -298,8 +308,8 @@ pub(crate) fn edited_with_unit(
 }
 
 impl PyDataArray {
-    /// Replace the attributes and unit, writing through to the source variable if there is
-    /// one.
+    /// Replace the attributes and unit.
+    /// The change is written through to the source variable if there is one.
     pub(crate) fn replace_attrs(
         slf: &Bound<'_, Self>,
         attrs: Attrs,
@@ -316,7 +326,7 @@ impl PyDataArray {
         Ok(())
     }
 
-    /// The attributes as `.attrs` shows them: with the unit as `"units"`.
+    /// Return the attributes as `.attrs` shows them, with the unit as `"units"`.
     pub(crate) fn attrs_with_units<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = attrs_to_py(py, self.inner.attrs())?;
         if let Some(u) = self.inner.unit() {
@@ -325,7 +335,7 @@ impl PyDataArray {
         Ok(d)
     }
 
-    /// The coordinates as data arrays linked to this one.
+    /// Return the coordinates as data arrays linked to this one.
     pub(crate) fn plain_coords<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyDict>> {
         let names: Vec<String> = slf
             .borrow()
@@ -373,7 +383,7 @@ impl PyDataArray {
         self.attrs_with_units(py)
     }
 
-    /// The attributes other than the unit, as they are stored.
+    /// Return the attributes other than the unit, as they are stored.
     fn _stored_attrs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         attrs_to_py(py, self.inner.attrs())
     }
@@ -392,8 +402,9 @@ impl PyDataArray {
         Ok(())
     }
 
-    /// `da["x"] = …` sets coordinate `x`. Values are immutable: other keys are refused (use
-    /// `put`/`put_sel`, which return an updated copy, or `where`).
+    /// Set coordinate `x` with `da["x"] = …`.
+    /// Values are immutable, so other keys are rejected.
+    /// `put` and `put_sel`, which return an updated copy, or `where` serve instead.
     fn __setitem__(
         slf: &Bound<'_, Self>,
         key: &Bound<'_, PyAny>,
@@ -409,14 +420,14 @@ impl PyDataArray {
         ))
     }
 
-    /// `del da["x"]` removes coordinate `x`.
+    /// Remove coordinate `x` with `del da["x"]`.
     fn __delitem__(&mut self, key: &str) -> PyResult<()> {
         self._del_coord(key)
     }
 }
 
 impl PyDataset {
-    /// Variables `names` as data arrays linked to this dataset.
+    /// Return the variables `names` as data arrays linked to this dataset.
     pub(crate) fn children<'py>(
         slf: &Bound<'py, Self>,
         names: Vec<String>,
@@ -429,7 +440,7 @@ impl PyDataset {
         Ok(d)
     }
 
-    /// The coordinates as data arrays linked to this dataset.
+    /// Return the coordinates as data arrays linked to this dataset.
     pub(crate) fn plain_coords<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyDict>> {
         let names: Vec<String> = slf
             .borrow()
@@ -441,8 +452,9 @@ impl PyDataset {
         Self::children(slf, names)
     }
 
-    /// `ds[key] = value`: a data array, `(dims, data[, attrs])`, or 1-D data along `key`; numpy
-    /// arrays kept as they are without `copy`.
+    /// Set `ds[key] = value`.
+    /// The value is a data array, `(dims, data[, attrs])`, or 1-D data along `key`.
+    /// NumPy arrays are kept as they are without `copy`.
     fn set_value(
         slf: &Bound<'_, Self>,
         key: &str,
@@ -465,23 +477,25 @@ impl PyDataset {
 
 #[pymethods]
 impl PyDataset {
-    /// `ds["v"] = value`: add or replace a data variable (a DataArray, whose coordinates merge
-    /// in; `(dims, data[, attrs])`; or 1-D data along a dimension of that name). Assigning
-    /// to a coordinate's name replaces the coordinate.
+    /// Add or replaces a data variable with `ds["v"] = value`.
+    /// The value is a `DataArray`, whose coordinates merge in, or `(dims, data[, attrs])`.
+    /// It may also be 1-D data along a dimension of that name.
+    /// Assigning to the name of a coordinate replaces the coordinate.
     fn __setitem__(slf: &Bound<'_, Self>, key: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::set_value(slf, key, value, true)
     }
 
-    /// `del ds["v"]` removes a data variable or coordinate.
+    /// Remove a data variable or coordinate with `del ds["v"]`.
     fn __delitem__(&mut self, key: &str) -> PyResult<()> {
         self.inner.remove(key).py_err()?;
         self.generations.bump([key]);
         Ok(())
     }
 
-    /// Add or replace variables in place from a mapping or another dataset (its data
-    /// variables, with their coordinates); returns this dataset. Values are copied unless
-    /// `copy=False`, as for the `Dataset` constructor.
+    /// Add or replaces variables in place from a mapping or another dataset.
+    /// It returns this dataset.
+    /// From a dataset, the data variables are taken with their coordinates.
+    /// Values are copied unless `copy=False`, as for the `Dataset` constructor.
     #[pyo3(signature = (other, *, copy=true))]
     fn update<'py>(
         slf: &Bound<'py, Self>,

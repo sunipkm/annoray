@@ -1,23 +1,23 @@
-//! The extension's allocator: the system allocator, with large blocks advised to use
-//! transparent huge pages on Linux (as numpy does for its arrays).
+//! Defines the allocator of the extension, which wraps the system allocator.
+//! On Linux it advises transparent huge pages for large blocks, as NumPy does for its arrays.
 //!
-//! Large results are fresh allocations, and touching them page by page dominated large
-//! elementwise operations: one fault per 4 KiB page. Advising huge pages (2 MiB) before the
-//! memory is first touched lets the kernel map it in far fewer faults where transparent huge
-//! pages are in `madvise` mode (the Ubuntu default). It is advice only: nothing changes
-//! where the kernel declines, and nothing changes on other systems.
+//! Large results are fresh allocations.
+//! Touching them page by page dominates large elementwise operations: one fault per 4 KiB page.
+//! Huge pages (2 MiB) advised before the memory is first touched take far fewer faults to map.
+//! The advice takes effect where transparent huge pages are in `madvise` mode, the Ubuntu default.
+//! Nothing changes where the kernel declines the advice, nor on other systems.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
-/// Blocks at least this large are advised.
+/// States the size from which blocks are advised.
 #[cfg(target_os = "linux")]
 const ADVISE_FROM: usize = 4 << 20;
 
-/// The huge page size on x86-64 and aarch64 Linux.
+/// States the huge page size on x86-64 and aarch64 Linux.
 #[cfg(target_os = "linux")]
 const HUGE_PAGE: usize = 2 << 20;
 
-/// The system allocator, advising huge pages for large blocks.
+/// Wraps the system allocator, advising huge pages for large blocks.
 pub(crate) struct Allocator;
 
 // SAFETY: every method forwards to `System` with the caller's arguments and returns its

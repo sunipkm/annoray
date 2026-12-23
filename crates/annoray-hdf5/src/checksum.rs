@@ -1,7 +1,7 @@
-//! Bob Jenkins' lookup3 `hashlittle`, which HDF5 uses for metadata checksums
+//! The lookup3 `hashlittle` function of Bob Jenkins, which HDF5 uses for metadata checksums
 //! (`H5_checksum_lookup3`).
 
-/// Up to four bytes as a little-endian word, zero-padded.
+/// Up to four bytes as a little-endian word, padded with zeros.
 fn word(k: &[u8]) -> u32 {
     let mut b = [0u8; 4];
     for (d, s) in b.iter_mut().zip(k) {
@@ -10,7 +10,7 @@ fn word(k: &[u8]) -> u32 {
     u32::from_le_bytes(b)
 }
 
-/// `hashlittle(key, initval)`.
+/// Compute `hashlittle(key, initval)`.
 #[must_use]
 pub fn lookup3(key: &[u8], initval: u32) -> u32 {
     let len = u32::try_from(key.len()).unwrap_or(u32::MAX);

@@ -1,25 +1,26 @@
-//! annoray: labelled, units-aware n-dimensional arrays for Rust, with netCDF, HDF5 and Zarr
-//! I/O.
+//! Labelled, units-aware n-dimensional arrays for Rust, with netCDF, HDF5 and Zarr I/O.
 //!
-//! Containers come in three storage representations, mirroring ndarray:
+//! Containers have three storage representations, which mirror those of ndarray:
 //!
-//! | owned | shared view | mutable view |
-//! |---|---|---|
-//! | [`Variable`] | [`VariableView`] | [`VariableViewMut`] |
+//! | Owned        | Shared view          | Mutable view            |
+//! | ------------ | -------------------- | ----------------------- |
+//! | [`Variable`] | [`VariableView`]     | [`VariableViewMut`]     |
 //!
-//! All are aliases of one generic type parameterised by a [`Repr`]. Selecting with
-//! [`isel`](VariableBase::isel) returns a view; the `_mut` variants return mutable views whose
-//! writes land in the owner.
+//! All are aliases of one generic type parameterised by a [`Repr`].
+//! Selecting with [`isel`](VariableBase::isel) returns a view.
+//! The `_mut` variants return mutable views, whose writes land in the owner.
 //!
-//! Owned data is never changed behind a shared reference: in-place writes go through the
-//! `_mut` views (checked by the borrow checker), and [`DataArrayBase::put`] returns a copy
-//! with values replaced, converted into the array's unit and element type.
+//! Owned data is never changed behind a shared reference.
+//! In-place writes go through the `_mut` views, which the borrow checker checks.
+//! [`DataArrayBase::put`] returns a copy with values replaced, converted into the unit and element
+//! type of the array.
 //!
-//! No function in this crate panics on bad input: all failures are returned as errors.
+//! No function in this crate panics on invalid input: every failure is returned as an error.
 //!
-//! Units come from [`units`] (the `annoray-units` crate) and the pure-Rust HDF5 reader and
-//! writer from [`hdf5`] (`annoray-hdf5`); both are usable on their own. Files are read and
-//! written through [`io`]; [`cf`] applies the CF conventions.
+//! Units come from [`units`] (the `annoray-units` crate), and the pure-Rust HDF5 reader and writer
+//! from [`hdf5`] (the `annoray-hdf5` crate).
+//! Both crates are usable on their own.
+//! Files are read and written through [`io`], and [`cf`] applies the CF conventions.
 //!
 //! ```
 //! use annoray::{Variable, isel, ndarray::{ArrayD, IxDyn}};
@@ -148,7 +149,8 @@ pub use ndarray;
 /// `Complex<f64>`.
 pub use num_complex;
 
-/// Runtime support for the `annoray-macros` procedural macros. Not public API.
+/// Runtime support for the procedural macros of `annoray-macros`.
+/// It is not public API.
 #[doc(hidden)]
 pub mod __rt {
     use crate::{
@@ -156,7 +158,7 @@ pub mod __rt {
         PySlice, Repr, ReprMut,
     };
 
-    /// A single indexer expression, e.g. `0`, `1..3`, `PySlice::FULL`.
+    /// A single indexer expression, such as `0`, `1..3` or `PySlice::FULL`.
     pub fn ix<T: IntoIndexer>(v: T) -> Result<Indexer, IndexError> {
         v.into_indexer()
     }
@@ -180,13 +182,14 @@ pub mod __rt {
         Ok(Indexer::Slice(PySlice::new(start?, stop?, step?)))
     }
 
-    /// `..`
+    /// The `..` indexer.
     pub const fn ellipsis() -> Result<Indexer, IndexError> {
         Ok(Indexer::Ellipsis)
     }
 
-    /// Shared selection for `isel!`. Called with method syntax so receivers auto-deref
-    /// (`Variable`, `&Variable`, `&mut Variable`, `Box<Variable>`, … all work).
+    /// Shared selection for `isel!`.
+    /// It is called with method syntax, so that receivers are dereferenced automatically:
+    /// `Variable`, `&Variable`, `&mut Variable`, `Box<Variable>` and others all work.
     pub trait Isel {
         /// The resulting view type.
         type View<'a>
@@ -321,7 +324,7 @@ pub mod __rt {
     impl_sel!(DataArrayBase, DataArrayView, DataArrayViewMut);
     impl_sel!(DatasetBase, DatasetView, DatasetViewMut);
 
-    /// A scalar label or label indexer expression (`45.0`, `"2020-01"`, `a..=b`, …).
+    /// A scalar label or label indexer expression (`45.0`, `"2020-01"`, `a..=b` and others).
     pub fn label<T: IntoLabelIndexer>(v: T) -> Result<LabelIndexer, CoreError> {
         v.into_label_indexer()
     }
@@ -331,12 +334,12 @@ pub mod __rt {
         Ok(Some(v.into()))
     }
 
-    /// An omitted label-slice bound.
+    /// An omitted label slice bound.
     pub const fn no_label() -> Result<Option<Label>, CoreError> {
         Ok(None)
     }
 
-    /// A `start:stop:step` label slice (inclusive at both ends).
+    /// A `start:stop:step` label slice, inclusive at both ends.
     pub fn label_slice(
         start: Result<Option<Label>, CoreError>,
         stop: Result<Option<Label>, CoreError>,
@@ -349,7 +352,7 @@ pub mod __rt {
         })
     }
 
-    /// `nearest(x)`, `pad(x)`, `backfill(x)`, with an optional tolerance.
+    /// A `nearest(x)`, `pad(x)` or `backfill(x)` method, with an optional tolerance.
     pub fn method<T: Into<Label>>(
         method: Method,
         v: T,
@@ -362,7 +365,7 @@ pub mod __rt {
         })
     }
 
-    /// Re-exported for generated code.
+    /// Re-exported for the generated code.
     pub use crate::{Label as LabelType, Method as MethodType};
 
     /// Collect named label indexers, stopping at the first error.
@@ -402,20 +405,20 @@ pub use annoray_units::{
     Calendar, CfDate, Dyn, Quantity, StaticUnit, Unit, UnitError, UnitPolicy, dimension, dims,
 };
 
-/// Any error from annoray.
+/// Any error of annoray.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// Data-model errors (dimensions, indexing, arithmetic).
+    /// Errors of the data model (dimensions, indexing, arithmetic).
     #[error(transparent)]
     Core(#[from] CoreError),
-    /// Unit and calendar errors.
+    /// Errors of units and calendars.
     #[error(transparent)]
     Unit(#[from] UnitError),
-    /// File I/O and format errors.
+    /// Errors of file I/O and formats.
     #[error(transparent)]
     Io(#[from] io::IoError),
-    /// CF decoding and encoding errors.
+    /// Errors of CF decoding and encoding.
     #[error(transparent)]
     Cf(#[from] cf::CfError),
     /// A dataset that does not match a [`Schema`](struct@schema::Schema).
@@ -424,9 +427,10 @@ pub enum Error {
 }
 
 impl Error {
-    /// The data-model error inside, however it is wrapped (a read inside CF decoding inside
-    /// I/O, …): for telling a breached [`ReadLimits`](io::ReadLimits) (`CoreError::Limit`)
-    /// from other failures.
+    /// The data model error inside, however it is wrapped (such as a read inside CF decoding inside
+    /// I/O).
+    /// It distinguishes a breached [`ReadLimits`](io::ReadLimits) (`CoreError::Limit`) from other
+    /// failures.
     #[must_use]
     pub fn core(&self) -> Option<&CoreError> {
         match self {

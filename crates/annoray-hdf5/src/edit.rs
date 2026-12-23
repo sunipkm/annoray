@@ -1,23 +1,27 @@
-//! Changing an HDF5 file in place: writing values into existing datasets and growing
-//! datasets along their unlimited dimensions.
+//! In-place changes to an HDF5 file: writing values into existing datasets, and growing datasets
+//! along their unlimited dimensions.
 //!
-//! Nothing already in the file moves. New and rewritten chunks, and each chunk index rebuilt
-//! to take them, are appended at the end of the file; the messages that point at them (the
-//! layout's index address, the dataspace's current dimensions) keep their size and are
-//! rewritten where they are, with the object header's checksum; so is the superblock's
-//! end-of-file address. Space a rewritten chunk or index used before is not reclaimed (as
-//! with the HDF5 library without a free-space manager); `h5repack` reclaims it.
+//! Nothing already in the file moves.
+//! New and rewritten chunks, and each chunk index rebuilt to hold them, are appended at the end of
+//! the file.
+//! The messages that point at them (the index address of the layout and the current dimensions of
+//! the dataspace) keep their size, and are rewritten in place together with the checksum of the
+//! object header.
+//! The end-of-file address of the superblock is rewritten in the same way.
+//! The space that a rewritten chunk or index used before is not reclaimed, as with the HDF5 library
+//! without a free-space manager; `h5repack` reclaims it.
 //!
-//! Supported storage: contiguous (allocated on the first write if it is not yet), compact,
-//! and chunked with a version-1 B-tree index (what netCDF-C writes, h5py by default, and this
-//! crate's writer) or a single chunk. The newer indexes of files written with
-//! `libver="latest"` (fixed and extensible arrays, version-2 B-trees) are refused, as are
-//! files with other than 8-byte offsets and lengths.
+//! The editor supports contiguous storage (allocated on the first write if it is unallocated),
+//! compact storage, and chunked storage indexed by a single chunk or by a version 1 B-tree, which
+//! netCDF-C, h5py by default and the writer of this crate use.
+//! The newer indexes of files written with `libver="latest"` (fixed arrays, extensible arrays and
+//! version 2 B-trees) are rejected, as are files whose offsets or lengths are not 8 bytes wide.
 //!
-//! Values are buffered per chunk and written when [`Editor::flush`] (or
-//! [`Editor::close`]) runs, or when the buffered chunks pass [`Editor::set_cache_bytes`];
-//! [`Editor::read`] sees them before that. Readers that opened the file earlier keep what
-//! they had (chunks are never overwritten), and see the new metadata only once reopened.
+//! Values are buffered per chunk and written when [`Editor::flush`] or [`Editor::close`] runs, or
+//! when the buffered chunks exceed the size set by [`Editor::set_cache_bytes`].
+//! [`Editor::read`] returns the buffered values before they are written.
+//! Readers that opened the file earlier keep the data they had, because chunks are never
+//! overwritten, and see the new metadata only after they reopen the file.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -29,18 +33,18 @@ use crate::ck::Ck;
 use crate::format::{ChunkIndex, Layout, kind};
 use crate::{Array, Dataset, Datatype, Error, File, Node, bad, dtype};
 
-/// Buffered chunks past this many bytes are written out (see [`Editor::set_cache_bytes`]).
+/// The size from which buffered chunks are written out (see [`Editor::set_cache_bytes`]).
 const DEFAULT_CACHE_BYTES: usize = 1 << 28;
 
 const UNDEF: u64 = u64::MAX;
 
-/// An HDF5 file open for changes (see the module documentation).
+/// An HDF5 file open for changes, as the module documentation describes.
 #[derive(Debug)]
 pub struct Editor {
     path: PathBuf,
     out: fs::File,
     file: File,
-    /// The physical end of the file: where the next block goes.
+    /// The physical end of the file, where the next block is written.
     end: u64,
     sets: HashMap<String, Edited>,
     cache_limit: usize,
@@ -60,23 +64,24 @@ struct Edited {
 #[derive(Debug)]
 enum Store {
     Contiguous {
-        /// The data's address (`None` until allocated).
+        /// The address of the data, or `None` until it is allocated.
         addr: Option<u64>,
         size: u64,
-        /// Where the layout message holds the address (physical).
+        /// The physical offset at which the layout message holds the address.
         addr_at: u64,
     },
     Compact {
-        /// Where the values are (physical), inside the layout message.
+        /// The physical offset of the values, inside the layout message.
         at: u64,
         len: usize,
     },
     Chunked {
         cdims: Vec<usize>,
         index: Index,
-        /// Chunks in the file, by their first element: `(address, stored size, filter mask)`.
+        /// The chunks in the file, by their first element, as `(address, stored size, filter
+        /// mask)`.
         chunks: BTreeMap<Vec<u64>, (u64, u32, u32)>,
-        /// Chunks changed since the last write, decoded.
+        /// The chunks changed since the last write, decoded.
         dirty: BTreeMap<Vec<u64>, Vec<u8>>,
         /// Whether the index must be rebuilt.
         changed: bool,
@@ -85,10 +90,11 @@ enum Store {
 
 #[derive(Debug, Clone, Copy)]
 enum Index {
-    /// A version-1 B-tree; the layout message holds its address at `addr_at`.
+    /// A version 1 B-tree, whose address the layout message holds at `addr_at`.
     BTree1 { addr_at: u64 },
-    /// One chunk; the layout message holds its address, and for filtered chunks its size and
-    /// filter mask (`filtered_at`).
+    /// A single chunk, whose address the layout message holds.
+    /// For filtered chunks, the layout message also holds the size and the filter mask
+    /// (`filtered_at`).
     Single {
         addr_at: u64,
         filtered_at: Option<u64>,
@@ -99,8 +105,8 @@ impl Editor {
     /// Open `path` for changes.
     ///
     /// # Errors
-    /// [`Error::Io`], [`Error::Invalid`] for files that are not HDF5, and
-    /// [`Error::Unsupported`] for offset or length sizes other than 8 bytes.
+    /// [`Error::Io`] if the file cannot be read or opened for writing, [`Error::Invalid`] for files
+    /// that are not HDF5, and [`Error::Unsupported`] for offset or length sizes other than 8 bytes.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
         let out = fs::OpenOptions::new()
@@ -126,26 +132,27 @@ impl Editor {
         })
     }
 
-    /// The file as of the last [`flush`](Self::flush) (or opening).
+    /// The file as of the last [`flush`](Self::flush), or as opened.
     #[must_use]
     pub fn file(&self) -> &File {
         &self.file
     }
 
-    /// Write buffered chunks once they pass `bytes` (default 256 MiB).
+    /// Write buffered chunks once their size exceeds `bytes` (256 MiB by default).
     pub fn set_cache_bytes(&mut self, bytes: usize) {
         self.cache_limit = bytes;
     }
 
-    /// A dataset's current shape (with changes not yet flushed).
+    /// The current shape of a dataset, including changes that are not flushed.
     ///
     /// # Errors
-    /// [`Error::NotFound`], or as for [`write`](Self::write) for storage that cannot change.
+    /// [`Error::NotFound`] if the dataset does not exist, and otherwise as for
+    /// [`write`](Self::write) for storage that cannot change.
     pub fn shape(&mut self, path: &str) -> Result<Vec<usize>, Error> {
         Ok(self.edited(path)?.shape.clone())
     }
 
-    /// A dataset's maximum shape (`None` along unlimited dimensions).
+    /// The maximum shape of a dataset, with `None` along unlimited dimensions.
     ///
     /// # Errors
     /// As for [`shape`](Self::shape).
@@ -159,12 +166,13 @@ impl Editor {
         }))
     }
 
-    /// Grow a chunked dataset to `shape` (within its maximum shape). New elements hold the
-    /// fill value until written.
+    /// Grow a chunked dataset to `shape`, within its maximum shape.
+    /// New elements hold the fill value until they are written.
     ///
     /// # Errors
-    /// [`Error::Invalid`] for a different rank, a smaller extent or one past the maximum;
-    /// [`Error::Unsupported`] for datasets that are not chunked.
+    /// [`Error::Invalid`] for a different rank, or for an extent that is smaller than the current
+    /// one or larger than the maximum, and [`Error::Unsupported`] for datasets that are not
+    /// chunked.
     pub fn resize(&mut self, path: &str, shape: &[usize]) -> Result<(), Error> {
         let e = self.edited(path)?;
         if shape == e.shape.as_slice() {
@@ -205,14 +213,15 @@ impl Editor {
         Ok(())
     }
 
-    /// Write `values` into a dataset at `start` (the box `start .. start + values.shape()`).
-    /// The values must be of the dataset's own element type (as [`Dataset::read`] gives
-    /// it); bytes are stored in the dataset's byte order and precision.
+    /// Write `values` into a dataset at `start`, which is the box `start .. start +
+    /// values.shape()`.
+    /// The values must be of the element type of the dataset, as [`Dataset::read`] returns it.
+    /// The bytes are stored in the byte order and precision of the dataset.
     ///
     /// # Errors
-    /// [`Error::Invalid`] outside the dataset or for another element type;
-    /// [`Error::Unsupported`] for storage or element types this editor does not change
-    /// (variable-length data, compound types, see the module documentation).
+    /// [`Error::Invalid`] outside the dataset or for another element type, and
+    /// [`Error::Unsupported`] for storage or element types that this editor does not change, such
+    /// as variable-length data and compound types (see the module documentation).
     pub fn write(&mut self, path: &str, start: &[usize], values: &Array) -> Result<(), Error> {
         let count = values.shape().to_vec();
         let e = self.edited(path)?;
@@ -274,10 +283,10 @@ impl Editor {
         Ok(())
     }
 
-    /// Read the box `start .. start + count` of a dataset, changes not yet flushed included.
+    /// Read the box `start .. start + count` of a dataset, including changes that are not flushed.
     ///
     /// # Errors
-    /// [`Error::Invalid`] outside the dataset; decoding errors.
+    /// [`Error::Invalid`] outside the dataset, and the errors of decoding.
     pub fn read(&mut self, path: &str, start: &[usize], count: &[usize]) -> Result<Array, Error> {
         let e = self.edited(path)?;
         check_box(path, &e.shape, start, count)?;
@@ -323,11 +332,11 @@ impl Editor {
         dtype::decode(&self.file, &dtype, &out, count)
     }
 
-    /// Write buffered chunks and rebuilt indexes, rewrite changed headers and the
-    /// superblock, and reopen the file (so [`file`](Self::file) shows the changes).
+    /// Write the buffered chunks and the rebuilt indexes, rewrites the changed headers and the
+    /// superblock, and reopens the file, so that [`file`](Self::file) shows the changes.
     ///
     /// # Errors
-    /// I/O and encoding errors.
+    /// The errors of I/O and of encoding.
     pub fn flush(&mut self) -> Result<(), Error> {
         self.write_dirty()?;
         let paths: Vec<String> = self.sets.keys().cloned().collect();
@@ -372,7 +381,7 @@ impl Editor {
         Ok(())
     }
 
-    /// [`flush`](Self::flush) and close.
+    /// Run [`flush`](Self::flush) and closes the file.
     ///
     /// # Errors
     /// As for [`flush`](Self::flush).
@@ -490,7 +499,8 @@ impl Editor {
         })
     }
 
-    /// A chunk's decoded bytes: buffered, else from the file, else the fill value.
+    /// The decoded bytes of a chunk: the buffered bytes, or else the bytes from the file, or else
+    /// the fill value.
     fn chunk_bytes(&mut self, path: &str, origin: &[u64]) -> Result<Vec<u8>, Error> {
         let e = self
             .sets
@@ -541,7 +551,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Encode and append every buffered chunk.
+    /// Encode and appends every buffered chunk.
     fn write_dirty(&mut self) -> Result<(), Error> {
         let paths: Vec<String> = self.sets.keys().cloned().collect();
         for path in paths {
@@ -618,8 +628,9 @@ impl Editor {
         self.rechecksum(checksummed)
     }
 
-    /// A version-1 B-tree (type 1, raw-data chunks) over `chunks`, its nodes as full as HDF5
-    /// allows (`2K` entries); `None` without chunks.
+    /// Write a version 1 B-tree (type 1, raw-data chunks) over `chunks`, with nodes as full as
+    /// HDF5 permits (`2K` entries).
+    /// Returns `None` when there are no chunks.
     fn write_btree(
         &mut self,
         chunks: &BTreeMap<Vec<u64>, (u64, u32, u32)>,
@@ -708,7 +719,7 @@ impl Editor {
         }
     }
 
-    /// Rewrite a dataset's dataspace with its new current dimensions.
+    /// Rewrite the dataspace of a dataset with its new current dimensions.
     fn write_shape(&mut self, path: &str) -> Result<(), Error> {
         let e = self
             .sets
@@ -745,7 +756,7 @@ impl Editor {
             .and_then(|m| m.checksummed))
     }
 
-    /// Recompute a version-2 object header chunk's checksum after a change inside it.
+    /// Recompute the checksum of a version 2 object header chunk after a change inside it.
     fn rechecksum(&mut self, checksummed: Option<(u64, u64)>) -> Result<(), Error> {
         if let Some((start, len)) = checksummed {
             let len = usize::try_from(len).map_err(|_| bad("header too large"))?;
@@ -802,14 +813,14 @@ impl Editor {
         Ok(())
     }
 
-    /// Write at the end of the file; the HDF5 address.
+    /// Write `bytes` at the end of the file and returns their HDF5 address.
     fn append(&mut self, bytes: &[u8]) -> Result<u64, Error> {
         let at = self.end;
         self.pwrite(at, bytes)?;
         Ok(at.saturating_sub(self.file.base))
     }
 
-    /// `size` bytes of fill values at the end of the file; the HDF5 address.
+    /// Write `size` bytes of fill values at the end of the file and returns their HDF5 address.
     fn allocate_filled(&mut self, size: u64, fill: &[u8]) -> Result<u64, Error> {
         let at = self.end;
         let size = usize::try_from(size).map_err(|_| bad("dataset too large"))?;
@@ -827,8 +838,8 @@ impl Editor {
         Ok(at.saturating_sub(self.file.base))
     }
 
-    /// Write the box `start .. start + count` (bytes in C order) of contiguous data at HDF5
-    /// address `addr`, row by row.
+    /// Write the box `start .. start + count`, given as bytes in C order, of contiguous data at
+    /// the HDF5 address `addr`, row by row.
     fn write_rows(
         &mut self,
         addr: u64,
@@ -868,7 +879,7 @@ impl Editor {
     }
 }
 
-/// A B-tree entry: first element, chunk size, filter mask, child address.
+/// A B-tree entry: the first element, the chunk size, the filter mask and the child address.
 type Entry = (Vec<u64>, u32, u32, u64);
 
 fn index_of(layout: &Layout) -> &ChunkIndex {
@@ -933,7 +944,7 @@ fn element_bytes(path: &str, dtype: &Datatype, values: &Array) -> Result<Vec<u8>
         .ok_or_else(|| Error::Unsupported(format!("{path}: writing {} data", values.dtype())))
 }
 
-/// The first element of every chunk (of extents `cdims`) the box touches, in row-major order.
+/// The first element of every chunk, of extents `cdims`, that the box touches, in row-major order.
 fn chunks_in(cdims: &[usize], start: &[usize], count: &[usize]) -> Vec<Vec<u64>> {
     let ranges: Vec<(usize, usize)> = start
         .iter()
@@ -977,8 +988,8 @@ fn chunks_in(cdims: &[usize], start: &[usize], count: &[usize]) -> Vec<Vec<u64>>
     }
 }
 
-/// Copy where two boxes overlap: `src` (extents `sdims`, first element `sorigin`) into
-/// `dst` (extents `ddims`, first element `dorigin`), both in global coordinates.
+/// Copy the overlap of two boxes from `src` (extents `sdims`, first element `sorigin`) into `dst`
+/// (extents `ddims`, first element `dorigin`), both in global coordinates.
 fn copy_between(
     src: &[u8],
     sdims: &[usize],
@@ -1006,7 +1017,8 @@ fn copy_between(
     crate::copy_box(src, sdims, sorigin, dst, ddims, dorigin, &from, &to, esize)
 }
 
-/// Write the box `start .. start + count` (bytes in C order) into `data` of `shape`.
+/// Write the box `start .. start + count`, given as bytes in C order, into `data` of shape
+/// `shape`.
 fn copy_into(
     bytes: &[u8],
     count: &[usize],
@@ -1037,8 +1049,8 @@ fn copy_out(
     copy_between(data, shape, &vec![0; shape.len()], out, count, start, esize)
 }
 
-/// The rows (runs along the last axis) of the box in C-order storage of `shape`:
-/// `(offset in the box's bytes, offset in the storage, length)`.
+/// The rows (runs along the last axis) of the box in C-order storage of `shape`.
+/// Each row is `(offset in the bytes of the box, offset in the storage, length)`.
 fn rows(
     shape: &[usize],
     start: &[usize],

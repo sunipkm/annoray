@@ -1,12 +1,13 @@
-//! Zstandard frames (pure Rust, `ruzstd`), behind the `zstd` feature; without it, both
-//! functions report [`Error::Unsupported`].
+//! Zstandard frames in pure Rust (`ruzstd`), behind the `zstd` feature.
+//! Without the feature, [`decompress`] returns [`Error::Unsupported`] and [`compress`] returns an
+//! empty vector.
 
 use crate::Error;
 
-/// One Zstandard frame (or several, concatenated), producing at most `limit` bytes.
+/// Decode one Zstandard frame, or several concatenated frames, producing at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed frames; [`Error::TooLarge`] beyond `limit`.
+/// [`Error::Corrupt`] for malformed frames, and [`Error::TooLarge`] beyond `limit`.
 #[cfg(feature = "zstd")]
 pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     use std::io::Read;
@@ -24,10 +25,10 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Without the `zstd` feature: [`Error::Unsupported`].
+/// Return [`Error::Unsupported`], because the `zstd` feature is disabled.
 ///
 /// # Errors
-/// Always.
+/// This function always returns [`Error::Unsupported`].
 #[cfg(not(feature = "zstd"))]
 pub fn decompress(_input: &[u8], _limit: usize) -> Result<Vec<u8>, Error> {
     Err(Error::Unsupported(
@@ -35,9 +36,10 @@ pub fn decompress(_input: &[u8], _limit: usize) -> Result<Vec<u8>, Error> {
     ))
 }
 
-/// One Zstandard frame (at Zstandard's fastest level, the one `ruzstd` implements), with its
-/// content size in the header: decoders that size their output from it (the HDF5 zstd plugin,
-/// numcodecs) need it, and `ruzstd` leaves it out.
+/// Encode `data` as one Zstandard frame, at the fastest level of Zstandard, the only level that
+/// `ruzstd` implements.
+/// The frame records the content size in its header, which `ruzstd` omits, because decoders that
+/// size their output from it (the HDF5 zstd plugin and numcodecs) require it.
 #[cfg(feature = "zstd")]
 #[must_use]
 pub fn compress(data: &[u8]) -> Vec<u8> {
@@ -57,14 +59,15 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// Without the `zstd` feature: empty (callers check [`available`] first).
+/// Return an empty vector, because the `zstd` feature is disabled; callers check [`available`]
+/// first.
 #[cfg(not(feature = "zstd"))]
 #[must_use]
 pub fn compress(_data: &[u8]) -> Vec<u8> {
     Vec::new()
 }
 
-/// Whether Zstandard is compiled in.
+/// Whether the `zstd` feature is enabled.
 #[must_use]
 pub const fn available() -> bool {
     cfg!(feature = "zstd")

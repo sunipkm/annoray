@@ -8,6 +8,7 @@ __pycache__/
 ._DS_Store
 *.md
 !README.md
+!CONTRIBUTING.md
 !docs/**/*.md
 docs/_build/
 docs/api/generated/

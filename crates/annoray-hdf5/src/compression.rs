@@ -1,13 +1,14 @@
-//! Compression codecs beyond deflate: HDF5 filter plugins.
+//! Compression codecs other than deflate, written as HDF5 filter plugins.
 
-/// A compression codec other than deflate, as an HDF5 filter plugin (netCDF-4 / HDF5).
+/// A compression codec other than deflate, as an HDF5 filter plugin (netCDF-4 and HDF5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Compression {
-    /// Zstandard (HDF5 filter 32015, as netCDF-C writes it). The level is recorded for
-    /// readers; annoray itself compresses at Zstandard's fastest level.
+    /// Zstandard (HDF5 filter 32015, as netCDF-C writes it).
+    /// The level is recorded for readers; annoray itself compresses at the fastest level of
+    /// Zstandard.
     Zstd {
-        /// Compression level.
+        /// The compression level.
         level: i32,
     },
     /// LZ4 (HDF5 filter 32004).
@@ -16,9 +17,9 @@ pub enum Compression {
     Blosc {
         /// The codec inside Blosc.
         codec: BloscCodec,
-        /// Compression level, 0–9.
+        /// The compression level, from 0 to 9.
         level: u8,
-        /// The shuffle Blosc applies first.
+        /// The shuffle that Blosc applies before compression.
         shuffle: BloscShuffle,
     },
 }

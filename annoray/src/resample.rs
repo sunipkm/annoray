@@ -1,22 +1,26 @@
-//! Resampling a time dimension into regular bins (xarray's `resample`), with pandas'
-//! frequency strings.
+//! Resampling a time dimension into regular bins (`resample` of xarray), with the frequency strings
+//! of pandas.
 //!
-//! - **Fixed steps**: `ns`, `us`, `ms`, `s`, `min`, `h`, `D` (aliases `N`, `U`, `L`, `S`, `T`,
-//!   `H`), with a multiple such as `"6h"`. Bins are closed on the left and labelled with their
-//!   start, counted from midnight of the first day (pandas' `origin = "start_day"`).
-//! - **Calendar periods starting** a month, quarter or year: `MS`, `QS[-MON]`, `YS[-MON]`
-//!   (alias `AS`). Closed on the left, labelled with the start; quarters start in January,
-//!   April, July and October unless anchored (`QS-FEB`).
-//! - **Calendar periods ending** a week, month, quarter or year: `W[-DAY]` (weeks ending on
-//!   Sunday by default), `ME` (alias `M`), `QE[-MON]` (alias `Q`), `YE[-MON]` (aliases `Y`,
-//!   `A`). Labelled with the last day; every time on that day belongs to the bin, as pandas
-//!   does for daily-or-coarser periods.
+//! - **Fixed steps**: `ns`, `us`, `ms`, `s`, `min`, `h` and `D` (with the aliases `N`, `U`, `L`,
+//!   `S`, `T` and `H`), with a multiple such as `"6h"`.
+//!   Bins are closed on the left and labelled with their start, counted from midnight of the first
+//!   day (`origin = "start_day"` of pandas).
+//! - **Calendar periods starting** a month, quarter or year: `MS`, `QS[-MON]` and `YS[-MON]`
+//!   (alias `AS`).
+//!   Bins are closed on the left and labelled with their start.
+//!   Quarters start in January, April, July and October unless anchored (`QS-FEB`).
+//! - **Calendar periods ending** a week, month, quarter or year: `W[-DAY]` (weeks ending on Sunday
+//!   by default), `ME` (alias `M`), `QE[-MON]` (alias `Q`) and `YE[-MON]` (aliases `Y` and `A`).
+//!   Bins are labelled with their last day.
+//!   Every time on that day belongs to the bin, as pandas does for periods of a day or longer.
 //!
-//! Multiples of calendar periods count from the first period with data. Bins span from the
-//! first to the last time, empty ones included. NaT belongs to no bin. Dates in CF calendars
-//! (`CfDate`) resample in their own calendar; weeks need a real-world calendar.
+//! Multiples of calendar periods count from the first period with data.
+//! Bins span from the first to the last time, empty bins included.
+//! NaT belongs to no bin.
+//! Dates in CF calendars (`CfDate`) are resampled in their own calendar, and weeks require a
+//! real-world calendar.
 //!
-//! The result is a [`DataArrayGroupBy`] (or [`DatasetGroupBy`]) whose group dimension is the
+//! The result is a [`DataArrayGroupBy`] (or a [`DatasetGroupBy`]) whose group dimension is the
 //! resampled dimension itself, so `da.resample("time", "MS")?.mean()?` has a monthly `time`.
 
 use std::str::FromStr;
@@ -30,24 +34,28 @@ use crate::{CoreError, DatasetBase, NaT, Name, Repr, Result, TypedArray, Variabl
 
 const NS_PER_DAY: i128 = 86_400_000_000_000;
 
-/// `periods` regular dates from `start` (xarray's `date_range` with `periods`), at a pandas
-/// frequency: fixed steps (`"D"`, `"6h"`, `"15min"`, …) count from `start`; period starts
-/// (`"MS"`, `"QS[-MON]"`, `"YS[-MON]"`) begin at the first one at or after `start`.
-/// `start` is an ISO 8601 date or date and time (`"2000-01-01"`, `"2000-01-01T06:00"`).
+/// Return `periods` regular dates from `start` (`date_range` of xarray with `periods`), at a
+/// pandas frequency.
+/// Fixed steps (`"D"`, `"6h"`, `"15min"` and others) count from `start`.
+/// Period starts (`"MS"`, `"QS[-MON]"`, `"YS[-MON]"`) begin at the first period start at or after
+/// `start`.
+/// `start` is an ISO 8601 date, or date and time (`"2000-01-01"`, `"2000-01-01T06:00"`).
 ///
 /// # Errors
 /// [`CoreError::InvalidLabel`] for a `start` that does not parse;
-/// [`CoreError::InvalidReduction`] for an unknown frequency, or period ends and weeks (not
-/// supported yet); [`CoreError::ArithmeticOverflow`] past the representable dates.
+/// [`CoreError::InvalidReduction`] for an unknown frequency, or for period ends and weeks, which
+/// are not supported; and [`CoreError::ArithmeticOverflow`] past the representable dates.
 pub fn date_range(start: &str, periods: usize, freq: &str) -> Result<ndarray::Array1<Instant>> {
     date_range_zoned(start, periods, freq, None)
 }
 
-/// [`date_range`] on the wall clocks of zone `tz` (pandas' `date_range` with `tz`): `start`
-/// is a wall-clock time in `tz` unless it carries a UTC offset, steps of whole days and
-/// period starts fall on wall-clock times (local midnight, so a day across a daylight-saving
-/// change lasts 23 or 25 hours), and shorter steps are exact durations. A wall-clock time
-/// the zone skips or repeats is resolved as [`Disambiguation::Compatible`] does.
+/// Run [`date_range`] on the wall clocks of the time zone `tz` (`date_range` of pandas with `tz`).
+/// `start` is a wall-clock time in `tz` unless it carries a UTC offset.
+/// Steps of whole days and period starts fall on wall-clock times (local midnight, so a day across
+/// a
+/// daylight saving change lasts 23 or 25 hours), and shorter steps are exact durations.
+/// A wall-clock time that the zone skips or repeats is resolved as
+/// [`Disambiguation::Compatible`] resolves it.
 ///
 /// # Errors
 /// As for [`date_range`].
@@ -143,14 +151,14 @@ fn date_range_zoned(
     Ok(ndarray::Array1::from(out))
 }
 
-/// Regular dates in a CF `calendar` (xarray's `date_range` with `calendar`): `periods` of
-/// them, or every one up to `end` (inclusive), from `start` at a pandas frequency, as
-/// [`date_range`] (fixed steps, or period starts `MS`/`QS`/`YS`). Steps count in the
-/// calendar's own days (a `360_day` year has 360 daily steps).
+/// Return regular dates in a CF `calendar` (`date_range` of xarray with `calendar`).
+/// The dates are `periods` in number, or every date up to `end` (inclusive), from `start` at a
+/// pandas frequency, as for [`date_range`] (fixed steps, or the period starts `MS`, `QS` and `YS`).
+/// Steps count in the days of the calendar itself, so a `360_day` year has 360 daily steps.
 ///
 /// # Errors
-/// As for [`date_range`]; [`CoreError::InvalidReduction`] without `periods` or `end`, or
-/// for a `start` that does not exist in `calendar`.
+/// As for [`date_range`]; [`CoreError::InvalidReduction`] without `periods` or `end`, or for a
+/// `start` that does not exist in `calendar`.
 pub fn date_range_in(
     start: &str,
     end: Option<&str>,
@@ -231,7 +239,7 @@ pub fn date_range_in(
     Ok(ndarray::Array1::from(out))
 }
 
-/// A date, or a date and time of day, with an optional UTC offset.
+/// Parse a date, or a date and time of day, with an optional UTC offset.
 fn parse_start(s: &str) -> Result<RefDate> {
     // A year ("2000") or a month ("2000-03") means its first day, as in pandas.
     let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
@@ -251,7 +259,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(reason.into())
 }
 
-/// What a frequency counts.
+/// The quantity that a frequency counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unit {
     /// A fixed number of nanoseconds.
@@ -354,7 +362,7 @@ fn overflow() -> CoreError {
     CoreError::ArithmeticOverflow("resample")
 }
 
-/// Months since year 0 (0 = January of year 0).
+/// Return the number of months since year 0 (0 is January of year 0).
 fn month_index(d: &CfDate) -> Result<i64> {
     d.year()
         .checked_mul(12)
@@ -363,7 +371,7 @@ fn month_index(d: &CfDate) -> Result<i64> {
         .ok_or_else(overflow)
 }
 
-/// The month (1–12) of a month index.
+/// Return the month (1 to 12) of a month index.
 fn month_of(m: i64) -> Result<u8> {
     u8::try_from(m.rem_euclid(12))
         .ok()
@@ -392,7 +400,7 @@ fn midnight(d: &CfDate) -> Result<CfDate> {
     )?)
 }
 
-/// The period number of `d` for a calendar unit, and the label of a period number.
+/// Return the period number of `d` for a calendar unit.
 fn period(unit: Unit, d: &CfDate, week_ref: Option<&CfDate>) -> Result<i64> {
     match unit {
         Unit::Start { step, anchor } => Ok(month_index(d)?
@@ -434,7 +442,7 @@ fn period_label(unit: Unit, cal: Calendar, p: i64, week_ref: Option<&CfDate>) ->
     }
 }
 
-/// A day with the given weekday (0 = Monday) in 1970, the reference for weeks.
+/// Return a day with the given weekday (0 is Monday) in 1970, the reference for weeks.
 fn week_reference(cal: Calendar, weekday: u8) -> Result<CfDate> {
     if !cal.is_real_world() {
         return Err(invalid("weekly resampling needs a real-world calendar"));
@@ -444,7 +452,7 @@ fn week_reference(cal: Calendar, weekday: u8) -> Result<CfDate> {
     Ok(CfDate::from_ymd(cal, 1970, 1, day)?)
 }
 
-/// Bin labels and the bin of each time (`None` for NaT).
+/// Return the bin labels, and the bin of each time (`None` for NaT).
 fn bins(dates: &[Option<CfDate>], freq: Freq) -> Result<(Vec<CfDate>, Vec<Option<usize>>)> {
     let Some(first) = dates.iter().flatten().next().copied() else {
         return Ok((Vec::new(), vec![None; dates.len()]));
@@ -522,7 +530,7 @@ fn bins(dates: &[Option<CfDate>], freq: Freq) -> Result<(Vec<CfDate>, Vec<Option
     Ok((labels, bin))
 }
 
-/// `x * a + b`, checked.
+/// Compute `x * a + b` with checks.
 fn affine(x: i64, a: i64, b: i64) -> Result<i64> {
     x.checked_mul(a)
         .and_then(|v| v.checked_add(b))
@@ -534,7 +542,7 @@ fn order(a: &CfDate, b: &CfDate) -> std::cmp::Ordering {
         .map_or(std::cmp::Ordering::Equal, |d| d.cmp(&0))
 }
 
-/// The grouper resampling `coord` (dimension `dim`) at `freq`.
+/// Build the grouper that resamples `coord` (dimension `dim`) at `freq`.
 fn grouper<S: Repr>(coord: &VariableBase<S>, dim: &Name, freq: &str) -> Result<Grouper> {
     if coord.dims() != [dim.clone()] {
         return Err(invalid(format!("{dim:?} has no 1-D time coordinate")));
@@ -600,13 +608,14 @@ fn grouper<S: Repr>(coord: &VariableBase<S>, dim: &Name, freq: &str) -> Result<G
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Resample the time dimension `dim` at `freq` (`"1D"`, `"6h"`, `"MS"`, `"QE-NOV"`, …; see
-    /// the [module docs](crate::resample)). Reduce the result (`mean`, `sum`, …) to get one
-    /// value per bin.
+    /// Resample the time dimension `dim` at `freq` (`"1D"`, `"6h"`, `"MS"`, `"QE-NOV"` and others;
+    /// see
+    /// the [module documentation](crate::resample)).
+    /// Reduce the result (`mean`, `sum` and others) to obtain one value per bin.
     ///
     /// # Errors
-    /// [`CoreError::InvalidReduction`] for an unknown frequency or a dimension without a 1-D
-    /// time coordinate; [`CoreError::UnsupportedDType`] for coordinates that are not dates.
+    /// [`CoreError::InvalidReduction`] for an unknown frequency or a dimension without a 1-D time
+    /// coordinate, and [`CoreError::UnsupportedDType`] for coordinates that are not dates.
     pub fn resample(&self, dim: &str, freq: &str) -> Result<DataArrayGroupBy<'_, S>> {
         let dim = Name::from(dim);
         let g = grouper(self.coord(&dim)?, &dim, freq)?;

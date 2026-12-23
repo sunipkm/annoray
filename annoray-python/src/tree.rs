@@ -1,11 +1,12 @@
-//! Native `DataTree`: a tree of datasets, as netCDF-4 groups are (xarray's `DataTree`).
+//! Implements the native `DataTree`, a tree of datasets like netCDF-4 groups, as in xarray.
 //!
-//! A Python `DataTree` is a node: a shared root ([`TreeRoot`], holding the whole tree) and
-//! a path in it. Nodes taken from a tree (`tree["a/b"]`, `.children`, `.parent`, `.root`)
-//! are views of that same tree, as in xarray: they know their parent and root, see the
-//! coordinates they inherit, and edits through any of them change the tree. Edits are
-//! checked against the inherited coordinates before anything changes. The xarray API on top
-//! (traversal, computation, comparison) is in `annoray/_tree.py`.
+//! A Python `DataTree` is a node: a path in a shared root ([`TreeRoot`]) that holds the tree.
+//! Nodes taken from a tree (`tree["a/b"]`, `.children`, `.parent`, `.root`) are views of it.
+//! The views behave as in xarray.
+//! They know their parent and root, and see the coordinates they inherit.
+//! Edits through any of them change the tree.
+//! Edits are checked against the inherited coordinates before anything changes.
+//! The xarray API on top (traversal, computation, comparison) is in `annoray/_tree.py`.
 
 use std::path::PathBuf;
 
@@ -18,35 +19,37 @@ use pyo3::types::{PyDict, PyList};
 use crate::convert::OrPy;
 use crate::native::{PyDataset, new_dataset, open_options, warn_all, xr_error};
 
-/// The tree a family of `DataTree` nodes shares.
+/// Holds the tree that a family of `DataTree` nodes shares.
 #[pyclass(module = "annoray._annoray")]
 pub(crate) struct TreeRoot {
     pub(crate) inner: DataTree,
-    /// The root's name (`None` unless given).
+    /// The name of the root, `None` unless given.
     name: Option<String>,
 }
 
-/// A node of a tree of datasets: its own variables and named children, inheriting its
-/// ancestors' dimension coordinates (xarray's `DataTree`).
+/// Represents a node of a tree of datasets, as the `DataTree` of xarray does.
+/// A node holds its own variables and named children.
+/// It inherits the dimension coordinates of its ancestors.
 #[pyclass(name = "DataTree", module = "annoray", weakref)]
 pub(crate) struct PyDataTree {
     root: Py<TreeRoot>,
-    /// `"/"` or `"/a/b"`.
+    /// The path of the node, such as `"/"` or `"/a/b"`.
     path: String,
 }
 
-/// `/a/b`, `a/b/` and `a//b` all as `/a/b`; the root as `/`.
+/// Normalize a path: `/a/b`, `a/b/` and `a//b` all become `/a/b`, and the root becomes `/`.
 fn normalize(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     format!("/{}", parts.join("/"))
 }
 
-/// `child` under `parent` (both normalized).
+/// Join `child` under `parent`, both normalized.
 fn join(parent: &str, child: &str) -> String {
     normalize(&format!("{parent}/{child}"))
 }
 
-/// The tree at `prefix` from `nodes` (normalized path → dataset); missing nodes are empty.
+/// Build the tree at `prefix` from `nodes`, which map normalized paths to datasets.
+/// Missing nodes are empty.
 fn build(prefix: &str, nodes: &[(String, Dataset)]) -> PyResult<DataTree> {
     let own = nodes
         .iter()
@@ -75,7 +78,7 @@ fn build(prefix: &str, nodes: &[(String, Dataset)]) -> PyResult<DataTree> {
     Ok(tree)
 }
 
-/// A new tree (its own root) holding `inner`.
+/// Create a new tree, with its own root, that holds `inner`.
 pub(crate) fn new_root(
     py: Python<'_>,
     inner: DataTree,
@@ -102,7 +105,7 @@ impl PyDataTree {
         )
     }
 
-    /// This node's subtree, copied.
+    /// Return a copy of the subtree of this node.
     fn node_tree(&self, py: Python<'_>) -> PyResult<DataTree> {
         let root = self.root.borrow(py);
         Ok(root
@@ -112,12 +115,12 @@ impl PyDataTree {
             .clone())
     }
 
-    /// This node's subtree, copied (for writers).
+    /// Return a copy of the subtree of this node, for writers.
     pub(crate) fn subtree_copy(&self, py: Python<'_>) -> PyResult<DataTree> {
         self.node_tree(py)
     }
 
-    /// `(parent path, name)` of this node; `None` at the root.
+    /// Return the parent path and name of this node, or `None` at the root.
     fn split_self(&self) -> Option<(String, String)> {
         let (parent, name) = self.path.rsplit_once('/')?;
         if name.is_empty() {
@@ -135,8 +138,8 @@ fn removed(path: &str) -> PyErr {
 
 #[pymethods]
 impl PyDataTree {
-    /// `DataTree(dataset=None, children=None, name=None)`: a root node with `dataset`'s
-    /// variables and copies of the `children` trees.
+    /// Create a root node: `DataTree(dataset=None, children=None, name=None)`.
+    /// The node holds the variables of `dataset` and copies of the `children` trees.
     #[new]
     #[pyo3(signature = (dataset=None, children=None, name=None))]
     fn py_new(
@@ -162,7 +165,8 @@ impl PyDataTree {
         })
     }
 
-    /// A tree from `{path: Dataset}` (`"/"` for the root; missing parents are empty).
+    /// Build a tree from `{path: Dataset}`, where `"/"` is the root.
+    /// Missing parents are empty.
     #[staticmethod]
     #[pyo3(signature = (d, name=None))]
     fn from_dict(
@@ -183,13 +187,14 @@ impl PyDataTree {
         new_root(py, build("/", &nodes)?, name)
     }
 
-    /// This node's path from the root (`"/"`, `"/a/b"`).
+    /// The path of this node from the root, such as `"/"` or `"/a/b"`.
     #[getter]
     fn path(&self) -> String {
         self.path.clone()
     }
 
-    /// This node's name (the root's is `None` unless given).
+    /// The name of this node.
+    /// The name of the root is `None` unless given.
     #[getter]
     fn name(&self, py: Python<'_>) -> Option<String> {
         match self.split_self() {
@@ -209,25 +214,25 @@ impl PyDataTree {
         Ok(())
     }
 
-    /// The parent node (`None` at the root).
+    /// The parent node, or `None` at the root.
     #[getter]
     fn parent(&self, py: Python<'_>) -> PyResult<Option<Py<PyDataTree>>> {
         self.split_self().map(|(p, _)| self.view(py, p)).transpose()
     }
 
-    /// The root of the tree this node is in.
+    /// The root of the tree that holds this node.
     #[getter]
     fn root(&self, py: Python<'_>) -> PyResult<Py<PyDataTree>> {
         self.view(py, "/".to_owned())
     }
 
-    /// Whether this node is its tree's root.
+    /// Whether this node is the root of its tree.
     #[getter]
     fn is_root(&self) -> bool {
         self.path == "/"
     }
 
-    /// The names of the children, in order.
+    /// Return the names of the children, in order.
     fn _child_names(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let root = self.root.borrow(py);
         Ok(root
@@ -240,7 +245,7 @@ impl PyDataTree {
             .collect())
     }
 
-    /// The node at `path` below this one, as a view (`None` if there is none).
+    /// Return a view of the node at `path` below this one, or `None` if there is none.
     fn _node(&self, py: Python<'_>, path: &str) -> PyResult<Option<Py<PyDataTree>>> {
         let full = if path.starts_with('/') {
             normalize(path)
@@ -255,14 +260,14 @@ impl PyDataTree {
         }
     }
 
-    /// Whether `other` is a node of the same tree.
+    /// Test whether `other` is a node of the same tree.
     fn _same_root(&self, other: &Bound<'_, PyDataTree>) -> bool {
         self.root.is(&other.borrow().root)
     }
 
-    /// This node's dataset: with the coordinates it inherits (`inherit`), or its own. A path
-    /// as the first argument (annoray's earlier form, `to_dataset("/a/b")`) names a node
-    /// below this one instead.
+    /// Return the dataset of this node.
+    /// With `inherit`, it includes the coordinates that the node inherits; otherwise only its own.
+    /// A path as the first argument, as in `to_dataset("/a/b")`, names a node below this one.
     #[pyo3(signature = (path_or_inherit=None, inherit=true))]
     fn to_dataset(
         &self,
@@ -299,8 +304,8 @@ impl PyDataTree {
         new_dataset(py, ds)
     }
 
-    /// Replace this node's own dataset (checked against what it inherits and its
-    /// descendants).
+    /// Replace the dataset of this node.
+    /// The dataset is checked against what the node inherits and against its descendants.
     fn _set_dataset(&self, py: Python<'_>, ds: &Bound<'_, PyDataset>) -> PyResult<()> {
         let new = ds.borrow().inner.clone();
         self.root
@@ -311,7 +316,8 @@ impl PyDataTree {
         Ok(())
     }
 
-    /// Set child `name` to a copy of `tree`'s subtree (replacing any child of that name).
+    /// Set child `name` to a copy of the subtree of `tree`.
+    /// Any child of that name is replaced.
     fn _set_child(&self, py: Python<'_>, name: &str, tree: &Bound<'_, PyDataTree>) -> PyResult<()> {
         let sub = tree.borrow().node_tree(py)?;
         self.root
@@ -332,14 +338,15 @@ impl PyDataTree {
         Ok(())
     }
 
-    /// This node's subtree as a new tree (its own root), keeping this node's name.
+    /// Return the subtree of this node as a new tree, with its own root and the name of this node.
     fn _detached(&self, py: Python<'_>) -> PyResult<Py<PyDataTree>> {
         let name = self.name(py);
         new_root(py, self.node_tree(py)?, name)
     }
 
-    /// Detach this node from its parent: it becomes the root of its own tree (xarray's
-    /// `orphan`). Other views of it in the old tree no longer find it.
+    /// Detach this node from its parent, so that it becomes the root of its own tree.
+    /// The method is the `orphan` of xarray.
+    /// Other views of the node in the old tree no longer find it.
     fn orphan(&mut self, py: Python<'_>) -> PyResult<()> {
         let Some((parent, name)) = self.split_self() else {
             return Ok(());
@@ -361,7 +368,7 @@ impl PyDataTree {
         Ok(())
     }
 
-    /// Read every lazily loaded value of this node's subtree into memory (in place).
+    /// Read every lazily loaded value of the subtree of this node into memory, in place.
     fn _load(&self, py: Python<'_>) -> PyResult<()> {
         let mut sub = self.node_tree(py)?;
         py.detach(|| sub.load()).py_err()?;
@@ -375,9 +382,9 @@ impl PyDataTree {
         Ok(())
     }
 
-    /// Write this node's subtree as netCDF-4 groups (lazy values stream chunk by chunk).
-    /// `compress` compresses every variable without its own compression, as for
-    /// `Dataset.to_netcdf`.
+    /// Write the subtree of this node as netCDF-4 groups.
+    /// Lazy values are streamed chunk by chunk.
+    /// `compress` applies to every variable without its own compression, as in `Dataset.to_netcdf`.
     #[pyo3(signature = (path, format="NETCDF4", compress=None))]
     fn to_netcdf(
         &self,
@@ -393,7 +400,8 @@ impl PyDataTree {
             .map_err(xr_error)
     }
 
-    /// As an `xarray.DataTree` (needs xarray).
+    /// Convert the tree into an `xarray.DataTree`.
+    /// The conversion requires xarray.
     fn to_xarray<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let xr = py.import("xarray")?;
         let sub = self.node_tree(py)?;
@@ -418,8 +426,8 @@ impl PyDataTree {
         ))
     }
 
-    /// Every node's path below this one (this one first, depth first), relative to the
-    /// root.
+    /// The path of every node below this one, relative to the root.
+    /// This node comes first, and the order is depth first.
     #[getter]
     fn paths(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let sub = self.node_tree(py)?;
@@ -440,7 +448,8 @@ impl PyDataTree {
     }
 }
 
-/// Open a netCDF-4/HDF5 file's groups as a `DataTree` (lazily: values are read on demand).
+/// Opens the groups of a netCDF-4 or HDF5 file as a `DataTree`.
+/// The file is opened lazily, and values are read on demand.
 #[pyfunction]
 #[pyo3(signature = (path, *, mask_and_scale=true, decode_times=true, decode_units=true,
     decode_coords=None, concat_characters=true, lazy=true, limits=None))]
@@ -479,7 +488,7 @@ pub(crate) fn open_datatree(
     new_root(py, opened.tree, None)
 }
 
-/// An `xarray.DataTree` as an annoray `DataTree`.
+/// Convert an `xarray.DataTree` into an annoray `DataTree`.
 pub(crate) fn tree_from_xarray(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Py<PyDataTree>> {
     let mut nodes = Vec::new();
     for node in obj.getattr("subtree")?.try_iter()? {

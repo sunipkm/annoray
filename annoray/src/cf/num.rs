@@ -1,11 +1,11 @@
-//! Numeric conversions used by CF decoding and encoding.
+//! Numeric conversions for CF decoding and encoding.
 
 use crate::{AttrValue, DType, Owned, TypedArray};
 use ndarray::ArrayD;
 
 use crate::cf::{CfError, Result};
 
-/// The first element of a numeric attribute, as `f64`.
+/// Return the first element of a numeric attribute as `f64`.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn attr_f64(a: &AttrValue) -> Option<f64> {
     match a {
@@ -23,7 +23,7 @@ pub(crate) fn attr_f64(a: &AttrValue) -> Option<f64> {
     }
 }
 
-/// All elements of a numeric attribute, as `f64`.
+/// Return all elements of a numeric attribute as `f64`.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn attr_f64s(a: &AttrValue) -> Vec<f64> {
     match a {
@@ -59,7 +59,7 @@ pub(crate) fn is_float(d: DType) -> bool {
     matches!(d, DType::F32 | DType::F64)
 }
 
-/// Numeric data as `f64` (`None` for non-numeric data).
+/// Return numeric data as `f64`, or `None` for data that is not numeric.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn to_f64(a: &TypedArray<Owned>) -> Option<ArrayD<f64>> {
     Some(match a {
@@ -77,12 +77,13 @@ pub(crate) fn to_f64(a: &TypedArray<Owned>) -> Option<ArrayD<f64>> {
     })
 }
 
-/// Elements above which [`map_f64`] runs on several threads.
+/// The number of elements above which [`map_f64`] runs on several threads.
 #[cfg(feature = "rayon")]
 const PAR_ELEMENTS: usize = 1 << 16;
 
-/// Every element as `f64`, mapped through `f`, in one pass (no `f64` copy first); on several
-/// threads for large arrays with the `rayon` feature. `None` for non-numeric data.
+/// Map every element as `f64` through `f` in one pass, without an `f64` copy first.
+/// The map runs on several threads for large arrays with the `rayon` feature.
+/// Returns `None` for data that is not numeric.
 #[allow(clippy::cast_precision_loss)] // 64-bit integers are promoted to f64 deliberately
 pub(crate) fn map_f64<O: Copy + Send + Sync>(
     a: &TypedArray<Owned>,
@@ -114,10 +115,11 @@ pub(crate) fn map_f64<O: Copy + Send + Sync>(
     }
 }
 
-/// `f64` data rounded into integer type `to`, with NaN replaced by `fill`.
+/// Round `f64` data into integer type `to`, with NaN replaced by `fill`.
 ///
 /// # Errors
-/// [`CfError::Invalid`] if a value (or the fill) is out of range for `to`, or NaN with no fill.
+/// [`CfError::Invalid`] if a value or the fill value is out of range for `to`, or if a value is NaN
+/// without a fill value.
 pub(crate) fn f64_to_int(
     a: &ArrayD<f64>,
     to: DType,
@@ -180,7 +182,7 @@ pub(crate) fn f64_to_int(
     })
 }
 
-/// An attribute holding `v` in element type `d` (for `_FillValue` and friends).
+/// Return an attribute holding `v` in element type `d`, for `_FillValue` and similar attributes.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub(crate) fn attr_of(d: DType, v: f64) -> Option<AttrValue> {
     let fits = |lo: f64, hi: f64| v.is_finite() && v >= lo && v <= hi && v.fract() == 0.0;
@@ -201,7 +203,8 @@ pub(crate) fn attr_of(d: DType, v: f64) -> Option<AttrValue> {
     })
 }
 
-/// Reinterpret signed integers as unsigned of the same width, or the reverse (`_Unsigned`).
+/// Reinterpret signed integers as unsigned integers of the same width, or the reverse, for
+/// `_Unsigned`.
 #[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 pub(crate) fn flip_sign(a: TypedArray<Owned>) -> TypedArray<Owned> {
     match a {
@@ -217,7 +220,7 @@ pub(crate) fn flip_sign(a: TypedArray<Owned>) -> TypedArray<Owned> {
     }
 }
 
-/// The same reinterpretation for an attribute value.
+/// Apply the same reinterpretation to an attribute value.
 #[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 pub(crate) fn flip_sign_attr(a: AttrValue) -> AttrValue {
     match a {
@@ -233,7 +236,7 @@ pub(crate) fn flip_sign_attr(a: AttrValue) -> AttrValue {
     }
 }
 
-/// The element type of a numeric attribute.
+/// Return the element type of a numeric attribute.
 pub(crate) fn attr_dtype(a: &AttrValue) -> Option<DType> {
     Some(match a {
         AttrValue::I8(_) => DType::I8,

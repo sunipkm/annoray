@@ -1,4 +1,4 @@
-//! HDF5 datatypes and conversion of raw element bytes to typed arrays.
+//! The HDF5 datatypes, and the conversion of raw element bytes to typed arrays.
 
 use std::collections::HashMap;
 
@@ -10,100 +10,103 @@ use crate::cursor::{Cursor, Sizes, align8};
 use crate::format::{kind, object_header};
 use crate::{File, bad};
 
-/// String padding.
+/// The padding of a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrPad {
-    /// Terminated by a NUL (anything after it is ignored).
+    /// Terminated by a NUL character, after which any content is ignored.
     NullTerm,
-    /// Padded with NULs.
+    /// Padded with NUL characters.
     NullPad,
     /// Padded with spaces.
     SpacePad,
 }
 
-/// An HDF5 datatype, as far as annoray can represent it.
+/// An HDF5 datatype, to the extent that annoray can represent it.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Datatype {
     /// A two's-complement or unsigned integer.
     Int {
-        /// Bytes per element (1, 2, 4 or 8).
+        /// The number of bytes per element (1, 2, 4 or 8).
         size: u8,
-        /// Whether signed.
+        /// Whether the integer is signed.
         signed: bool,
-        /// Whether stored big-endian.
+        /// Whether the values are stored big-endian.
         big_endian: bool,
     },
-    /// An integer whose value occupies only `precision` bits starting at bit `offset` of its
-    /// `size` bytes (HDF5 "bit field" precision; what the N-bit filter writes).
+    /// An integer whose value occupies only `precision` bits, starting at bit `offset` of its
+    /// `size` bytes.
+    /// This is the precision of an HDF5 bit field, which the N-bit filter writes.
     PackedInt {
-        /// Bytes per element (1, 2, 4 or 8).
+        /// The number of bytes per element (1, 2, 4 or 8).
         size: u8,
-        /// Whether signed (the field is sign-extended).
+        /// Whether the integer is signed, in which case the field is sign-extended.
         signed: bool,
-        /// Whether stored big-endian.
+        /// Whether the values are stored big-endian.
         big_endian: bool,
         /// The first significant bit.
         offset: u16,
         /// The number of significant bits.
         precision: u16,
     },
-    /// An IEEE float.
+    /// An IEEE 754 floating-point number.
     Float {
-        /// Bytes per element (4 or 8).
+        /// The number of bytes per element (2, 4 or 8).
         size: u8,
-        /// Whether stored big-endian.
+        /// Whether the values are stored big-endian.
         big_endian: bool,
     },
     /// A fixed-length string.
     FixedString {
-        /// Bytes per element.
+        /// The number of bytes per element.
         size: usize,
-        /// Padding.
+        /// The padding of the string.
         pad: StrPad,
     },
-    /// A variable-length string (stored in the global heap).
+    /// A variable-length string, stored in the global heap.
     VarString {
-        /// Padding.
+        /// The padding of the string.
         pad: StrPad,
     },
-    /// An enumeration over an integer type; values are read as the base type.
+    /// An enumeration over an integer type, whose values are read as the base type.
     Enum {
         /// The base integer type.
         base: Box<Datatype>,
-        /// `(name, value bytes)` pairs.
+        /// The members, as `(name, value bytes)` pairs.
         members: Vec<(String, Vec<u8>)>,
     },
-    /// An object reference (the address of an object header).
+    /// An object reference, which is the address of an object header.
     ObjectReference,
-    /// A variable-length sequence of object references (e.g. `DIMENSION_LIST`).
+    /// A variable-length sequence of object references, such as `DIMENSION_LIST`.
     ReferenceList,
-    /// A compound (record) type: named members at byte offsets; read with
-    /// [`Dataset::read_compound`](crate::Dataset::read_compound).
+    /// A compound (record) type, made of named members at byte offsets.
+    /// [`Dataset::read_compound`](crate::Dataset::read_compound) reads it.
     Compound {
-        /// Bytes per record.
+        /// The number of bytes per record.
         size: usize,
         /// The members, in declaration order.
         members: Vec<Member>,
     },
-    /// A fixed-size array of another type (as a compound member).
+    /// A fixed-size array of another type, as a member of a compound type.
     ArrayOf {
         /// The element type.
         base: Box<Datatype>,
-        /// The array's dimensions.
+        /// The dimensions of the array.
         dims: Vec<usize>,
     },
-    /// A variable-length sequence of numbers (a ragged array: netCDF `vlen`, h5py
-    /// `vlen_dtype`); read with [`Dataset::read_ragged`](crate::Dataset::read_ragged).
+    /// A variable-length sequence of numbers: a ragged array, such as a netCDF `vlen` type or an
+    /// h5py `vlen_dtype`.
+    /// [`Dataset::read_ragged`](crate::Dataset::read_ragged) reads it.
     VarSeq {
-        /// The element type (an integer, float or enumeration).
+        /// The element type, which is an integer, floating-point or enumeration type.
         base: Box<Datatype>,
     },
-    /// Anything else (compound, region reference, opaque, array, bitfield, …): not converted.
+    /// Any other type, which is not converted: time, bit field, opaque, region reference, or an
+    /// integer or floating-point type of an unsupported size.
     Other {
         /// The HDF5 type class.
         class: u8,
-        /// Bytes per element.
+        /// The number of bytes per element.
         size: usize,
     },
 }
@@ -117,7 +120,7 @@ fn pad_of(bits: u8) -> StrPad {
 }
 
 impl Datatype {
-    /// The element type values are read as, or `None` if they cannot be read.
+    /// The element type as which values are read, or `None` if they cannot be read.
     #[must_use]
     pub fn value_dtype(&self) -> Option<ValueType> {
         Some(match self {
@@ -369,7 +372,7 @@ impl Datatype {
         })
     }
 
-    /// Bytes per element as stored in a dataset or attribute.
+    /// The number of bytes per element as stored in a dataset or attribute.
     #[must_use]
     pub fn size(&self) -> usize {
         match self {
@@ -390,7 +393,7 @@ impl Datatype {
         }
     }
 
-    /// Bytes per element in a file with offset width `offset`.
+    /// The number of bytes per element in a file whose offsets are `offset` bytes wide.
     pub(crate) fn element_size(&self, offset: u8) -> usize {
         match self {
             Self::VarString { .. } | Self::ReferenceList | Self::VarSeq { .. } => {
@@ -404,16 +407,17 @@ impl Datatype {
 /// A member of a compound type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Member {
-    /// Its name.
+    /// The name of the member.
     pub name: String,
-    /// Its byte offset in a record.
+    /// The byte offset of the member in a record.
     pub offset: usize,
-    /// Its type.
+    /// The datatype of the member.
     pub dtype: Datatype,
 }
 
-/// One field of a (possibly nested) compound type: its dotted path, byte offset in the record,
-/// element type and any array dimensions.
+/// One field of a compound type, possibly nested.
+/// The field holds its dotted path, its byte offset in the record, its element type and its array
+/// dimensions, if any.
 pub(crate) struct Field<'a> {
     pub(crate) path: String,
     pub(crate) offset: usize,
@@ -421,7 +425,7 @@ pub(crate) struct Field<'a> {
     pub(crate) dims: Vec<usize>,
 }
 
-/// The leaf fields of a compound type, nested compounds flattened with dotted paths.
+/// The leaf fields of a compound type, with nested compound types flattened into dotted paths.
 pub(crate) fn fields<'a>(
     members: &'a [Member],
     prefix: &str,
@@ -463,11 +467,13 @@ pub(crate) fn fields<'a>(
     Ok(())
 }
 
-/// The leaf fields of a compound type's members: each one's dotted path, element type and
-/// array dimensions (empty for a scalar member), in record order.
+/// The leaf fields of the members of a compound type, in record order.
+/// Each entry holds the dotted path, the element type and the array dimensions (empty for a scalar
+/// member).
 ///
 /// # Errors
-/// Arrays of records, which have no flat leaves, and offsets past `usize`.
+/// [`Error::Unsupported`] for arrays of records, which have no flat leaves, and [`Error::Invalid`]
+/// for offsets that exceed `usize`.
 pub fn compound_fields(members: &[Member]) -> Result<Vec<(String, Datatype, Vec<usize>)>, Error> {
     let mut out = Vec::new();
     fields(members, "", 0, &mut out)?;
@@ -482,7 +488,7 @@ pub(crate) fn shared_datatype(file: &File, data: &[u8]) -> Result<Datatype, Erro
     Ok(shared_datatype_at(file, data)?.0)
 }
 
-/// A shared (committed) datatype and the address of its object header.
+/// A shared (committed) datatype, and the address of its object header.
 pub(crate) fn shared_datatype_at(file: &File, data: &[u8]) -> Result<(Datatype, u64), Error> {
     let mut c = Cursor::new(data, 0, file.sizes);
     let version = c.u8()?;
@@ -521,7 +527,7 @@ fn strip(bytes: &[u8], pad: StrPad) -> String {
     String::from_utf8_lossy(bytes.get(..end).unwrap_or_default()).into_owned()
 }
 
-/// Objects of one global heap collection, by index.
+/// The objects of one global heap collection, by index.
 pub(crate) fn global_heap(file: &File, addr: u64) -> Result<HashMap<u16, Vec<u8>>, Error> {
     let mut c = file.cursor(addr)?;
     let start = c.pos();
@@ -565,8 +571,9 @@ macro_rules! ints {
     }};
 }
 
-/// Every `$n`-byte element of `$bytes` through `$one`: in parallel for large inputs (where
-/// the copy, and the page faults of a mapped file, dominate) with the `rayon` feature.
+/// Passes every `$n`-byte element of `$bytes` through `$one`.
+/// With the `rayon` feature, large inputs are processed in parallel, because the copy and the page
+/// faults of a memory-mapped file dominate their cost.
 #[cfg(feature = "rayon")]
 macro_rules! decode_all {
     ($bytes:expr, $n:literal, $one:expr, $t:ty) => {{
@@ -598,12 +605,12 @@ macro_rules! decode_all {
     }};
 }
 
-/// Inputs at least this large are decoded in parallel.
+/// The size from which inputs are decoded in parallel.
 #[cfg(feature = "rayon")]
 const PARALLEL_BYTES: usize = 1 << 22;
 
-/// The `precision`-bit field at bit `offset` of every integer, sign-extended if `signed` (what
-/// HDF5's conversion of a bit-field integer type to a native one gives).
+/// The `precision`-bit field at bit `offset` of every integer, sign-extended if `signed`.
+/// The result equals the conversion of a bit-field integer type to a native type in HDF5.
 fn unpack_bits(data: Array, offset: u16, precision: u16, signed: bool) -> Array {
     let (offset, precision) = (u32::from(offset), u32::from(precision));
     let field = move |raw: u64| -> i128 {
@@ -772,8 +779,9 @@ pub(crate) fn decode(
     })
 }
 
-/// A variable-length sequence per element: the lengths (shaped like the dataset) and every
-/// element's values, concatenated in C order.
+/// Decode one variable-length sequence per element.
+/// The result holds the lengths, shaped like the dataset, and the values of every element,
+/// concatenated in C order.
 pub(crate) fn decode_ragged(
     file: &File,
     base: &Datatype,
@@ -817,7 +825,7 @@ pub(crate) fn decode_ragged(
     Ok((counts, decode(file, base, &values, &[total])?))
 }
 
-/// Object references: one address per element (`None` for a null reference).
+/// Decode object references as one address per element, with `None` for a null reference.
 pub(crate) fn decode_references(file: &File, bytes: &[u8]) -> Result<Vec<Option<u64>>, Error> {
     bytes
         .chunks_exact(usize::from(file.sizes.offset).max(8))
@@ -829,7 +837,7 @@ pub(crate) fn decode_references(file: &File, bytes: &[u8]) -> Result<Vec<Option<
         .collect()
 }
 
-/// Variable-length lists of object references, read from the global heap.
+/// Decode variable-length lists of object references from the global heap.
 pub(crate) fn decode_reference_lists(file: &File, bytes: &[u8]) -> Result<Vec<Vec<u64>>, Error> {
     let esize = 8usize.saturating_add(usize::from(file.sizes.offset));
     let mut heaps: HashMap<u64, HashMap<u16, Vec<u8>>> = HashMap::new();

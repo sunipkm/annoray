@@ -1,11 +1,12 @@
-//! Writing a file by replacing it: the new contents go to a temporary file beside it, which
-//! is then renamed over the old one.
+//! Writing a file by replacing it: the new contents go to a temporary file beside it, which is
+//! then renamed over the old one.
 //!
-//! Datasets opened from the old file map it into memory. Truncating it in place would pull the
-//! data from under them (a crash, `SIGBUS`, on Linux and macOS when they are next read; an
-//! error on Windows), and writing a dataset back to the file it was read from would read from
-//! the file being written. A rename leaves the old contents to whatever still has them open,
-//! and no reader ever sees a partly written file.
+//! Datasets opened from the old file map it into memory.
+//! Truncating the file in place would remove the data from under them: a crash (`SIGBUS`) on Linux
+//! and macOS when they are next read, and an error on Windows.
+//! Writing a dataset back to the file it was read from would also read from the file being written.
+//! A rename leaves the old contents to every process that still has them open, and no reader ever
+//! sees a partly written file.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, ErrorKind};
@@ -24,8 +25,9 @@ fn failed(backend: &'static str, path: &Path, what: impl std::fmt::Display) -> I
     }
 }
 
-/// The file a write to `path` replaces: `path` itself, or the file a symbolic link at `path`
-/// points to (the link is kept, as writing through it would keep it).
+/// Return the file that a write to `path` replaces: `path` itself, or the file that a symbolic
+/// link at `path` points to.
+/// The link is kept, as writing through it would keep it.
 fn target(path: &Path, backend: &'static str) -> Result<PathBuf, IoError> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => {
@@ -35,7 +37,7 @@ fn target(path: &Path, backend: &'static str) -> Result<PathBuf, IoError> {
     }
 }
 
-/// A new, empty temporary file beside `target`.
+/// Create a new, empty temporary file beside `target`.
 fn temporary(target: &Path, backend: &'static str) -> Result<(PathBuf, File), IoError> {
     let name = target
         .file_name()
@@ -58,12 +60,14 @@ fn temporary(target: &Path, backend: &'static str) -> Result<(PathBuf, File), Io
 }
 
 /// Write `path` through `write`, replacing any file there only once `write` has succeeded.
-/// The contents are flushed to the operating system, not synced to disk, as netCDF-C's
-/// `nc_close` leaves them. A file that is replaced keeps its permissions.
+/// The contents are flushed to the operating system but not synced to disk, as `nc_close` of
+/// netCDF-C leaves them.
+/// A file that is replaced keeps its permissions.
 ///
 /// # Errors
-/// What `write` returns, or [`IoError::Backend`] if the file cannot be created or put in place;
-/// either way any file already at `path` is left as it was.
+/// The error that `write` returns, or [`IoError::Backend`] if the file cannot be created or put in
+/// place.
+/// In either case, any file already at `path` is left as it was.
 pub(crate) fn write_replacing(
     path: &Path,
     backend: &'static str,

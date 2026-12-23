@@ -1,5 +1,6 @@
-//! `differentiate`, `integrate`, `cumulative_integrate`, `polyfit` for data arrays and
-//! datasets, and the module function `polyval`.
+//! Implements `differentiate`, `integrate`, `cumulative_integrate` and `polyfit`.
+//! Each applies to data arrays and datasets.
+//! The module also implements the function `polyval`.
 
 use annoray::{Covariance, PolyfitOptions, Unit};
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -10,8 +11,9 @@ use crate::convert::OrPy;
 use crate::native::{PyDataArray, PyDataset, new_da, new_ds};
 use crate::units::unit_from_py;
 
-/// xarray's `datetime_unit` (numpy codes of fixed length) or any time unit. The parameter only
-/// takes times, so numpy's codes come first: `"m"` is the minute here, not the metre.
+/// Read the `datetime_unit` of xarray, a NumPy code of fixed length, or any time unit.
+/// The parameter accepts only times, so the NumPy codes take precedence.
+/// Here `"m"` is the minute, not the metre.
 fn time_unit(u: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Unit>> {
     let Some(u) = u.filter(|u| !u.is_none()) else {
         return Ok(None);
@@ -43,7 +45,7 @@ fn time_unit(u: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Unit>> {
     unit_from_py(u).map(Some)
 }
 
-/// One coordinate name or a list of them.
+/// Read one coordinate name or a list of names.
 fn coord_names(coord: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     if coord.is_instance_of::<PyString>() {
         return Ok(vec![coord.extract()?]);
@@ -70,7 +72,7 @@ fn covariance(cov: &Bound<'_, PyAny>) -> PyResult<Covariance> {
     Err(PyTypeError::new_err("cov must be a bool or \"unscaled\""))
 }
 
-/// The weights `w`: the name of a coordinate, a `DataArray`, or anything numpy takes.
+/// Read the weights `w`: the name of a coordinate, a `DataArray`, or any input NumPy accepts.
 fn weights(
     w: &Bound<'_, PyAny>,
     coord: impl Fn(&str) -> Option<annoray::Result<ndarray::ArrayD<f64>>>,
@@ -122,14 +124,18 @@ fn polyfit_options(
 
 #[pymethods]
 impl PyDataArray {
-    /// The derivative along the one-dimensional coordinate `coord` (numpy's `gradient`;
-    /// `edge_order` 1 or 2 at the ends), in the data's unit per coordinate unit.
+    /// Compute the derivative along the one-dimensional coordinate `coord`.
+    /// The derivative is that of NumPy's `gradient`, with `edge_order` 1 or 2 at the ends.
+    /// It is in the unit of the data per unit of the coordinate.
     ///
-    /// `datetime_unit` sets the step of a time coordinate: a numpy code (`"W"`, `"D"`, `"h"`,
-    /// `"m"` (minute; the parameter takes times only), `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
-    /// `"fs"`, `"as"`; `"Y"`/`"M"` have no fixed length and raise `ValueError`), a unit
-    /// string such as `"min"`, a `Unit`, or an astropy unit. The default is seconds (xarray:
-    /// the coordinate's resolution, nanoseconds); the result carries the unit.
+    /// `datetime_unit` sets the step of a time coordinate.
+    /// It is a NumPy code, a unit string such as `"min"`, a `Unit`, or an astropy unit.
+    /// The NumPy codes are `"W"`, `"D"`, `"h"`, `"m"`, `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
+    /// `"fs"` and `"as"`.
+    /// The code `"m"` is the minute, because the parameter accepts only times.
+    /// The codes `"Y"` and `"M"` have no fixed length and raise `ValueError`.
+    /// The default is the second; xarray uses the resolution of the coordinate, the nanosecond.
+    /// The result carries the unit.
     #[pyo3(signature = (coord, edge_order=1, datetime_unit=None))]
     fn differentiate(
         &self,
@@ -143,14 +149,18 @@ impl PyDataArray {
         new_da(py, out.py_err()?)
     }
 
-    /// The trapezoidal integral along one coordinate or several in turn, in the data's unit
-    /// times the coordinate's; data in °C or dB raise `UnitError`.
+    /// Compute the trapezoidal integral along one coordinate, or along several in turn.
+    /// The result is in the unit of the data times the unit of the coordinate.
+    /// Data in °C or dB raises `UnitError`.
     ///
-    /// `datetime_unit` sets the step of a time coordinate: a numpy code (`"W"`, `"D"`, `"h"`,
-    /// `"m"` (minute; the parameter takes times only), `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
-    /// `"fs"`, `"as"`; `"Y"`/`"M"` have no fixed length and raise `ValueError`), a unit
-    /// string such as `"min"`, a `Unit`, or an astropy unit. The default is seconds (xarray:
-    /// the coordinate's resolution, nanoseconds); the result carries the unit.
+    /// `datetime_unit` sets the step of a time coordinate.
+    /// It is a NumPy code, a unit string such as `"min"`, a `Unit`, or an astropy unit.
+    /// The NumPy codes are `"W"`, `"D"`, `"h"`, `"m"`, `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
+    /// `"fs"` and `"as"`.
+    /// The code `"m"` is the minute, because the parameter accepts only times.
+    /// The codes `"Y"` and `"M"` have no fixed length and raise `ValueError`.
+    /// The default is the second; xarray uses the resolution of the coordinate, the nanosecond.
+    /// The result carries the unit.
     #[pyo3(signature = (coord, datetime_unit=None))]
     fn integrate(
         &self,
@@ -165,14 +175,17 @@ impl PyDataArray {
         new_da(py, out.py_err()?)
     }
 
-    /// The running trapezoidal integral from zero along one coordinate or several in turn;
-    /// units as for `integrate`.
+    /// Compute the running trapezoidal integral from zero along one coordinate or several in turn.
+    /// The units follow the rules of `integrate`.
     ///
-    /// `datetime_unit` sets the step of a time coordinate: a numpy code (`"W"`, `"D"`, `"h"`,
-    /// `"m"` (minute; the parameter takes times only), `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
-    /// `"fs"`, `"as"`; `"Y"`/`"M"` have no fixed length and raise `ValueError`), a unit
-    /// string such as `"min"`, a `Unit`, or an astropy unit. The default is seconds (xarray:
-    /// the coordinate's resolution, nanoseconds); the result carries the unit.
+    /// `datetime_unit` sets the step of a time coordinate.
+    /// It is a NumPy code, a unit string such as `"min"`, a `Unit`, or an astropy unit.
+    /// The NumPy codes are `"W"`, `"D"`, `"h"`, `"m"`, `"s"`, `"ms"`, `"us"`, `"ns"`, `"ps"`,
+    /// `"fs"` and `"as"`.
+    /// The code `"m"` is the minute, because the parameter accepts only times.
+    /// The codes `"Y"` and `"M"` have no fixed length and raise `ValueError`.
+    /// The default is the second; xarray uses the resolution of the coordinate, the nanosecond.
+    /// The result carries the unit.
     #[pyo3(signature = (coord, datetime_unit=None))]
     fn cumulative_integrate(
         &self,
@@ -187,11 +200,12 @@ impl PyDataArray {
         new_da(py, out.py_err()?)
     }
 
-    /// A least-squares polynomial fit along `dim` (a dataset of `polyfit_coefficients`,
-    /// and with `full`/`cov` the residuals, rank, singular values, covariance).
-    /// Coefficients carry no unit; their `x_units`/`y_units` attributes record the units,
-    /// which `annoray.polyval` restores. Time coordinates are fitted in seconds since
-    /// 1970-01-01 (xarray: nanoseconds).
+    /// Compute a least-squares polynomial fit along `dim`.
+    /// The result is a dataset of `polyfit_coefficients`.
+    /// With `full` or `cov`, it also holds the residuals, rank, singular values and covariance.
+    /// The coefficients carry no unit.
+    /// Their attributes `x_units` and `y_units` record the units, which `annoray.polyval` restores.
+    /// Time coordinates are fitted in seconds since 1970-01-01, where xarray uses nanoseconds.
     #[pyo3(signature = (dim, deg, skipna=None, rcond=None, w=None, full=false, cov=None))]
     #[allow(clippy::too_many_arguments)]
     fn polyfit(
@@ -220,8 +234,8 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// `DataArray.differentiate` of every data variable along the coordinate's dimension
-    /// (same `datetime_unit`).
+    /// Apply `DataArray.differentiate` to every data variable along the coordinate's dimension.
+    /// `datetime_unit` has the same meaning.
     #[pyo3(signature = (coord, edge_order=1, datetime_unit=None))]
     fn differentiate(
         &self,
@@ -235,8 +249,8 @@ impl PyDataset {
         new_ds(py, out.py_err()?)
     }
 
-    /// `DataArray.integrate` of every data variable along the coordinates' dimensions (same
-    /// `datetime_unit`).
+    /// Apply `DataArray.integrate` to every data variable along the coordinates' dimensions.
+    /// `datetime_unit` has the same meaning.
     #[pyo3(signature = (coord, datetime_unit=None))]
     fn integrate(
         &self,
@@ -251,7 +265,8 @@ impl PyDataset {
         new_ds(py, out.py_err()?)
     }
 
-    /// `DataArray.cumulative_integrate` of every data variable (same `datetime_unit`).
+    /// Apply `DataArray.cumulative_integrate` to every data variable.
+    /// `datetime_unit` has the same meaning.
     #[pyo3(signature = (coord, datetime_unit=None))]
     fn cumulative_integrate(
         &self,
@@ -266,8 +281,8 @@ impl PyDataset {
         new_ds(py, out.py_err()?)
     }
 
-    /// `DataArray.polyfit` of every data variable along `dim`, as
-    /// `<name>_polyfit_coefficients` (and the rest).
+    /// Apply `DataArray.polyfit` to every data variable along `dim`.
+    /// The results are named `<name>_polyfit_coefficients`, and likewise for the other results.
     #[pyo3(signature = (dim, deg, skipna=None, rcond=None, w=None, full=false, cov=None))]
     #[allow(clippy::too_many_arguments)]
     fn polyfit(
@@ -294,8 +309,8 @@ impl PyDataset {
     }
 }
 
-/// Evaluate the polynomials of `coeffs` (along `degree_dim`, as `polyfit` gives them) at
-/// `coord`, restoring the units `polyfit` recorded.
+/// Evaluate the polynomials of `coeffs` at `coord`, restoring the units that `polyfit` recorded.
+/// The polynomials lie along `degree_dim`, as `polyfit` gives them.
 #[pyfunction]
 #[pyo3(signature = (coord, coeffs, degree_dim="degree"))]
 pub(crate) fn polyval(

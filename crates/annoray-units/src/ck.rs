@@ -1,14 +1,16 @@
-//! `Ck`: checked `i128` arithmetic with operator syntax.
+//! The type `Ck` provides checked `i128` arithmetic with operator syntax.
 //!
-//! Every operation propagates overflow (and division by zero) as `None`, so arithmetic-heavy
-//! code such as calendar algorithms reads naturally and still cannot panic. Call
-//! [`Ck::get`] at the end to turn an overflow into an error.
+//! Every operation propagates overflow and division by zero as `None`.
+//! Arithmetic-heavy code, such as the calendar algorithms, therefore reads naturally and still
+//! cannot panic.
+//! A call to [`Ck::get`] at the end turns an overflow into an error.
 
 use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
 use crate::UnitError;
 
-/// A checked integer. `None` means an earlier operation overflowed.
+/// A checked integer.
+/// The value `None` means that an earlier operation overflowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ck(pub(crate) Option<i128>);
 
@@ -17,12 +19,12 @@ impl Ck {
         Self(Some(v.into()))
     }
 
-    /// The value, or [`UnitError::Overflow`].
+    /// Return the value, or [`UnitError::Overflow`].
     pub(crate) fn get(self) -> Result<i128, UnitError> {
         self.0.ok_or(UnitError::Overflow)
     }
 
-    /// The value as `T`, or [`UnitError::Overflow`] if it does not fit.
+    /// Return the value as `T`, or [`UnitError::Overflow`] if it does not fit.
     pub(crate) fn to<T: TryFrom<i128>>(self) -> Result<T, UnitError> {
         T::try_from(self.get()?).map_err(|_| UnitError::Overflow)
     }

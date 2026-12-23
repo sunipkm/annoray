@@ -1,5 +1,5 @@
-//! Comparison and logical operators on data arrays (`<`, `==`, `&`, `~`, …), and the numpy
-//! ufuncs that call them.
+//! Implements the comparison and logical operators of data arrays (`<`, `==`, `&`, `~`, …).
+//! It also implements the NumPy ufuncs that call them.
 
 use annoray::{CmpOp, DataArray, LogicOp};
 use pyo3::prelude::*;
@@ -9,9 +9,7 @@ use crate::convert::OrPy;
 use crate::native::{Operand, PyDataArray, new_da, operand, positional_operand};
 
 impl PyDataArray {
-    /// `self op other` (or `other op self` when `reflected`); NotImplemented for operands
-    /// that are not scalars, quantities, numpy arrays or data arrays.
-    /// `other` as an operand beside this array, a plain array by position.
+    /// Convert `other` into an operand beside this array, aligning a plain array by position.
     fn operand_of<'py>(
         &self,
         py: Python<'py>,
@@ -26,7 +24,7 @@ impl PyDataArray {
         )
     }
 
-    /// A plain array operand has no name to disagree with this array's.
+    /// Name the result after this array when the operand is a plain array, which has no name.
     fn named_like_self(&self, out: DataArray, plain: bool) -> DataArray {
         match self.inner.name() {
             Some(n) if plain => out.with_name(n.clone()),
@@ -85,9 +83,10 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataArray {
-    /// Elementwise `<`, `<=`, `>`, `>=`, `==`, `!=` (booleans), as xarray. Numbers compare
-    /// in this array's unit (quantities are converted; a bare number only if it is 0 and the
-    /// unit is ratio-scale); NaN compares false (true for `!=`).
+    /// Compare elements with `<`, `<=`, `>`, `>=`, `==` or `!=`, giving booleans as xarray does.
+    /// Numbers compare in the unit of this array, and quantities are converted to it.
+    /// A bare number is accepted only if it is 0 and the unit is ratio-scale or logarithmic.
+    /// NaN compares false, except under `!=`, where it compares true.
     fn __richcmp__(
         &self,
         py: Python<'_>,
@@ -129,7 +128,7 @@ impl PyDataArray {
         self.logical_with(py, LogicOp::Xor, other, true)
     }
 
-    /// Logical not of booleans (`~mask`).
+    /// Compute the logical not of booleans (`~mask`).
     fn __invert__(&self, py: Python<'_>) -> PyResult<Py<PyDataArray>> {
         new_da(py, py.detach(|| self.inner.logical_not()).py_err()?)
     }

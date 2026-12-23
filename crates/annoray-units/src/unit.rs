@@ -1,4 +1,5 @@
-//! [`Unit`]: a runtime unit with exact scale, kind (linear, affine, epoch, logarithmic) and label.
+//! The type [`Unit`], a runtime unit with an exact scale, a kind (linear, affine, epoch,
+//! logarithmic) and a label.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -11,20 +12,22 @@ use crate::{BaseDim, Dimension, Rational, Scale, UnitError};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnitKind {
-    /// Ordinary ratio-scale unit: `value_SI = value · scale`.
+    /// An ordinary ratio-scale unit: `value_SI = value · scale`.
     Linear,
-    /// Interval scale with a zero offset, like °C: `value_SI = (value + offset) · scale`.
+    /// An interval scale with a zero offset, such as °C: `value_SI = (value + offset) · scale`.
     Affine {
-        /// Offset in this unit's own scale (273.15 for °C).
+        /// The offset in the scale of this unit, such as 273.15 for °C.
         offset: Rational,
     },
-    /// Time since a reference date: `<scale> since <reference>`. Decode with [`Unit::epoch_codec`].
+    /// The time since a reference date: `<scale> since <reference>`.
+    /// Values are decoded with [`Unit::epoch_codec`].
     Epoch(RefDate),
-    /// Logarithmic ratio to a reference, like dB. `scale` multiplies the logarithm (0.1 for deci).
+    /// A logarithmic ratio to a reference, such as dB.
+    /// The scale multiplies the logarithm, such as 0.1 for deci.
     Log(Box<LogRef>),
 }
 
-/// Base of a logarithmic unit.
+/// The base of a logarithmic unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(missing_docs)]
 pub enum LogBase {
@@ -33,43 +36,45 @@ pub enum LogBase {
     E,
 }
 
-/// The reference level of a logarithmic unit (`lg(re 1 mW)`).
+/// The reference level of a logarithmic unit, such as `lg(re 1 mW)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LogRef {
-    /// Logarithm base.
+    /// The base of the logarithm.
     pub base: LogBase,
-    /// Dimension of the reference quantity.
+    /// The dimension of the reference quantity.
     pub reference_dim: Dimension,
-    /// Scale of the reference quantity.
+    /// The scale of the reference quantity.
     pub reference_scale: Scale,
 }
 
-/// How to treat operands whose units have the same dimension but different scales.
+/// The treatment of operands whose units have the same dimension but different scales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnitPolicy {
-    /// Refuse: the caller must rescale explicitly (the whippyunits rule).
+    /// Rejects the operation, so that the caller must rescale explicitly (the whippyunits
+    /// rule).
     #[default]
     Strict,
-    /// Convert the other operand into the left-hand unit.
+    /// Converts the other operand into the left-hand unit.
     AutoRescale,
 }
 
 /// A value conversion `y = x · factor + offset`.
 ///
 /// A factor that is exactly `1/n` for an integer `n` (m → km, min → h) is applied as a
-/// division by `n`, which rounds correctly: `700 m` becomes exactly `0.7 km` (the float
-/// `0.7`), where multiplying by the inexact `0.001` gives `0.7000000000000001`. Integer
-/// factors are a single, correctly rounded multiplication already.
+/// division by `n`, which rounds correctly.
+/// With it, `700 m` becomes exactly `0.7 km` (the float `0.7`), where multiplying by the
+/// inexact `0.001` gives `0.7000000000000001`.
+/// Integer factors are already a single, correctly rounded multiplication.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Converter {
     factor: f64,
     offset: f64,
     exact: Option<Rational>,
-    /// `n` when the factor is exactly `1/n` (`n` an integer that `f64` holds exactly).
+    /// The integer `n` when the factor is exactly `1/n`, where `f64` holds `n` exactly.
     divisor: Option<f64>,
 }
 
-/// Integers up to 2^53 are exact in `f64`.
+/// The bound up to which integers are exact in `f64`, 2^53.
 const EXACT_INT: i128 = 1 << 53;
 
 impl Converter {
@@ -94,26 +99,27 @@ impl Converter {
         }
     }
 
-    /// Multiplicative factor.
+    /// Return the multiplicative factor.
     #[must_use]
     pub const fn factor(&self) -> f64 {
         self.factor
     }
 
-    /// Additive offset (non-zero only for affine conversions).
+    /// Return the additive offset, which is non-zero only for affine conversions.
     #[must_use]
     pub const fn offset(&self) -> f64 {
         self.offset
     }
 
-    /// The factor as an exact rational, when there is no offset and no factor of π.
+    /// Return the factor as an exact rational number, when there is no offset and no factor
+    /// of π.
     /// Integer data can be rescaled exactly with it.
     #[must_use]
     pub const fn exact_factor(&self) -> Option<Rational> {
         self.exact
     }
 
-    /// Whether this conversion changes nothing.
+    /// Return whether this conversion changes nothing.
     #[must_use]
     pub fn is_identity(&self) -> bool {
         self.exact == Some(Rational::ONE) && self.offset == 0.0
@@ -131,20 +137,21 @@ impl Converter {
     }
 }
 
-/// The units of an addition, subtraction or comparison, and how to convert each operand first.
+/// The units of an addition, subtraction or comparison, and the conversion of each operand
+/// that precedes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinaryPlan {
     /// The unit of the result.
     pub result: Unit,
-    /// Conversion to apply to the left operand, if any.
+    /// The conversion to apply to the left operand, if any.
     pub lhs: Option<Converter>,
-    /// Conversion to apply to the right operand, if any.
+    /// The conversion to apply to the right operand, if any.
     pub rhs: Option<Converter>,
 }
 
-/// A unit of measurement, checked at runtime.
+/// A unit of measurement, checked at run time.
 ///
-/// Equality and hashing ignore the [label](Unit::label): `m/s` equals `m s-1`.
+/// Equality and hashing ignore the [label](Unit::label), so `m/s` equals `m s-1`.
 #[derive(Debug, Clone)]
 pub struct Unit {
     dim: Dimension,
@@ -170,7 +177,7 @@ impl Hash for Unit {
 }
 
 impl Unit {
-    /// The dimensionless unit `1`.
+    /// Return the dimensionless unit `1`.
     #[must_use]
     pub const fn one() -> Self {
         Self {
@@ -181,13 +188,13 @@ impl Unit {
         }
     }
 
-    /// The coherent SI unit of a base quantity (`kg`, `m`, `s`, …, `rad`).
+    /// Return the coherent SI unit of a base quantity (`kg`, `m`, `s`, …, `rad`).
     #[must_use]
     pub fn base(b: BaseDim) -> Self {
         Self::linear(Dimension::of(b), Scale::ONE)
     }
 
-    /// A linear unit with the given dimension and scale.
+    /// Return a linear unit with the given dimension and scale.
     #[must_use]
     pub const fn linear(dim: Dimension, scale: Scale) -> Self {
         Self {
@@ -198,7 +205,7 @@ impl Unit {
         }
     }
 
-    /// An affine unit: `value_SI = (value + offset) · scale`.
+    /// Return an affine unit: `value_SI = (value + offset) · scale`.
     #[must_use]
     pub const fn affine(dim: Dimension, scale: Scale, offset: Rational) -> Self {
         Self {
@@ -209,10 +216,10 @@ impl Unit {
         }
     }
 
-    /// `<step> since <reference>`.
+    /// Return the unit `<step> since <reference>`.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] if `step` is not a linear unit of time.
+    /// Returns [`UnitError::Incompatible`] if `step` is not a linear unit of time.
     pub fn epoch(step: &Self, reference: RefDate) -> Result<Self, UnitError> {
         if step.kind != UnitKind::Linear || step.dim != Dimension::of(BaseDim::Time) {
             return Err(UnitError::Incompatible {
@@ -228,10 +235,10 @@ impl Unit {
         })
     }
 
-    /// A logarithmic unit relative to `reference`.
+    /// Return a logarithmic unit relative to `reference`.
     ///
     /// # Errors
-    /// [`UnitError::UnsupportedOp`] if `reference` is not linear.
+    /// Returns [`UnitError::UnsupportedOp`] if `reference` is not linear.
     pub fn log(base: LogBase, reference: &Self) -> Result<Self, UnitError> {
         if reference.kind != UnitKind::Linear {
             return Err(reference.unsupported("a logarithmic reference"));
@@ -249,45 +256,45 @@ impl Unit {
         })
     }
 
-    /// The dimension.
+    /// Return the dimension.
     #[must_use]
     pub const fn dim(&self) -> Dimension {
         self.dim
     }
 
-    /// The scale relative to the coherent SI unit of the same dimension.
+    /// Return the scale relative to the coherent SI unit of the same dimension.
     #[must_use]
     pub const fn scale(&self) -> Scale {
         self.scale
     }
 
-    /// The kind.
+    /// Return the kind.
     #[must_use]
     pub const fn kind(&self) -> &UnitKind {
         &self.kind
     }
 
-    /// The original spelling, if this unit was parsed or labelled.
+    /// Return the original spelling, if this unit was parsed or labelled.
     #[must_use]
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    /// The same unit with a label (used by `Display` and written back to files).
+    /// Return the same unit with a label, which `Display` uses and files are written with.
     #[must_use]
     pub fn with_label(mut self, label: impl Into<Arc<str>>) -> Self {
         self.label = Some(label.into());
         self
     }
 
-    /// The same unit without a label.
+    /// Return the same unit without a label.
     #[must_use]
     pub fn without_label(mut self) -> Self {
         self.label = None;
         self
     }
 
-    /// Whether this is a linear unit with no dimension (`1`, `%`, `1e-3`, …).
+    /// Return whether this is a linear unit without dimension (`1`, `%`, `1e-3`, …).
     #[must_use]
     pub fn is_dimensionless(&self) -> bool {
         self.kind == UnitKind::Linear && self.dim.is_none()
@@ -307,8 +314,9 @@ impl Unit {
         }
     }
 
-    /// For an affine or epoch unit, the corresponding difference unit (°C → a kelvin-sized
-    /// step; `days since 2000-01-01` → `d`). Other units are returned unchanged.
+    /// Return the corresponding difference unit of an affine or epoch unit.
+    /// For example, °C gives a kelvin-sized step, and `days since 2000-01-01` gives `d`.
+    /// Other units are returned unchanged.
     #[must_use]
     pub fn delta(&self) -> Self {
         match self.kind {
@@ -317,7 +325,8 @@ impl Unit {
         }
     }
 
-    /// Multiply by a pure scale factor (an SI prefix, say). Defined for linear and log units.
+    /// Multiply by a pure scale factor, such as an SI prefix.
+    /// It is defined for linear and logarithmic units.
     pub(crate) fn scaled(&self, s: Scale) -> Result<Self, UnitError> {
         match self.kind {
             UnitKind::Linear | UnitKind::Log(_) => Ok(Self {
@@ -329,11 +338,13 @@ impl Unit {
         }
     }
 
-    /// `self · rhs`. Defined for linear units, and for a log unit times a pure number.
+    /// Return `self · rhs`.
+    /// It is defined for linear units, and for a logarithmic unit times a pure number.
     ///
     /// # Errors
-    /// [`UnitError::UnsupportedOp`] for affine and epoch units (use [`delta`](Self::delta)
-    /// first); [`UnitError::Overflow`].
+    /// Returns [`UnitError::UnsupportedOp`] for affine and epoch units, which require
+    /// [`delta`](Self::delta) first.
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn mul(&self, rhs: &Self) -> Result<Self, UnitError> {
         match (&self.kind, &rhs.kind) {
             (UnitKind::Linear, UnitKind::Linear) => Ok(labelled(
@@ -350,18 +361,18 @@ impl Unit {
         }
     }
 
-    /// `1 / self`.
+    /// Return `1 / self`.
     ///
     /// # Errors
-    /// As for [`mul`](Self::mul).
+    /// Returns the errors of [`mul`](Self::mul).
     pub fn recip(&self) -> Result<Self, UnitError> {
         self.powi(-1)
     }
 
-    /// `self / rhs`.
+    /// Return `self / rhs`.
     ///
     /// # Errors
-    /// As for [`mul`](Self::mul).
+    /// Returns the errors of [`mul`](Self::mul).
     pub fn div(&self, rhs: &Self) -> Result<Self, UnitError> {
         if let (UnitKind::Log(_), UnitKind::Linear) = (&self.kind, &rhs.kind)
             && rhs.dim.is_none()
@@ -371,10 +382,12 @@ impl Unit {
         self.mul(&rhs.recip()?)
     }
 
-    /// `self ^ n`. Defined for linear units (any unit when `n == 1`).
+    /// Return `self ^ n`.
+    /// It is defined for linear units, and for any unit when `n == 1`.
     ///
     /// # Errors
-    /// [`UnitError::UnsupportedOp`] for non-linear units; [`UnitError::Overflow`].
+    /// Returns [`UnitError::UnsupportedOp`] for non-linear units, and [`UnitError::Overflow`]
+    /// on overflow.
     pub fn powi(&self, n: i32) -> Result<Self, UnitError> {
         match self.kind {
             _ if n == 1 => Ok(self.clone()),
@@ -387,11 +400,12 @@ impl Unit {
         }
     }
 
-    /// The `n`-th root (e.g. `sqrt` of `m2 s-2` is `m s-1`).
+    /// Return the `n`-th root, such as `m s-1` for the square root of `m2 s-2`.
     ///
     /// # Errors
-    /// [`UnitError::InexactRoot`] if an exponent is not divisible by `n` or the scale has no
-    /// exact root; [`UnitError::UnsupportedOp`] for non-linear units.
+    /// Returns [`UnitError::InexactRoot`] if an exponent is not divisible by `n` or the scale has
+    /// no exact root.
+    /// Returns [`UnitError::UnsupportedOp`] for non-linear units.
     pub fn root(&self, n: i32) -> Result<Self, UnitError> {
         if self.kind != UnitKind::Linear {
             return Err(self.unsupported("a root"));
@@ -415,14 +429,14 @@ impl Unit {
         ))
     }
 
-    /// The label as factors with exponents, when it is a plain product (`km`, `m s-1`,
+    /// Return the label as factors with exponents, when it is a plain product (`km`, `m s-1`,
     /// `km/min`, `kg m2 s-2`).
     fn factors(&self) -> Option<Factors> {
         factors(self.label.as_deref()?)
     }
 
-    /// Fold angle into dimensionless (whippyunits' erasure): `degree` becomes the pure number
-    /// π/180, so converting to `1` yields radians.
+    /// Fold angle into the dimensionless dimension (the erasure of whippyunits).
+    /// The unit `degree` becomes the pure number π/180, so converting to `1` yields radians.
     #[must_use]
     pub fn erase_angle(&self) -> Self {
         Self {
@@ -432,8 +446,9 @@ impl Unit {
         }
     }
 
-    /// Lenient multiplication used when parsing unit strings: affine factors lose their
-    /// offset, as in UDUNITS (`kg degree_C m-2` measures temperature differences).
+    /// Multiply leniently, as the parser of unit strings does.
+    /// Affine factors lose their offset, as in UDUNITS, so `kg degree_C m-2` measures
+    /// temperature differences.
     pub(crate) fn mul_lenient(&self, rhs: &Self) -> Result<Self, UnitError> {
         self.delta().mul(&rhs.delta())
     }
@@ -450,20 +465,20 @@ impl Unit {
         }
     }
 
-    /// Whether values in `self` can be converted to `other`.
+    /// Return whether values in `self` can be converted to `other`.
     #[must_use]
     pub fn is_convertible(&self, other: &Self) -> bool {
         self.converter_to(other).is_ok()
     }
 
-    /// The conversion of values from `self` into `to`.
+    /// Return the conversion of values from `self` into `to`.
     ///
     /// Linear and affine units of the same dimension convert into each other (K ↔ °C ↔ °F).
-    /// Log units convert only between the same reference (B ↔ dB). Epoch units are decoded with
-    /// [`epoch_codec`](Self::epoch_codec) instead.
+    /// Logarithmic units convert only between units of the same reference (B ↔ dB).
+    /// Epoch units are decoded with [`epoch_codec`](Self::epoch_codec) instead.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] if the units measure different things.
+    /// Returns [`UnitError::Incompatible`] if the units measure different quantities.
     pub fn converter_to(&self, to: &Self) -> Result<Converter, UnitError> {
         let offset = |k: &UnitKind| match k {
             UnitKind::Linear => Some(Rational::ZERO),
@@ -500,11 +515,11 @@ impl Unit {
 
     /// Plan `self + rhs` under `policy`.
     ///
-    /// A temperature difference may be added to an absolute (°C) temperature; two absolute
-    /// temperatures may not be added.
+    /// A temperature difference may be added to an absolute temperature (°C).
+    /// Two absolute temperatures may not be added.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`], [`UnitError::ScaleMismatch`] (strict policy) or
+    /// Returns [`UnitError::Incompatible`], [`UnitError::ScaleMismatch`] (strict policy) or
     /// [`UnitError::UnsupportedOp`].
     pub fn plan_add(&self, rhs: &Self, policy: UnitPolicy) -> Result<BinaryPlan, UnitError> {
         use UnitKind::{Affine, Linear};
@@ -526,10 +541,11 @@ impl Unit {
         }
     }
 
-    /// Plan `self - rhs` under `policy`. Absolute − absolute temperature gives a difference.
+    /// Plan `self - rhs` under `policy`.
+    /// The difference of two absolute temperatures is a temperature difference.
     ///
     /// # Errors
-    /// As for [`plan_add`](Self::plan_add).
+    /// Returns the errors of [`plan_add`](Self::plan_add).
     pub fn plan_sub(&self, rhs: &Self, policy: UnitPolicy) -> Result<BinaryPlan, UnitError> {
         use UnitKind::{Affine, Linear};
         match (&self.kind, &rhs.kind) {
@@ -544,10 +560,11 @@ impl Unit {
         }
     }
 
-    /// Plan a comparison of `self` with `rhs` under `policy`. The result unit is `self`.
+    /// Plan a comparison of `self` with `rhs` under `policy`.
+    /// The unit of the result is `self`.
     ///
     /// # Errors
-    /// [`UnitError::Incompatible`] or [`UnitError::ScaleMismatch`] (strict policy).
+    /// Returns [`UnitError::Incompatible`] or [`UnitError::ScaleMismatch`] (strict policy).
     pub fn plan_cmp(&self, rhs: &Self, policy: UnitPolicy) -> Result<BinaryPlan, UnitError> {
         match (&self.kind, &rhs.kind) {
             (UnitKind::Epoch(_), _) | (_, UnitKind::Epoch(_)) => {
@@ -557,7 +574,8 @@ impl Unit {
         }
     }
 
-    /// `rhs` must be convertible into `target`; under the strict policy it must already equal it.
+    /// Plan the conversion of `rhs` into `target`, which requires `rhs` to be convertible.
+    /// Under the strict policy, `rhs` must already equal `target`.
     fn plan_rhs_into(
         &self,
         target: &Self,
@@ -590,12 +608,14 @@ impl Unit {
         }
     }
 
-    /// For a `<step> since <date>` unit, a codec between numbers and dates in `calendar`.
+    /// Return a codec between numbers and dates in `calendar` for a `<step> since <date>`
+    /// unit.
     ///
     /// # Errors
-    /// [`UnitError::NotAnEpoch`] for other units; [`UnitError::UnsupportedTimeStep`] if the
-    /// step is not a whole number of nanoseconds (e.g. `months since`);
-    /// [`UnitError::InvalidDate`] if the reference date does not exist in `calendar`.
+    /// Returns [`UnitError::NotAnEpoch`] for other units.
+    /// Returns [`UnitError::UnsupportedTimeStep`] if the step is not a whole number of
+    /// nanoseconds, as for `months since`.
+    /// Returns [`UnitError::InvalidDate`] if the reference date does not exist in `calendar`.
     pub fn epoch_codec(&self, calendar: Calendar) -> Result<EpochCodec, UnitError> {
         let UnitKind::Epoch(reference) = &self.kind else {
             return Err(UnitError::NotAnEpoch(self.to_string()));
@@ -621,7 +641,8 @@ impl Unit {
         EpochCodec::new(step_ns, reference, calendar)
     }
 
-    /// A canonical spelling, ignoring the label: `1e-3 kg m-2`, `K @ 273.15`, `s since …`.
+    /// Return a canonical spelling that ignores the label, such as `1e-3 kg m-2`,
+    /// `K @ 273.15` or `s since …`.
     #[must_use]
     pub fn canonical(&self) -> String {
         let body = match (self.scale.is_one(), self.dim.is_none()) {
@@ -653,9 +674,10 @@ impl Unit {
 /// A label as named factors with integer exponents, in order of appearance.
 type Factors = Vec<(String, i32)>;
 
-/// `label`'s factors, for labels written as a plain product with at most one `/`
-/// (`km`, `m s-1`, `km/min`, `kg m2 s-2`); `None` for anything else (numbers, brackets,
-/// powers with `^`, offsets), which keeps derived units on their canonical spelling.
+/// Return the factors of `label`, for labels written as a plain product with at most one `/`
+/// (`km`, `m s-1`, `km/min`, `kg m2 s-2`).
+/// Returns `None` for anything else (numbers, brackets, powers with `^`, offsets), which keeps
+/// derived units on their canonical spelling.
 fn factors(label: &str) -> Option<Factors> {
     let (num, den) = match label.split_once('/') {
         Some((a, b)) => (a, b),
@@ -674,7 +696,8 @@ fn factors(label: &str) -> Option<Factors> {
     (!out.is_empty()).then_some(out)
 }
 
-/// `km` → (`km`, 1); `s-1` → (`s`, -1); `m2` → (`m`, 2).
+/// Split a token into its name and power: `km` gives (`km`, 1), `s-1` gives (`s`, -1), and
+/// `m2` gives (`m`, 2).
 fn split_power(tok: &str) -> Option<(&str, i32)> {
     if tok.contains(['(', ')', '*', '^', '.', '·', '@']) {
         return None;
@@ -703,7 +726,7 @@ fn add_factor(out: &mut Factors, sym: &str, exp: i32) -> Option<()> {
     Some(())
 }
 
-/// The factors of a product (`sign` 1) or quotient (`sign` -1) of two labels.
+/// Return the factors of a product (`sign` 1) or a quotient (`sign` -1) of two labels.
 fn combine(a: Option<Factors>, b: Option<Factors>, sign: i32) -> Option<Factors> {
     let mut out = a?;
     for (sym, exp) in b? {
@@ -716,8 +739,9 @@ fn scaled_exps(f: Factors, g: impl Fn(i32) -> Option<i32>) -> Option<Factors> {
     f.into_iter().map(|(s, e)| Some((s, g(e)?))).collect()
 }
 
-/// `u` labelled with `factors` written UDUNITS style (`km min-1`, `km2`), if that spelling
-/// parses back to exactly `u`; otherwise `u` as it is (shown in canonical form).
+/// Return `u` labelled with `factors` written in UDUNITS style (`km min-1`, `km2`), if that
+/// spelling parses back to exactly `u`.
+/// Otherwise, it returns `u` as it is, shown in canonical form.
 fn labelled(u: Unit, factors: Option<Factors>) -> Unit {
     let Some(f) = factors else { return u };
     let terms: Vec<String> = f
@@ -742,7 +766,8 @@ fn labelled(u: Unit, factors: Option<Factors>) -> Unit {
 }
 
 impl fmt::Display for Unit {
-    /// The label if there is one, otherwise [`canonical`](Unit::canonical).
+    /// Format the label if there is one, and otherwise the [`canonical`](Unit::canonical)
+    /// spelling.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.label {
             Some(l) => f.write_str(l),

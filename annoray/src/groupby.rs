@@ -1,22 +1,27 @@
-//! Split–apply–combine (xarray's `groupby` and `groupby_bins`).
+//! Split, apply and combine, as xarray's `groupby` and `groupby_bins`.
 //!
-//! Group by a 1-D coordinate (or, for datasets, a data variable), by a date component such
-//! as `"time.month"` or `"time.season"`, or by bins of a numeric coordinate. Then:
+//! An object is grouped by a 1-D coordinate, or for datasets by a data variable, by a date
+//! component such as `"time.month"` or `"time.season"`, or by bins of a numeric coordinate.
+//! The groups then support the following operations:
 //!
-//! - **reduce** each group ([`sum`](DataArrayGroupBy::sum), [`mean`](DataArrayGroupBy::mean),
-//!   …): the grouped dimension is replaced by one named after the group, labelled with the
-//!   group labels (sorted);
-//! - take the [`first`](DataArrayGroupBy::first) or [`last`](DataArrayGroupBy::last) of each;
-//! - [`map`](DataArrayGroupBy::map) a function over the groups: results that keep the
-//!   grouped dimension are put back in the original order, others are stacked like a
-//!   reduction;
-//! - do **group arithmetic** against an array indexed by the group labels (anomalies:
-//!   `(&da.groupby("time.month")? - &climatology)?`).
+//! - **Reduction** of each group
+//!   ([`sum`](DataArrayGroupBy::sum), [`mean`](DataArrayGroupBy::mean) and others).
+//!   The grouped dimension is replaced by one named after the group, labelled with the sorted group
+//!   labels.
+//! - Selection of the [`first`](DataArrayGroupBy::first) or the [`last`](DataArrayGroupBy::last)
+//!   element of each group.
+//! - [`map`](DataArrayGroupBy::map) of a function over the groups.
+//!   Results that keep the grouped dimension are put back in the original order, and other results
+//!   are stacked as in a reduction.
+//! - **Group arithmetic** against an array indexed by the group labels, such as anomalies:
+//!   `(&da.groupby("time.month")? - &climatology)?`.
 //!
-//! Missing labels (NaN, NaT) belong to no group. Bins keep every bin. Empty groups reduce
-//! like empty arrays: a sum of 0, a count of 0, NaN for a mean or a minimum (xarray gives NaN
-//! for all of them). Unlike xarray, dataset variables without the grouped dimension are kept as they are
-//! rather than repeated once per group.
+//! Missing labels (NaN, NaT) belong to no group.
+//! Grouping by bins keeps every bin.
+//! Empty groups reduce as empty arrays do: a sum of 0, a count of 0, and NaN for a mean or a
+//! minimum, whereas xarray gives NaN for all of them.
+//! Unlike in xarray, dataset variables without the grouped dimension are kept as they are rather
+//! than repeated once per group.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Add, Div, Mul, Sub};
@@ -39,7 +44,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(reason.into())
 }
 
-/// Equal-shaped arrays of one element type stacked along a new leading axis (one copy).
+/// Stack arrays of equal shape and one element type along a new leading axis, with one copy.
 fn stack_as<T: crate::Element>(
     parts: &[crate::TypedArray<crate::View<'_>>],
     _: crate::array::Marker<T>,
@@ -66,7 +71,7 @@ fn to_isize(v: &[usize]) -> Result<Vec<isize>> {
         .collect()
 }
 
-/// `v` with its (single) dimension renamed.
+/// Return `v` with its single dimension renamed.
 fn renamed(v: &Variable, dim: &Name) -> Result<Variable> {
     let mut out = Variable::from_typed([dim.clone()], v.typed()?.to_owned())?;
     out.set_unit(v.unit().cloned());
@@ -76,21 +81,21 @@ fn renamed(v: &Variable, dim: &Name) -> Result<Variable> {
     Ok(out)
 }
 
-/// How an object is split.
+/// The split of an object into groups.
 pub(crate) struct Grouper {
-    /// The dimension grouped along.
+    /// The dimension along which the object is grouped.
     dim: Name,
-    /// The dimension of the results (the group's name).
+    /// The dimension of the results, named after the group.
     name: Name,
-    /// Group labels, along `name`.
+    /// The group labels, along `name`.
     labels: Variable,
-    /// Positions along `dim` of each group (empty for empty bins).
+    /// The positions along `dim` of each group, empty for empty bins.
     groups: Vec<Vec<usize>>,
-    /// The grouping variable along `dim` (what group arithmetic adds as a coordinate).
+    /// The grouping variable along `dim`, which group arithmetic adds as a coordinate.
     key: Variable,
 }
 
-/// The grouping variable for `group`, its result name, and its missing positions.
+/// Return the grouping variable for `group`, the name of its result, and its missing positions.
 fn grouping_var<'a>(
     lookup: impl Fn(&str) -> Option<VariableView<'a>>,
     group: &str,
@@ -119,7 +124,7 @@ fn one_dim(var: &Variable, group: &str) -> Result<Name> {
     }
 }
 
-/// Labels as keys (`None` for missing ones).
+/// Return the labels as keys, with `None` for missing labels.
 fn label_keys(var: &Variable, dim: &Name, missing: &[bool]) -> Result<Vec<Option<Key>>> {
     let keys: Vec<Option<Key>> = if var.dtype() == DType::Bool {
         var.data::<bool>()?
@@ -147,7 +152,7 @@ fn label_keys(var: &Variable, dim: &Name, missing: &[bool]) -> Result<Vec<Option
 }
 
 impl Grouper {
-    /// A grouper from precomputed groups (used by `resample`).
+    /// Create a grouper from precomputed groups, as `resample` does.
     pub(crate) fn new(
         dim: Name,
         name: Name,
@@ -252,13 +257,14 @@ impl Grouper {
     }
 }
 
-/// Options for `groupby_bins`.
+/// The options of `groupby_bins`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BinOptions {
-    /// Bins include their right edge, `(a, b]` (the default), rather than their left, `[a, b)`.
+    /// Whether bins include their right edge, `(a, b]`, the default, rather than their left edge,
+    /// `[a, b)`.
     pub right: bool,
-    /// With `right`, the first bin also includes its left edge.
+    /// Whether, with `right`, the first bin also includes its left edge.
     pub include_lowest: bool,
 }
 
@@ -272,14 +278,14 @@ impl Default for BinOptions {
 }
 
 impl BinOptions {
-    /// Whether bins include their right edge.
+    /// Set whether bins include their right edge.
     #[must_use]
     pub const fn right(mut self, right: bool) -> Self {
         self.right = right;
         self
     }
 
-    /// Whether the first bin includes its left edge.
+    /// Set whether the first bin includes its left edge.
     #[must_use]
     pub const fn include_lowest(mut self, include: bool) -> Self {
         self.include_lowest = include;
@@ -289,22 +295,24 @@ impl BinOptions {
 
 // ----- the combine step, shared by data arrays and datasets -----
 
-/// What the combine step needs from results (data arrays or datasets).
+/// The operations that the combine step requires of results, which are data arrays or datasets.
 pub(crate) trait GroupOut: Sized {
     fn reduce_along(&self, op: Reduction, dim: &Name, opts: &ReduceOptions) -> Result<Self>;
     fn index0(&self, dim: &Name) -> Result<Self>;
     fn has_dim(&self, dim: &Name) -> bool;
     fn len_along(&self, dim: &Name) -> usize;
     fn concat_along(parts: &[Self], dim: &Name) -> Result<Self>;
-    /// Stack results of the same shape along a new leading dimension `dim`. By default a
-    /// concatenation; data arrays copy the values once, without concatenation's checks.
+    /// Stack results of the same shape along a new leading dimension `dim`.
+    /// The default implementation concatenates them, whereas data arrays copy the values once,
+    /// without the checks of concatenation.
     fn stack_new(parts: &[Self], dim: &Name) -> Result<Self> {
         Self::concat_along(parts, dim)
     }
     fn take_along(&self, dim: &Name, idx: &[usize]) -> Result<Self>;
     fn set_coord(self, name: &Name, v: Variable) -> Result<Self>;
     fn has_var(&self, name: &Name) -> bool;
-    /// Reindex onto all `labels` (along `name`), NaN where a label has no result.
+    /// Reindex the result onto all of `labels`, along `name`, with NaN where a label has no
+    /// result.
     fn reindexed(self, labels: &Variable, name: &Name) -> Result<Self>;
 }
 
@@ -441,7 +449,7 @@ impl GroupOut for Dataset {
     }
 }
 
-/// Stack per-group results (for the groups `kept`) along the group dimension.
+/// Stack the per-group results of the groups `kept` along the group dimension.
 fn stacked<O: GroupOut>(g: &Grouper, parts: Vec<O>, kept: &[usize]) -> Result<O> {
     if parts.is_empty() {
         return Err(invalid("no groups"));
@@ -456,7 +464,7 @@ fn stacked<O: GroupOut>(g: &Grouper, parts: Vec<O>, kept: &[usize]) -> Result<O>
     }
 }
 
-/// Concatenate per-group results that keep the grouped dimension, back in original order.
+/// Concatenate per-group results that keep the grouped dimension, in the original order.
 fn restored<O: GroupOut>(g: &Grouper, parts: Vec<O>, kept: &[usize]) -> Result<O> {
     let out = O::concat_along(&parts, &g.dim)?;
     let order: Vec<usize> = kept
@@ -489,7 +497,7 @@ fn nonempty(g: &Grouper) -> impl Iterator<Item = (usize, &Vec<usize>)> {
         .filter(|(_, idx)| !idx.is_empty())
 }
 
-/// The range `start..end` if `idx` is one (ascending, without gaps).
+/// Return the range `start..end` if `idx` is one, ascending and without gaps.
 fn contiguous(idx: &[usize]) -> Option<(usize, usize)> {
     let first = *idx.first()?;
     let ok = idx
@@ -499,7 +507,7 @@ fn contiguous(idx: &[usize]) -> Option<(usize, usize)> {
     ok.then(|| (first, first.saturating_add(idx.len())))
 }
 
-/// `dim = start..end` as a positional slice.
+/// Return `dim = start..end` as a positional slice.
 fn range_indexer(dim: &Name, (start, end): (usize, usize)) -> Result<[(Name, crate::Indexer); 1]> {
     let s = isize::try_from(start).map_err(|_| CoreError::ArithmeticOverflow("groupby"))?;
     let e = isize::try_from(end).map_err(|_| CoreError::ArithmeticOverflow("groupby"))?;
@@ -509,7 +517,7 @@ fn range_indexer(dim: &Name, (start, end): (usize, usize)) -> Result<[(Name, cra
     )])
 }
 
-/// Reduce every group (`one` reduces the group at the given positions).
+/// Reduce every group, where `one` reduces the group at the given positions.
 fn reduce_groups<O: GroupOut>(
     g: &Grouper,
     one: impl Fn(usize, &[usize]) -> Result<O>,
@@ -567,14 +575,14 @@ fn map_groups<O: GroupOut>(
 
 // ----- data arrays -----
 
-/// A data array split into groups. Made by [`DataArrayBase::groupby`] and
+/// A data array split into groups, created by [`DataArrayBase::groupby`] and
 /// [`DataArrayBase::groupby_bins`].
 pub struct DataArrayGroupBy<'a, S: Repr> {
     obj: &'a DataArrayBase<S>,
     g: Grouper,
 }
 
-/// A dataset split into groups. Made by [`DatasetBase::groupby`] and
+/// A dataset split into groups, created by [`DatasetBase::groupby`] and
 /// [`DatasetBase::groupby_bins`].
 pub struct DatasetGroupBy<'a, S: Repr> {
     obj: &'a DatasetBase<S>,
@@ -583,47 +591,47 @@ pub struct DatasetGroupBy<'a, S: Repr> {
 
 macro_rules! common {
     ($out:ty) => {
-        /// Number of groups.
+        /// Return the number of groups.
         #[must_use]
         pub fn len(&self) -> usize {
             self.g.groups.len()
         }
 
-        /// Whether there are no groups.
+        /// Return whether there are no groups.
         #[must_use]
         pub fn is_empty(&self) -> bool {
             self.g.groups.is_empty()
         }
 
-        /// The group labels, sorted (for bins: every bin, in order), along the group dimension.
+        /// Return the sorted group labels along the group dimension; for bins, every bin in order.
         #[must_use]
         pub fn labels(&self) -> &Variable {
             &self.g.labels
         }
 
-        /// Positions along the grouped dimension of each group.
+        /// Return the positions of each group along the grouped dimension.
         #[must_use]
         pub fn indices(&self) -> &[Vec<usize>] {
             &self.g.groups
         }
 
-        /// The dimension being grouped along.
+        /// Return the dimension along which the object is grouped.
         #[must_use]
         pub fn dim(&self) -> &Name {
             &self.g.dim
         }
 
-        /// The name of the group dimension in results.
+        /// Return the name of the group dimension in results.
         #[must_use]
         pub fn name(&self) -> &Name {
             &self.g.name
         }
 
-        /// Group `i` (in label order).
+        /// Return group `i`, in label order.
         ///
         /// # Errors
-        /// [`CoreError::InvalidReduction`] if there is no such group; read errors for lazy
-        /// data.
+        /// [`CoreError::InvalidReduction`] if there is no group `i`.
+        /// Read errors for lazy data.
         pub fn group(&self, i: usize) -> Result<$out> {
             let idx = self
                 .g
@@ -636,13 +644,13 @@ macro_rules! common {
         /// Reduce each group over the grouped dimension.
         ///
         /// # Errors
-        /// As for the reduction itself; [`CoreError::InvalidReduction`] if every group is
-        /// empty.
+        /// The errors of the reduction itself.
+        /// [`CoreError::InvalidReduction`] if every group is empty.
         pub fn reduce(&self, op: Reduction, opts: &ReduceOptions) -> Result<$out> {
             self.reduce_impl(op, opts)
         }
 
-        /// The first element of each group.
+        /// Return the first element of each group.
         ///
         /// # Errors
         /// [`CoreError::InvalidReduction`] if every group is empty.
@@ -650,7 +658,7 @@ macro_rules! common {
             self.finish(pick_groups(&self.g, |idx| self.get(idx), false)?)
         }
 
-        /// The last element of each group.
+        /// Return the last element of each group.
         ///
         /// # Errors
         /// [`CoreError::InvalidReduction`] if every group is empty.
@@ -658,11 +666,12 @@ macro_rules! common {
             self.finish(pick_groups(&self.g, |idx| self.get(idx), true)?)
         }
 
-        /// Apply `f` to each group and combine: results that keep the grouped dimension are
-        /// put back in the original order; others are stacked along the group dimension.
+        /// Apply `f` to each group and combines the results.
+        /// Results that keep the grouped dimension are put back in the original order, and other
+        /// results are stacked along the group dimension.
         ///
         /// # Errors
-        /// Whatever `f` returns, or combining errors.
+        /// Any error that `f` returns, or errors of combining the results.
         pub fn map(&self, mut f: impl FnMut($out) -> Result<$out>) -> Result<$out> {
             map_groups(&self.g, |idx| self.get(idx), |_, x| f(x))
         }
@@ -690,10 +699,11 @@ macro_rules! group_shortcuts {
     (@ $out:ty; $($m:ident $op:ident $doc:literal),* $(,)?) => {$(
         #[doc = $doc]
         ///
-        /// NaNs are skipped. See [`reduce`](Self::reduce) for options.
+        /// NaN values are skipped.
+        /// See [`reduce`](Self::reduce) for options.
         ///
         /// # Errors
-        /// As for [`reduce`](Self::reduce).
+        /// The same errors as [`reduce`](Self::reduce).
         pub fn $m(&self) -> Result<$out> {
             self.reduce(Reduction::$op, &ReduceOptions::default())
         }
@@ -745,8 +755,8 @@ impl<'a, S: Repr> DataArrayGroupBy<'a, S> {
         self.finish(out)
     }
 
-    /// The group dimension where the grouped one was, as xarray does for data arrays
-    /// (datasets put it first, also as xarray does).
+    /// Place the group dimension where the grouped dimension was, as xarray does for data arrays.
+    /// Datasets place it first, as xarray also does.
     fn finish(&self, out: DataArray) -> Result<DataArray> {
         let mut order: Vec<&str> = self
             .obj
@@ -779,13 +789,15 @@ impl<'a, S: Repr> DataArrayGroupBy<'a, S> {
 
     common!(DataArray);
 
-    /// `group op other` for every group, where `other` is indexed by the group labels along
-    /// the group dimension (e.g. a climatology by month). The result has this array's shape
-    /// and order, with the grouping variable as a coordinate.
+    /// Compute `group op other` for every group, where `other` is indexed by the group labels
+    /// along the group dimension, such as a climatology by month.
+    /// The result has the shape and order of this array, with the grouping variable as a
+    /// coordinate.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`] if `other` lacks the group dimension;
-    /// [`CoreError::LabelNotFound`] if a group label is missing from it; arithmetic errors.
+    /// [`CoreError::NoSuchDim`] if `other` lacks the group dimension.
+    /// [`CoreError::LabelNotFound`] if a group label is missing from `other`.
+    /// Arithmetic errors.
     pub fn binary<R: Repr>(
         &self,
         op: BinOp,
@@ -1004,12 +1016,13 @@ impl<'a, S: Repr> DatasetGroupBy<'a, S> {
 // ----- constructors -----
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Split by the values of a 1-D coordinate, or by a date component of one
-    /// (`"time.month"`, `"time.season"`, …; see [`VariableBase::dt`]).
+    /// Split the array by the values of a 1-D coordinate, or by a date component of one, such as
+    /// `"time.month"` or `"time.season"`; see [`VariableBase::dt`].
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] for an unknown coordinate; [`CoreError::InvalidReduction`]
-    /// for a coordinate that is not one-dimensional or an unknown component.
+    /// [`CoreError::NoSuchVariable`] for an unknown coordinate.
+    /// [`CoreError::InvalidReduction`] for a coordinate that is not one-dimensional, or for an
+    /// unknown component.
     pub fn groupby(&self, group: &str) -> Result<DataArrayGroupBy<'_, S>> {
         let (name, key, missing) =
             grouping_var(|n| self.coords().get(n).map(VariableBase::view), group)?;
@@ -1019,13 +1032,13 @@ impl<S: Repr> DataArrayBase<S> {
         })
     }
 
-    /// Split by bins of a numeric 1-D coordinate, with `bins` edges. The group dimension is
-    /// `"<group>_bins"`, labelled `"(a, b]"`.
+    /// Split the array by bins of a numeric 1-D coordinate, with the edges `bins`.
+    /// The group dimension is `"<group>_bins"`, with labels such as `"(a, b]"`.
     ///
     /// # Errors
-    /// As for [`groupby`](Self::groupby); [`CoreError::InvalidReduction`] for fewer than two
-    /// edges or edges that do not increase; [`CoreError::UnsupportedDType`] for non-numeric
-    /// coordinates.
+    /// The same errors as [`groupby`](Self::groupby).
+    /// [`CoreError::InvalidReduction`] for fewer than two edges, or for edges that do not increase.
+    /// [`CoreError::UnsupportedDType`] for coordinates that are not numeric.
     pub fn groupby_bins(
         &self,
         group: &str,
@@ -1041,11 +1054,11 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Split by the values of a 1-D coordinate or data variable, or by a date component of
-    /// one (`"time.month"`, …).
+    /// Split the dataset by the values of a 1-D coordinate or data variable, or by a date
+    /// component of one, such as `"time.month"`.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::groupby`].
+    /// The same errors as [`DataArrayBase::groupby`].
     pub fn groupby(&self, group: &str) -> Result<DatasetGroupBy<'_, S>> {
         let (name, key, missing) = grouping_var(
             |n| {
@@ -1062,10 +1075,10 @@ impl<S: Repr> DatasetBase<S> {
         })
     }
 
-    /// Split by bins of a numeric 1-D coordinate or data variable.
+    /// Split the dataset by bins of a numeric 1-D coordinate or data variable.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::groupby_bins`].
+    /// The same errors as [`DataArrayBase::groupby_bins`].
     pub fn groupby_bins(
         &self,
         group: &str,

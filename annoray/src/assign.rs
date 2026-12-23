@@ -1,27 +1,30 @@
-//! In-place assignment: data variables and coordinates added or replaced, names and
-//! per-variable attributes changed (xarray's `ds[name] = …`, `ds.coords[name] = …`,
-//! `da.name = …`).
+//! In-place assignment: adding or replacing data variables and coordinates, and changing names and
+//! the attributes of variables.
+//! These correspond to xarray's `ds[name] = …`, `ds.coords[name] = …` and `da.name = …`.
 //!
-//! Each setter checks everything before changing anything: on an error the container is as
-//! it was. Setters that replace variables return the variables they displaced.
+//! Each setter checks every condition before it changes anything, so on an error the container is
+//! unchanged.
+//! Setters that replace variables return the variables they displaced.
 
 use indexmap::IndexMap;
 
 use crate::select::merge_sizes;
 use crate::{Attrs, CoreError, DataArray, Dataset, Name, Result, Variable};
 
-/// What adding an array does with one of its coordinates.
+/// The action that adding an array takes for one of its coordinates.
 enum CoordAction {
-    /// The dataset's coordinate stays (equal, or an index against a non-index).
+    /// The coordinate of the dataset stays, because the two are equal, or because the dataset's is
+    /// an index and the array's is not.
     Keep,
-    /// The array's coordinate replaces the dataset's (an index against a non-index).
+    /// The coordinate of the array replaces the dataset's, because the array's is an index and the
+    /// dataset's is not.
     Replace,
     /// A new coordinate.
     Add,
 }
 
 impl Dataset {
-    /// Dimension lengths of every variable except those in `skip`.
+    /// Return the dimension lengths of every variable except those in `skip`.
     fn sizes_without(&self, skip: &[&Name]) -> Result<IndexMap<Name, usize>> {
         let mut sizes = IndexMap::new();
         for (k, v) in self.coords().iter().chain(self.data_vars()) {
@@ -32,15 +35,18 @@ impl Dataset {
         Ok(sizes)
     }
 
-    /// Set data variable `name` to `array` (xarray's `ds[name] = array`): added, or replacing
-    /// the variable of that name; its coordinates merge in as in
-    /// [`add_array`](Self::add_array). When `name` is a coordinate, the array's data replaces
-    /// that coordinate. Returns the displaced variables.
+    /// Set data variable `name` to `array`, as xarray's `ds[name] = array` does.
+    /// The array is added, or replaces the variable of that name.
+    /// Its coordinates are merged as in [`add_array`](Self::add_array).
+    /// When `name` is a coordinate, the data of the array replaces that coordinate.
+    /// Returns the displaced variables.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] if a coordinate of the array conflicts with the dataset's;
-    /// [`CoreError::DimLengthMismatch`] if a dimension's length disagrees with the rest of the
-    /// dataset. The dataset is unchanged on error.
+    /// [`CoreError::NameConflict`] if a coordinate of the array conflicts with a coordinate of the
+    /// dataset.
+    /// [`CoreError::DimLengthMismatch`] if the length of a dimension disagrees with the rest of the
+    /// dataset.
+    /// The dataset is unchanged on an error.
     pub fn set_array(&mut self, name: impl Into<Name>, array: DataArray) -> Result<Vec<Variable>> {
         let name = name.into();
         let (_, var, coords) = array.into_parts();
@@ -106,13 +112,13 @@ impl Dataset {
         Ok(displaced)
     }
 
-    /// Set coordinate `name` (xarray's `ds.coords[name] = …`): added, or replacing the
-    /// coordinate of that name, which is returned.
+    /// Set coordinate `name`, as xarray's `ds.coords[name] = …` does.
+    /// The coordinate is added, or replaces the coordinate of that name, which is returned.
     ///
     /// # Errors
-    /// [`CoreError::NameConflict`] if `name` is a data variable;
-    /// [`CoreError::DimLengthMismatch`] if a dimension's length disagrees with the dataset.
-    /// The dataset is unchanged on error.
+    /// [`CoreError::NameConflict`] if `name` is a data variable.
+    /// [`CoreError::DimLengthMismatch`] if the length of a dimension disagrees with the dataset.
+    /// The dataset is unchanged on an error.
     pub fn set_coord_var(
         &mut self,
         name: impl Into<Name>,
@@ -134,11 +140,12 @@ impl Dataset {
         })
     }
 
-    /// Turn a coordinate into a data variable (xarray's `reset_coords`). Index
-    /// coordinates (named after their dimension) stay.
+    /// Turn a coordinate into a data variable, as xarray's `reset_coords` does.
+    /// Index coordinates, which are named after their dimension, cannot be turned into data
+    /// variables.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`] if `name` is not a coordinate;
+    /// [`CoreError::NoSuchVariable`] if `name` is not a coordinate.
     /// [`CoreError::InvalidReduction`] for an index coordinate.
     pub fn reset_coord(&mut self, name: &str) -> Result<()> {
         let (data_vars, coords) = self.parts_mut();
@@ -156,10 +163,10 @@ impl Dataset {
         Ok(())
     }
 
-    /// Mutable access to the attributes of variable (or coordinate) `name`.
+    /// Return mutable access to the attributes of the variable or coordinate `name`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no variable or coordinate is named `name`.
     pub fn attrs_of_mut(&mut self, name: &str) -> Result<&mut Attrs> {
         let (data_vars, coords) = self.parts_mut();
         data_vars
@@ -169,11 +176,11 @@ impl Dataset {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Set (or clear) the unit of variable (or coordinate) `name`, returning the old one. The
-    /// values are unchanged.
+    /// Set or clears the unit of the variable or coordinate `name`, and returns the previous unit.
+    /// The values are unchanged.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no variable or coordinate is named `name`.
     pub fn set_unit_of(
         &mut self,
         name: &str,
@@ -189,11 +196,11 @@ impl Dataset {
 }
 
 impl DataArray {
-    /// Set (or clear) the unit of coordinate `name`, returning the old one. The values are
-    /// unchanged.
+    /// Set or clears the unit of coordinate `name`, and returns the previous unit.
+    /// The values are unchanged.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `name`.
     pub fn set_coord_unit(
         &mut self,
         name: &str,
@@ -205,18 +212,18 @@ impl DataArray {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Set (or clear) the name.
+    /// Set or clears the name.
     pub fn set_name(&mut self, name: Option<Name>) {
         self.name = name;
     }
 
-    /// Set coordinate `name` (xarray's `da.coords[name] = …`): added, or replacing the
-    /// coordinate of that name, which is returned. Its dimensions must be the data's, with
-    /// the same lengths.
+    /// Set coordinate `name`, as xarray's `da.coords[name] = …` does.
+    /// The coordinate is added, or replaces the coordinate of that name, which is returned.
+    /// Its dimensions must be dimensions of the data, with the same lengths.
     ///
     /// # Errors
-    /// [`CoreError::CoordDimNotInData`], [`CoreError::DimLengthMismatch`]. The array is
-    /// unchanged on error.
+    /// [`CoreError::CoordDimNotInData`] or [`CoreError::DimLengthMismatch`].
+    /// The array is unchanged on an error.
     pub fn set_coord_var(
         &mut self,
         name: impl Into<Name>,
@@ -240,25 +247,25 @@ impl DataArray {
         })
     }
 
-    /// Remove coordinate `name`, returning it.
+    /// Remove coordinate `name` and returns it.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `name`.
     pub fn remove_coord(&mut self, name: &str) -> Result<Variable> {
         self.coords
             .shift_remove(name)
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Mutable access to the on-disk encoding of the data.
+    /// Return mutable access to the on-disk encoding of the data.
     pub fn encoding_mut(&mut self) -> &mut crate::Encoding {
         self.variable.encoding_mut()
     }
 
-    /// Mutable access to the on-disk encoding of coordinate `name`.
+    /// Return mutable access to the on-disk encoding of coordinate `name`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `name`.
     pub fn coord_encoding_mut(&mut self, name: &str) -> Result<&mut crate::Encoding> {
         self.coords
             .get_mut(name)
@@ -266,10 +273,10 @@ impl DataArray {
             .ok_or_else(|| CoreError::NoSuchVariable(name.into()))
     }
 
-    /// Mutable access to the attributes of coordinate `name`.
+    /// Return mutable access to the attributes of coordinate `name`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchVariable`].
+    /// [`CoreError::NoSuchVariable`] if no coordinate is named `name`.
     pub fn coord_attrs_mut(&mut self, name: &str) -> Result<&mut Attrs> {
         self.coords
             .get_mut(name)

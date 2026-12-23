@@ -5,9 +5,10 @@ kernelspec:
   display_name: Python 3
 ---
 
-# Top-level functions
+# Top-Level Functions
 
-Each section has a short example; the examples share this setup:
+This page is intended for Python users of the functions in the top-level `annoray` namespace.
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import os
@@ -26,7 +27,7 @@ temp = ar.DataArray(
 )
 ```
 
-## Opening and saving
+## Opening and Saving
 
 ```{code-cell} python
 temp.to_netcdf(os.path.join(tmp, "t.nc"))
@@ -35,10 +36,9 @@ print(ds["temperature"].is_lazy, ds["temperature"].units)
 print(ar.load_dataset(os.path.join(tmp, "t.nc"))["temperature"].is_lazy)
 ```
 
-`open_dataset`, `open_datatree` and `open_mfdataset` take `limits=` for files from untrusted
-sources (`"untrusted"`, or a dict of limits; see
-[files from untrusted sources](../user-guide/io.md)); a file that breaches them raises
-{class}`ReadLimitError`.
+`open_dataset`, `open_datatree` and `open_mfdataset` accept `limits=` for files from untrusted sources.
+Its value is `"untrusted"` or a dict of limits, as [files from untrusted sources](../user-guide/io.md) describes.
+A file that exceeds the limits raises a {class}`ReadLimitError`.
 
 ```{eval-rst}
 .. currentmodule:: annoray
@@ -61,7 +61,7 @@ sources (`"untrusted"`, or a dict of limits; see
    ReadLimitError
 ```
 
-## Writing in place
+## Writing in Place
 
 ```{code-cell} python
 template = temp.isel(time=slice(0, 0)).to_dataset()
@@ -162,10 +162,9 @@ print(ar.date_range("2026-01-01", periods=2, freq="D", calendar="360_day"))
    infer_freq
 ```
 
-## Streaming and options
+## Streaming and Options
 
-Lazy data (opened from files, or computed from it) is reduced and written in slabs within a
-memory budget.
+Lazy data, whether opened from files or computed from such data, is reduced and written in slabs within a memory budget.
 
 ```{code-cell} python
 print(ar.stream_bytes())
@@ -173,9 +172,10 @@ ar.set_stream_bytes(16 * 2**20)  # reductions of lazy data read 16 MiB at a time
 ar.set_stream_bytes(64 * 2**20)
 ```
 
-The units quantities hold are interned: kept once per spelling in a process-wide table that
-only grows, capped at 65,536 units by default. Past the cap, a quantity in a new unit is a
-`UnitError`; units already interned keep working.
+The units of quantities are interned: each spelling is kept once in a process-wide table that only grows.
+The table is capped at 65,536 spellings by default.
+When the table is full, a quantity in a new unit raises a `UnitError`.
+Units that are already interned remain usable.
 
 ```{code-cell} python
 print(ar.interned(), ar.intern_cap())

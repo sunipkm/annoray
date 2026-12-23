@@ -1,4 +1,4 @@
-//! Serialising netCDF-3 files.
+//! Serialisation of netCDF-3 files.
 
 use std::io::Write;
 
@@ -88,26 +88,27 @@ fn too_big(what: &str) -> IoError {
     bad(format!("{what} too large for this format"))
 }
 
-/// Bytes per read when writing values from a lazy source (whole rows or records at least).
+/// The number of bytes per read when values are written from a lazy source.
+/// A read spans at least one whole row or record.
 const SLAB_BYTES: usize = 32 << 20;
 
-/// Where a variable's values come from.
+/// The source of the values of a variable.
 enum Values<'a> {
-    /// Encoded already (data in memory).
+    /// Values already encoded, from data in memory.
     Bytes(Vec<u8>),
-    /// Read, and encoded, a slab at a time.
+    /// Values read and encoded one slab at a time.
     Lazy(&'a dyn crate::LazySource),
 }
 
 struct Plan<'a> {
     ty: NcType,
     record: bool,
-    /// Bytes of one record (record variables) or of the whole variable.
+    /// The number of bytes of one record for a record variable, or of the whole variable otherwise.
     slab: usize,
-    /// `slab` rounded up to four bytes (the header's `vsize`).
+    /// The value of `slab` rounded up to a multiple of four bytes (the `vsize` of the header).
     vsize: usize,
     values: Values<'a>,
-    /// The variable's shape.
+    /// The shape of the variable.
     shape: Vec<usize>,
     /// One element of the fill value, used for padding as netCDF-C does.
     fill: Vec<u8>,
@@ -119,8 +120,8 @@ impl Plan<'_> {
         self.fill.iter().copied().cycle().take(pad4(n)).collect()
     }
 
-    /// Encoded bytes of rows `[row, row + n)` (along the first dimension; a scalar is one
-    /// row).
+    /// Return the encoded bytes of rows `[row, row + n)` along the first dimension.
+    /// A scalar is one row.
     fn rows(&self, row: usize, n: usize) -> Result<std::borrow::Cow<'_, [u8]>, IoError> {
         let row_bytes = self.row_bytes()?;
         match &self.values {
@@ -152,7 +153,7 @@ impl Plan<'_> {
         }
     }
 
-    /// Bytes of one row (one element for scalars).
+    /// Return the number of bytes of one row, or of one element for a scalar.
     fn row_bytes(&self) -> Result<usize, IoError> {
         self.shape
             .iter()
@@ -161,7 +162,7 @@ impl Plan<'_> {
             .ok_or_else(|| too_big("variable"))
     }
 
-    /// Rows per read, keeping reads near `SLAB_BYTES`.
+    /// Return the number of rows per read that keeps each read near `SLAB_BYTES`.
     fn rows_per_read(&self) -> Result<usize, IoError> {
         Ok(SLAB_BYTES
             .checked_div(self.row_bytes()?)
@@ -216,8 +217,9 @@ pub(crate) fn serialize(ds: &RawDataset, format: Format) -> Result<Vec<u8>, IoEr
     Ok(out)
 }
 
-/// Write a dataset as a netCDF-3 file to `out`, in order. Lazy variables are read and
-/// written a slab (or a batch of records) at a time, so they need never be in memory at once.
+/// Write a dataset as a netCDF-3 file to `out`, in order.
+/// Lazy variables are read and written one slab, or one batch of records, at a time.
+/// They are therefore never held in memory whole.
 pub(crate) fn write_to(
     ds: &RawDataset,
     format: Format,

@@ -1,21 +1,24 @@
-//! Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) and logical operations (`and`, `or`, `xor`,
-//! `not`), giving boolean arrays.
+//! Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) and logical operations
+//! (`and`, `or`, `xor`, `not`), giving boolean arrays.
 //!
-//! - Operands align and broadcast as in arithmetic (inner join on labels, by name).
-//! - Numbers in different units of a kind are converted (`m` against `km`, °C against K as
-//!   temperatures), by dividing by the scale (into the larger unit) when it is a whole number:
-//!   `16100 m == 16.1 km` then holds exactly as the decimals read. Data with a unit compares
-//!   with unitless data only when the unitless side is the scalar 0 and the unit is
-//!   ratio-scale or logarithmic: zero is the same in every such unit (0 W m⁻² in any flux
-//!   unit), but not in °C or `days since …`, where a bare number has no meaning (pint's rule).
-//! - Text, dates, CF dates (same calendar) and durations compare with their own kind; booleans
-//!   with booleans; integers exactly.
-//! - Complex numbers compare for equality (`==`, `!=`) with complex and real numbers; they
-//!   have no order, so `<`, `<=`, `>`, `>=` are errors.
-//! - NaN and NaT compare false, except `!=`, which is true (numpy). A complex number is NaN
-//!   when either part is.
-//! - The result has no unit; attributes and coordinates as in arithmetic. Comparing lazy
-//!   data with a scalar stays lazy; two lazy arrays are read.
+//! - Operands are aligned and broadcast as in arithmetic, by an inner join on labels, by name.
+//! - Numbers in different units of one kind are converted, such as `m` against `km`, or °C against
+//!   K as temperatures.
+//!   The conversion divides by the scale into the larger unit when the scale is a whole number, so
+//!   `16100 m == 16.1 km` holds exactly, as the decimals read.
+//! - Data with a unit compares with unitless data only when the unitless side is the scalar 0 and
+//!   the unit is ratio-scale or logarithmic, which is the rule of pint.
+//!   Zero is the same in every such unit, such as 0 W m⁻² in any flux unit.
+//!   It is not the same in °C or `days since …`, where a bare number has no meaning.
+//! - Text, dates, CF dates in the same calendar, and durations compare with values of their own
+//!   kind.
+//!   Booleans compare with booleans, and integers compare exactly.
+//! - Complex numbers compare for equality (`==`, `!=`) with complex and real numbers.
+//!   They have no order, so `<`, `<=`, `>` and `>=` are errors.
+//! - NaN and NaT compare false, except under `!=`, which gives true, as in NumPy.
+//!   A complex number is NaN when either part is NaN.
+//! - The result has no unit, and its attributes and coordinates are as in arithmetic.
+//!   A comparison of lazy data with a scalar stays lazy, whereas two lazy arrays are read.
 //! - Logical operations take booleans without units.
 
 use annoray_units::{Converter, Unit, UnitKind, UnitPolicy};
@@ -47,7 +50,7 @@ pub enum CmpOp {
 }
 
 impl CmpOp {
-    /// The comparison with operands swapped (`a < b` is `b > a`).
+    /// Return the comparison with its operands swapped: `a < b` is `b > a`.
     #[must_use]
     pub const fn swapped(self) -> Self {
         match self {
@@ -87,8 +90,8 @@ fn bad_shape(e: ndarray::ShapeError) -> CoreError {
     CoreError::InvalidReduction(e.to_string())
 }
 
-/// `x op y` elementwise over the broadcast shape; `missing` values compare false (true for
-/// `!=`).
+/// Compute `x op y` elementwise over the broadcast shape.
+/// `missing` values compare false, or true for `!=`.
 #[allow(clippy::too_many_arguments)]
 fn zip_cmp<T: PartialOrd + Sync>(
     x: ArrayViewD<'_, T>,
@@ -122,13 +125,14 @@ fn zip_cmp<T: PartialOrd + Sync>(
     Ok(zip.map_collect(f))
 }
 
-/// Elements above which comparisons are split across threads.
+/// The number of elements above which comparisons are split across threads.
 #[cfg(feature = "rayon")]
 const PAR_ELEMENTS: usize = 1 << 16;
 
-/// `a op s` for numeric `a` against the number `s` (both in `f64`, `a` converted by `conv`
-/// element by element, nothing materialized); NaN compares false (true for `!=`). `None`
-/// for non-numeric `a`.
+/// Compute `a op s` for numeric `a` against the number `s`, both as `f64`, with `a` converted by
+/// `conv` element by element and nothing materialized.
+/// NaN compares false, or true for `!=`.
+/// Returns `None` for an `a` that is not numeric.
 fn cmp_scalar(
     a: &TypedArray<View<'_>>,
     conv: Option<&Converter>,
@@ -206,7 +210,7 @@ fn ints(t: &TypedArray<View<'_>>) -> Option<ArrayD<i128>> {
     })
 }
 
-/// CF dates as nanoseconds since 1970-01-01 in their (common) calendar; NaT as `None`.
+/// Return CF dates as nanoseconds since 1970-01-01 in their common calendar, with NaT as `None`.
 fn cf_keys(
     a: &ArrayViewD<'_, annoray_units::CfDate>,
     cal: annoray_units::Calendar,
@@ -231,7 +235,7 @@ fn first_calendar(a: &ArrayViewD<'_, annoray_units::CfDate>) -> Option<annoray_u
     a.iter().find(|d| !d.is_nat()).map(|d| d.calendar())
 }
 
-/// `a op b` on raw data (units already planned into the converters).
+/// Compute `a op b` on raw data, with the units already planned into the converters.
 #[allow(clippy::too_many_arguments)]
 fn compute(
     op: CmpOp,
@@ -324,12 +328,12 @@ fn compute(
     }
 }
 
-/// Whether `v` is the scalar zero (any numeric type).
+/// Return whether `v` is the scalar zero, of any numeric type.
 fn is_scalar_zero<R: Repr>(v: &crate::VariableBase<R>) -> bool {
     v.ndim() == 0 && !v.is_lazy() && v.to_f64().is_ok_and(|a| a.iter().all(|x| *x == 0.0))
 }
 
-/// Conversions for comparing `lhs` with `rhs`: `(lhs, rhs)` converters.
+/// Return the converters `(lhs, rhs)` for comparing `lhs` with `rhs`.
 fn plan_units<S: Repr, R: Repr>(
     lhs: &DataArrayBase<S>,
     rhs: &DataArrayBase<R>,
@@ -368,7 +372,7 @@ fn plan_units<S: Repr, R: Repr>(
     }
 }
 
-/// Coordinates of shared dimensions must agree (after alignment).
+/// Check that the coordinates of shared dimensions agree after alignment.
 fn check_coords<S: Repr, R: Repr>(a: &DataArrayBase<S>, b: &DataArrayBase<R>) -> Result<()> {
     for d in a.dims().iter().filter(|d| b.dims().contains(d)) {
         if let (Some(x), Some(y)) = (a.coords().get(d), b.coords().get(d))
@@ -385,11 +389,12 @@ fn bool_var(dims: Vec<Name>, data: ArrayD<bool>) -> Result<Variable> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// `self op rhs`, elementwise, as booleans; see the module notes.
+    /// Compute `self op rhs` elementwise, as booleans; see the module documentation.
     ///
     /// # Errors
-    /// Unit errors (incompatible units, a bare nonzero number against data with a unit);
-    /// [`CoreError::UnsupportedDType`] for operands of different kinds; alignment errors.
+    /// Unit errors, for incompatible units or a bare nonzero number against data with a unit.
+    /// [`CoreError::UnsupportedDType`] for operands of different kinds.
+    /// Alignment errors.
     pub fn compare<R: Repr>(&self, op: CmpOp, rhs: &DataArrayBase<R>) -> Result<DataArray> {
         let p = plan(&[Obj::of_array(self), Obj::of_array(rhs)], Join::Inner)?;
         if !p.is_noop() {
@@ -452,11 +457,12 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// `self op rhs` on booleans, elementwise (aligned and broadcast as in arithmetic).
+    /// Compute `self op rhs` elementwise on booleans, aligned and broadcast as in arithmetic.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for non-boolean operands; unit errors for operands with
-    /// units; alignment errors.
+    /// [`CoreError::UnsupportedDType`] for operands that are not boolean.
+    /// Unit errors for operands with units.
+    /// Alignment errors.
     pub fn logical<R: Repr>(&self, op: LogicOp, rhs: &DataArrayBase<R>) -> Result<DataArray> {
         let p = plan(&[Obj::of_array(self), Obj::of_array(rhs)], Join::Inner)?;
         if !p.is_noop() {
@@ -519,10 +525,10 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// Logical negation of booleans (`~`); lazy data stays lazy.
+    /// Return the logical negation of booleans (`~`); lazy data stays lazy.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for non-boolean data.
+    /// [`CoreError::UnsupportedDType`] for data that is not boolean.
     pub fn logical_not(&self) -> Result<DataArray> {
         if self.dtype() != DType::Bool {
             return Err(CoreError::UnsupportedDType {
@@ -559,14 +565,14 @@ impl<S: Repr> DataArrayBase<S> {
 
 // ----- comparison methods and logical operators -----
 
-/// The right operand of a comparison method ([`DataArrayBase::gt`] and friends): a data
-/// array, a plain number (unitless: only 0 compares with data that has a ratio-scale unit) or
-/// a quantity (converted into the data's unit).
+/// The right operand of a comparison method, such as [`DataArrayBase::gt`].
+/// It is a data array, a plain number, or a quantity, which is converted into the unit of the data.
+/// A plain number is unitless, so only 0 compares with data that has a ratio-scale unit.
 pub trait Comparand {
-    /// `lhs op self`.
+    /// Compute `lhs op self`.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::compare`].
+    /// The same errors as [`DataArrayBase::compare`].
     fn compared_with<S: Repr>(self, lhs: &DataArrayBase<S>, op: CmpOp) -> Result<DataArray>;
 }
 
@@ -590,60 +596,61 @@ impl<K: annoray_units::Kind> Comparand for &annoray_units::Quantity<K> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// `self < rhs`, elementwise ([`compare`](Self::compare) with [`CmpOp::Lt`]). Rust's `<`
-    /// cannot return an array (`PartialOrd` gives a `bool`), hence the method.
+    /// Compute `self < rhs` elementwise, as [`compare`](Self::compare) with [`CmpOp::Lt`].
+    /// The method exists because Rust's `<` cannot return an array: `PartialOrd` gives a `bool`.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn lt(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Lt)
     }
 
-    /// `self <= rhs`, elementwise.
+    /// Compute `self <= rhs` elementwise.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn le(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Le)
     }
 
-    /// `self > rhs`, elementwise.
+    /// Compute `self > rhs` elementwise.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn gt(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Gt)
     }
 
-    /// `self >= rhs`, elementwise.
+    /// Compute `self >= rhs` elementwise.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn ge(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Ge)
     }
 
-    /// `self == rhs`, elementwise (named apart from `PartialEq::eq`, which would compare whole
-    /// arrays into one `bool`).
+    /// Compute `self == rhs` elementwise.
+    /// The name differs from `PartialEq::eq`, which compares whole arrays into one `bool`.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn eq_elem(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Eq)
     }
 
-    /// `self != rhs`, elementwise (NaN != NaN is true).
+    /// Compute `self != rhs` elementwise; `NaN != NaN` is true.
     ///
     /// # Errors
-    /// As for [`compare`](Self::compare).
+    /// The same errors as [`compare`](Self::compare).
     pub fn ne_elem(&self, rhs: impl Comparand) -> Result<DataArray> {
         rhs.compared_with(self, CmpOp::Ne)
     }
 }
 
-/// `&`, `|`, `^` on boolean arrays, as for arithmetic: between references, and with a
-/// `Result` on either side (Rust's orphan rule rules out `Result op Result`, so borrow one:
-/// `(&a.gt(lo)? & a.lt(hi))?`).
+/// Implements `&`, `|` and `^` on boolean arrays as for arithmetic: between references, and with a
+/// `Result` on either side.
+/// Rust's orphan rule rules out `Result op Result`, so one operand is borrowed:
+/// `(&a.gt(lo)? & a.lt(hi))?`.
 macro_rules! impl_logic {
     ($($tr:ident $m:ident $op:ident),*) => {$(
         impl<S: Repr, R: Repr> std::ops::$tr<&DataArrayBase<R>> for &DataArrayBase<S> {
@@ -669,7 +676,7 @@ macro_rules! impl_logic {
 
 impl_logic!(BitAnd bitand And, BitOr bitor Or, BitXor bitxor Xor);
 
-/// `!mask`: logical not of a boolean array.
+/// Computes `!mask`, the logical negation of a boolean array.
 impl<S: Repr> std::ops::Not for &DataArrayBase<S> {
     type Output = Result<DataArray>;
     fn not(self) -> Result<DataArray> {

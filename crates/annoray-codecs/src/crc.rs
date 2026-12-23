@@ -1,5 +1,5 @@
-//! CRC-32 (IEEE, as gzip and zlib's `crc32`) and CRC-32C (Castagnoli, Zarr v3's `crc32c`
-//! codec), table-driven.
+//! Table-driven CRC-32 (IEEE, as in gzip and the `crc32` of zlib) and CRC-32C (Castagnoli, as in
+//! the `crc32c` codec of Zarr v3).
 
 // Evaluated at compile time: an out-of-range index or overflow is a build error, not a panic.
 #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
@@ -32,13 +32,13 @@ fn run(t: &[u32; 256], data: &[u8]) -> u32 {
     !c
 }
 
-/// CRC-32 (IEEE 802.3) of `data`.
+/// The CRC-32 (IEEE 802.3) of `data`.
 #[must_use]
 pub fn crc32(data: &[u8]) -> u32 {
     run(&IEEE, data)
 }
 
-/// CRC-32C (Castagnoli) of `data`.
+/// The CRC-32C (Castagnoli) of `data`.
 #[must_use]
 pub fn crc32c(data: &[u8]) -> u32 {
     run(&CASTAGNOLI, data)

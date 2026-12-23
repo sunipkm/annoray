@@ -1,4 +1,4 @@
-//! xarray-style `Display` for variables, data arrays and datasets.
+//! The xarray-style `Display` for variables, data arrays and datasets.
 
 use std::fmt::{self, Display, Write as _};
 
@@ -9,7 +9,7 @@ use crate::{Attrs, DType, Element, NaT, Name, Repr, TypedArray, VariableBase};
 
 const PREVIEW: usize = 6;
 
-/// In-memory bytes per element of a dtype.
+/// Return the in-memory size of one element of a data type, in bytes.
 fn dtype_size(d: DType) -> usize {
     match d {
         DType::I8 | DType::U8 | DType::Bool => 1,
@@ -24,12 +24,12 @@ fn dtype_size(d: DType) -> usize {
     }
 }
 
-/// Bytes the variable occupies (or will, once loaded) — never forces a read.
+/// Return the bytes that the variable occupies, or will occupy once loaded, without reading it.
 fn nbytes<S: Repr>(v: &VariableBase<S>) -> usize {
     dtype_size(v.dtype()).saturating_mul(v.len())
 }
 
-/// The values, or xarray's placeholder for data not read yet.
+/// Return the values, or the placeholder of xarray for data that has not been read.
 fn body<S: Repr>(v: &VariableBase<S>) -> String {
     match v.typed() {
         Ok(t) if !v.is_lazy() => match (&t, v.time_zone()) {
@@ -40,7 +40,8 @@ fn body<S: Repr>(v: &VariableBase<S>) -> String {
     }
 }
 
-/// An instant as a wall-clock time in `zone` with its offset: `2024-05-11 03:00:00-04:00`.
+/// Format an instant as a wall-clock time in `zone` with its offset, such as
+/// `2024-05-11 03:00:00-04:00`.
 fn local_text(t: annoray_units::Instant, zone: &annoray_units::TimeZone) -> String {
     if t.is_nat() {
         return "NaT".to_owned();
@@ -54,9 +55,9 @@ fn local_text(t: annoray_units::Instant, zone: &annoray_units::TimeZone) -> Stri
     format!("{local}{sign}{:02}:{:02}", a / 3600, a / 60 % 60)
 }
 
-/// The values of in-memory data, with NaT spelled out.
+/// Format the values of in-memory data, with NaT spelled out.
 fn body_of<S: Repr>(t: &TypedArray<S>) -> String {
-    /// Times as text, with NaT spelled out.
+    /// Format times as text, with NaT spelled out.
     fn times<T: NaT + Display, D: ndarray::Data<Elem = T>>(
         x: &ndarray::ArrayBase<D, ndarray::IxDyn>,
     ) -> String {
@@ -96,7 +97,7 @@ fn human_bytes(n: usize) -> String {
     }
 }
 
-/// Up to `PREVIEW` values, flattened, with `...` if there are more.
+/// Format up to `PREVIEW` values, flattened, with `...` if there are more.
 fn preview<S: Repr>(a: &TypedArray<S>) -> String {
     fn go<T: Element, D: ndarray::Data<Elem = T>>(
         x: &ndarray::ArrayBase<D, ndarray::IxDyn>,
@@ -158,7 +159,7 @@ fn sizes_tuple<'a>(sizes: impl Iterator<Item = (&'a Name, usize)>) -> String {
     format!("({})", inner.join(", "))
 }
 
-/// One summary line: `  * time     (time) datetime [unit] 2020-01-01 ...`.
+/// Format one summary line, such as `  * time     (time) datetime [unit] 2020-01-01 ...`.
 fn var_line<S: Repr>(
     f: &mut fmt::Formatter<'_>,
     name: &Name,

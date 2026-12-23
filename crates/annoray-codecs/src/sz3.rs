@@ -1,17 +1,21 @@
-//! SZ3 (version 3.1, as the HDF5 SZ3 filter bundled with hdf5plugin writes it) decoding of
-//! `float` and `double` data, bit for bit as the reference decodes.
+//! Decoding of SZ3 (version 3.1, as the HDF5 SZ3 filter bundled with hdf5plugin writes it) for
+//! `float` and `double` data, bit for bit as the reference implementation decodes.
 //!
-//! A compressed buffer is a Zstandard frame (preceded by its decoded length) holding the
-//! predictor's state, a quantizer (error bound, radius and the values it could not predict)
-//! and Huffman-coded quantization indexes, followed by the configuration it was made with and
-//! that configuration's length. Two algorithms decode: interpolation (linear or cubic, level by
-//! level from coarse to fine) and Lorenzo/regression prediction block by block (first- and
-//! second-order Lorenzo, linear regression, or a per-block choice among them; 3-D data through
-//! SZ3's "fast" frontend). With an error bound of 0 the data are stored losslessly.
+//! A compressed buffer is a Zstandard frame, preceded by its decoded length.
+//! The frame holds the state of the predictor, a quantizer (the error bound, the radius and the
+//! values that it could not predict) and Huffman-coded quantization indexes, followed by the
+//! configuration used for compression and the length of that configuration.
+//! Two algorithms are decoded.
+//! Interpolation is linear or cubic, level by level from coarse to fine.
+//! Lorenzo and regression prediction proceeds block by block, with first-order or second-order
+//! Lorenzo, linear regression, or a choice among them per block; 3-D data uses the "fast" frontend
+//! of SZ3.
+//! With an error bound of 0, the data is stored losslessly.
 //!
-//! Not supported: polynomial (second-order) regression, integer data, and the arithmetic coder.
-//! Arithmetic follows the reference's types (`float` stays `float`, constants promote to
-//! `double` where the C++ does), so the values are those HDF5 reads back.
+//! Polynomial (second-order) regression, integer data and the arithmetic coder are not supported.
+//! The arithmetic follows the types of the reference implementation (`float` stays `float`, and
+//! constants are promoted to `double` where the C++ code promotes them), so the values equal those
+//! that HDF5 reads back.
 
 use core::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -24,7 +28,7 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// The floating-point types SZ3 data can be.
+/// The floating-point types that SZ3 data may have.
 pub trait Real:
     Copy
     + Default
@@ -35,19 +39,19 @@ pub trait Real:
     + Div<Output = Self>
     + Neg<Output = Self>
 {
-    /// Bytes per value.
+    /// The number of bytes per value.
     const SIZE: usize;
-    /// `value as Self` (rounded to nearest).
+    /// Convert `value as Self`, rounded to nearest.
     fn from_f64(value: f64) -> Self;
-    /// The value as `f64` (exact).
+    /// The value as `f64`, exactly.
     fn to_f64(self) -> f64;
-    /// A small integer constant (exact).
+    /// A small integer constant, exactly.
     fn small(value: i32) -> Self;
-    /// From little-endian bytes (`SIZE` of them).
+    /// Read a value from `SIZE` little-endian bytes.
     fn from_le(bytes: &[u8]) -> Option<Self>;
-    /// Native-endian bytes.
+    /// The native-endian bytes of the value.
     fn to_ne(self) -> Vec<u8>;
-    /// `self * a + b`, rounded once.
+    /// Compute `self * a + b`, rounded once.
     fn fma(self, a: Self, b: Self) -> Self;
 }
 
@@ -97,7 +101,7 @@ impl Real for f64 {
     }
 }
 
-/// Little-endian fields from a buffer.
+/// A reader of little-endian fields from a buffer.
 struct Rd<'a> {
     b: &'a [u8],
     at: usize,
@@ -152,7 +156,8 @@ impl<'a> Rd<'a> {
         T::from_le(self.bytes(T::SIZE)?).ok_or_else(err)
     }
 
-    /// `n` values, after checking the buffer holds them (so a corrupt count cannot allocate).
+    /// Read `n` values, after checking that the buffer holds them, so that a corrupt count cannot
+    /// cause an allocation.
     fn reals<T: Real>(&mut self, n: usize) -> Result<Vec<T>, Error> {
         let bytes = self.bytes(n.checked_mul(T::SIZE).ok_or_else(err)?)?;
         bytes
@@ -172,17 +177,18 @@ struct Node {
     leaf: bool,
 }
 
-/// SZ's Huffman coder of `int`s (SZ 2 and SZ3 share it): a tree stored as child-index
-/// arrays, codes most significant bit first.
+/// The Huffman coder of `int` values that SZ 2 and SZ3 share.
+/// The tree is stored as arrays of child indices, and codes are read most significant bit first.
 pub(crate) struct Huffman {
     nodes: Vec<Node>,
     offset: i32,
 }
 
 impl Huffman {
-    /// A tree of `count` nodes from `bytes` (its endianness byte, then the child, symbol and
-    /// leaf arrays); the bytes it took. `swap`: the writer's integers are big-endian (SZ 2
-    /// records the writer's byte order; SZ3 assumes the reader's).
+    /// Read a tree of `count` nodes from `bytes` (its endianness byte, then the child, symbol and
+    /// leaf arrays), and returns the number of bytes read.
+    /// The flag `swap` states that the integers of the writer are big-endian; SZ 2 records the byte
+    /// order of the writer, while SZ3 assumes the byte order of the reader.
     pub(crate) fn tree(bytes: &[u8], count: usize, swap: bool) -> Result<(Self, usize), Error> {
         if count == 0 {
             return Err(err());
@@ -290,7 +296,7 @@ impl Huffman {
         Ok((Self { nodes, offset: 0 }, len))
     }
 
-    /// `n` symbols from the code bits (most significant first).
+    /// Decode `n` symbols from the code bits, most significant first.
     pub(crate) fn decode_bits(&self, bits: &[u8], n: usize) -> Result<Vec<i32>, Error> {
         let root = self.nodes.first().ok_or_else(err)?;
         if root.leaf {
@@ -317,7 +323,8 @@ impl Huffman {
         Ok(out)
     }
 
-    /// SZ3's form: the symbol offset, the node count (big-endian) and another word, the tree.
+    /// Read the tree in the form of SZ3: the symbol offset, the node count (big-endian), another
+    /// word, and the tree.
     fn load(rd: &mut Rd<'_>) -> Result<Self, Error> {
         let offset = rd.i32()?;
         let head = rd.bytes(8)?;
@@ -335,7 +342,7 @@ impl Huffman {
         Ok(tree)
     }
 
-    /// SZ3's form: the code's length in bytes, then the code.
+    /// Decode in the form of SZ3: the length of the code in bytes, then the code.
     fn decode(&self, rd: &mut Rd<'_>, n: usize) -> Result<Vec<i32>, Error> {
         let encoded = rd.usize()?;
         let root = self.nodes.first().ok_or_else(err)?;
@@ -349,8 +356,8 @@ impl Huffman {
 
 // ----- quantizer -----
 
-/// SZ3's linear quantizer: indexes around `radius` in steps of twice the error bound, 0 for
-/// values stored as they are.
+/// The linear quantizer of SZ3: indexes around `radius` in steps of twice the error bound, with 0
+/// for values stored unchanged.
 struct Quant<T> {
     eb: f64,
     radius: i32,
@@ -452,7 +459,7 @@ fn config(data: &[u8]) -> Result<(Config, usize), Error> {
     ))
 }
 
-/// SZ3's lossless stage: the decoded length, then a Zstandard frame.
+/// Undo the lossless stage of SZ3: the decoded length, then a Zstandard frame.
 fn unzstd(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let mut rd = Rd::new(data);
     let len = rd.usize()?;
@@ -489,8 +496,9 @@ fn put<T: Real>(data: &mut [T], i: usize, v: T) -> Result<(), Error> {
     Ok(())
 }
 
-/// Evaluate a Lorenzo formula: terms `(coefficient, offsets back per dimension)`, summed left
-/// to right as the reference's expression (a coefficient of ±1 is no multiplication).
+/// Evaluate a Lorenzo formula of terms `(coefficient, offsets back per dimension)`, summed left to
+/// right as in the expression of the reference implementation.
+/// A coefficient of ±1 involves no multiplication.
 #[allow(clippy::arithmetic_side_effects)] // floating point (f32/f64) only
 fn lorenzo_eval<T: Real>(terms: &[(i32, &[usize])], value: impl Fn(&[usize]) -> T) -> T {
     let mut acc = T::default();
@@ -593,7 +601,8 @@ fn lorenzo_terms(nd: usize, layers: u8) -> &'static [(i32, &'static [usize])] {
     }
 }
 
-/// A Lorenzo prediction at global position `pos` (values before the array's start are 0).
+/// A Lorenzo prediction at the global position `pos`, where values before the start of the array
+/// are 0.
 fn lorenzo_at<T: Real>(data: &[T], pos: &[usize], st: &[usize], nd: usize, layers: u8) -> T {
     lorenzo_eval(lorenzo_terms(nd, layers), |off| {
         let mut flat = 0usize;
@@ -609,7 +618,7 @@ fn lorenzo_at<T: Real>(data: &[T], pos: &[usize], st: &[usize], nd: usize, layer
 
 // ----- Lorenzo/regression: general frontend -----
 
-/// The predictors of a block (the composed predictor's members, in their order).
+/// The predictors of a block: the members of the composed predictor, in their order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pred {
     Lorenzo1,
@@ -617,7 +626,7 @@ enum Pred {
     Regression,
 }
 
-/// The linear regression predictor's coefficients, recovered block by block.
+/// The coefficients of the linear regression predictor, recovered block by block.
 struct Regression<T> {
     linear: Quant<T>,
     independent: Quant<T>,
@@ -660,7 +669,8 @@ impl<T: Real> Regression<T> {
         Ok(q)
     }
 
-    /// Recover the next block's coefficients (predicted by the previous block's).
+    /// Recover the coefficients of the next block, which are predicted by those of the previous
+    /// block.
     fn next_block(&mut self, nd: usize) -> Result<(), Error> {
         for i in 0..nd {
             let q = self.take()?;
@@ -1002,8 +1012,9 @@ fn fast_3d<T: Real>(conf: &Config, data: &[u8], limit: usize) -> Result<Vec<T>, 
     Ok(out)
 }
 
-/// SZ's buffered Lorenzo predictions (`b(o)`: the value `o` places back; `d0`, `d1`: the
-/// buffer's plane and row lengths), as `lorenzo_predict_*` in the reference.
+/// The buffered Lorenzo predictions of SZ, as `lorenzo_predict_*` in the reference implementation.
+/// In them, `b(o)` is the value `o` places back, and `d0` and `d1` are the plane and row lengths of
+/// the buffer.
 #[allow(clippy::arithmetic_side_effects)] // floating point (f32/f64) only
 fn meta_lorenzo<T: Real>(b: &impl Fn(usize) -> T, d0: usize, d1: usize, dim: i32, two: bool) -> T {
     let t = T::small;
@@ -1040,7 +1051,7 @@ fn meta_lorenzo<T: Real>(b: &impl Fn(usize) -> T, d0: usize, d1: usize, dim: i32
 
 // ----- interpolation -----
 
-/// Every permutation of `0..n`, in lexicographic order (`std::next_permutation`).
+/// Every permutation of `0..n`, in lexicographic order (as `std::next_permutation` produces them).
 fn permutations(n: usize) -> Vec<Vec<usize>> {
     fn go(prefix: &mut Vec<usize>, left: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         if left.is_empty() {
@@ -1078,7 +1089,7 @@ impl<T: Real> Interp<'_, T> {
         put(&mut self.data, i, v)
     }
 
-    /// The value `k` strides before (negative: after) `d`.
+    /// The value `k` strides before `d`, or after it when `k` is negative.
     fn near(&self, d: usize, k: isize, s: usize) -> Result<T, Error> {
         let delta = k.unsigned_abs().checked_mul(s).ok_or_else(err)?;
         let i = if k < 0 {
@@ -1089,7 +1100,7 @@ impl<T: Real> Interp<'_, T> {
         self.v(i.ok_or_else(err)?)
     }
 
-    /// One line from `begin` to `end` (inclusive) in steps of `stride`.
+    /// Interpolate one line from `begin` to `end`, inclusive, in steps of `stride`.
     #[allow(clippy::arithmetic_side_effects)] // floating point (f32/f64) only
     fn line(&mut self, begin: usize, end: usize, stride: usize) -> Result<(), Error> {
         let n = end
@@ -1160,9 +1171,10 @@ impl<T: Real> Interp<'_, T> {
     }
 }
 
-/// The lines of one block at one level, dimension after dimension in the order `dims`:
-/// along `dims[m]`, at the positions of the other dimensions already known (every
-/// `2 * stride` in those not yet interpolated, every `stride` in those done).
+/// Interpolate the lines of one block at one level, dimension after dimension in the order `dims`.
+/// Along `dims[m]`, the lines lie at the known positions of the other dimensions: every `2 *
+/// stride` in the dimensions not yet interpolated, and every `stride` in those already
+/// interpolated.
 fn interp_block<T: Real>(
     it: &mut Interp<'_, T>,
     begin: &[usize],
@@ -1319,11 +1331,11 @@ fn interpolation<T: Real>(conf: &Config, data: &[u8], limit: usize) -> Result<Ve
     Ok(it.data)
 }
 
-/// Decode an SZ3 buffer of `T`s into native-endian bytes, at most `limit` bytes.
+/// Decode an SZ3 buffer of `T` values into native-endian bytes, at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed buffers; [`Error::Unsupported`] for the features listed
-/// in the module documentation.
+/// [`Error::Corrupt`] for malformed buffers, and [`Error::Unsupported`] for the features that the
+/// module documentation lists.
 pub fn decompress<T: Real>(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let (conf, end) = config(data)?;
     let num = conf

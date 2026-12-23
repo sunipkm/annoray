@@ -1,5 +1,5 @@
-//! The Bitshuffle HDF5 filter (32008) with no compression, LZ4 or Zstandard (the bit
-//! transposition itself is `annoray_codecs::bitshuffle`).
+//! The Bitshuffle HDF5 filter (32008), without compression or with LZ4 or Zstandard.
+//! The bit transposition itself is `annoray_codecs::bitshuffle`.
 
 use crate::Error;
 
@@ -13,13 +13,13 @@ fn err() -> Error {
     corrupt(CODEC)
 }
 
-/// A checked size.
+/// Convert a checked size to `usize`.
 fn z(c: Ck) -> Result<usize, Error> {
     c.usize().ok_or_else(err)
 }
 
-/// Untranspose `data` in blocks of `block` elements; within the last block, elements past the
-/// last multiple of 8 are stored as they are.
+/// Untranspose `data` in blocks of `block` elements.
+/// Within the last block, the elements past the last multiple of 8 are stored unchanged.
 fn untranspose_blocks(data: &[u8], size: usize, block: usize) -> Result<Vec<u8>, Error> {
     let n = data.len().checked_div(size).ok_or_else(err)?;
     if block == 0 {
@@ -46,7 +46,7 @@ fn untranspose_blocks(data: &[u8], size: usize, block: usize) -> Result<Vec<u8>,
     Ok(out)
 }
 
-/// One compressed block of `want` bytes (2 = LZ4, 3 = Zstandard).
+/// Decompress one block of `want` bytes, where `comp` is 2 for LZ4 and 3 for Zstandard.
 fn block_codec(comp: usize, src: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     match comp {
         2 => Ok(annoray_codecs::lz4::block_decompress(src, want)?),
@@ -63,16 +63,16 @@ fn block_codec(comp: usize, src: &[u8], want: usize) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// bitshuffle's default block: 8 KiB of elements, a multiple of 8, at least 128.
+/// The default block of Bitshuffle: 8 KiB of elements, a multiple of 8 and at least 128.
 fn default_block(size: usize) -> usize {
     (8192usize.checked_div(size).unwrap_or(0) / 8)
         .saturating_mul(8)
         .max(128)
 }
 
-/// Decode a chunk written by the Bitshuffle filter. `params` are its client values:
-/// version (2), element size, block size (0 = default), compression (0 none, 2 LZ4,
-/// 3 Zstandard), [level].
+/// Decode a chunk written by the Bitshuffle filter.
+/// The client values `params` are the version (2), the element size, the block size (0 for the
+/// default), the compression (0 for none, 2 for LZ4, 3 for Zstandard) and an optional level.
 pub(crate) fn decompress(data: &[u8], params: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let p = |i: usize| {
         params

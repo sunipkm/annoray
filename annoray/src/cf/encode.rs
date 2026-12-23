@@ -1,4 +1,4 @@
-//! `Dataset` → raw netCDF (the inverse of `decode`), shaped for a target format.
+//! Encodes a `Dataset` into raw netCDF data for a target format, the inverse of `decode`.
 
 use crate::Compress;
 use crate::io::{Format, RawDataset, RawDim, RawVariable, Storage};
@@ -13,18 +13,18 @@ use ndarray::{ArrayD, IxDyn};
 use crate::cf::num::{attr_f64, attr_of, f64_to_int, flip_sign, is_float, is_int, to_f64};
 use crate::cf::{CfError, Result};
 
-/// Options for encoding.
+/// The options of encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct EncodeOptions {
-    /// The target format; decides which types and features are available.
+    /// The target format, which determines the available types and features.
     pub format: Format,
-    /// Compression for variables whose encoding sets none ([`Compress`]).
+    /// The compression of variables whose encoding sets none; see [`Compress`].
     pub compress: Option<Compress>,
 }
 
 impl EncodeOptions {
-    /// Options for a format.
+    /// Return the options for a format.
     #[must_use]
     pub const fn format(format: Format) -> Self {
         Self {
@@ -33,7 +33,7 @@ impl EncodeOptions {
         }
     }
 
-    /// Compress every variable whose encoding sets no compression (see [`Compress`]).
+    /// Compress every variable whose encoding sets no compression; see [`Compress`].
     #[must_use]
     pub const fn compress(mut self, c: Compress) -> Self {
         self.compress = Some(c);
@@ -41,7 +41,7 @@ impl EncodeOptions {
     }
 }
 
-/// `c` applied to an encoded variable whose encoding set no compression.
+/// Apply `c` to an encoded variable whose encoding set no compression.
 fn default_compression(raw: &mut RawVariable<'_>, c: &Compress, format: Format) {
     let s = &mut raw.storage;
     let filterable = !raw.dims.is_empty()
@@ -73,7 +73,8 @@ const STEPS: [(&str, i128); 7] = [
     ("nanoseconds", 1),
 ];
 
-/// The coarsest step that divides every offset exactly (xarray's `infer_datetime_units`).
+/// Return the coarsest step that divides every offset exactly, as xarray's `infer_datetime_units`
+/// does.
 fn coarsest_step(offsets: &[i128]) -> (&'static str, i128) {
     STEPS
         .into_iter()
@@ -93,7 +94,8 @@ fn format_ref(d: &CfDate) -> String {
     )
 }
 
-/// Encode dates as numbers, choosing units and calendar like xarray when the encoding has none.
+/// Encode dates as numbers, choosing the units and the calendar as xarray does when the encoding
+/// sets none.
 fn encode_times(
     dates: Vec<CfDate>,
     shape: &[usize],
@@ -183,7 +185,7 @@ fn encode_times(
     Ok(out)
 }
 
-/// Durations as integers in the coarsest exact unit.
+/// Encode durations as integers in the coarsest exact unit.
 fn encode_durations(
     a: &ArrayD<Duration>,
     var: &str,
@@ -230,7 +232,7 @@ fn encode_durations(
     ))
 }
 
-/// Strings as an `NC_CHAR` array with a trailing string-length dimension.
+/// Encode strings as an `NC_CHAR` array with a trailing string-length dimension.
 fn strings_to_chars(a: &ArrayD<String>, var: &str) -> Result<(ArrayD<u8>, usize)> {
     let width = a.iter().map(String::len).max().unwrap_or(0).max(1);
     let mut bytes = Vec::with_capacity(a.len().saturating_mul(width));
@@ -246,7 +248,7 @@ fn strings_to_chars(a: &ArrayD<String>, var: &str) -> Result<(ArrayD<u8>, usize)
     ))
 }
 
-/// Attribute values the classic formats cannot hold, converted losslessly where possible.
+/// Convert attribute values that the classic formats cannot hold, losslessly where possible.
 #[allow(clippy::cast_precision_loss)]
 fn classic_attr(v: &AttrValue, name: &str, format: Format) -> Result<AttrValue> {
     let fits_i32 = |x: i64| i32::try_from(x).is_ok();
@@ -273,8 +275,9 @@ fn classic_attr(v: &AttrValue, name: &str, format: Format) -> Result<AttrValue> 
     })
 }
 
-/// Integers the classic formats lack: unsigned → signed with `_Unsigned`, 64-bit → 32-bit if
-/// every value fits.
+/// Convert integers that the classic formats lack.
+/// Unsigned integers become signed with `_Unsigned`, and 64-bit integers become 32-bit if every
+/// value fits.
 fn classic_data(
     data: TypedArray<Owned>,
     var: &str,
@@ -313,8 +316,8 @@ struct Encoded<'a> {
     char_dim: Option<(Name, usize)>,
 }
 
-/// Values on their way to the disk: borrowed from the variable until an encoding step changes
-/// them (most variables are written as they are, so most are never copied).
+/// Values on their way to the disk, borrowed from the variable until an encoding step changes them.
+/// Most variables are written as they are, so most are never copied.
 enum Vals<'a> {
     Owned(TypedArray<Owned>),
     Borrowed(TypedArray<View<'a>>),
@@ -335,7 +338,7 @@ impl<'a> Vals<'a> {
         }
     }
 
-    /// The values, owned (copied if borrowed), for a step that changes them.
+    /// Return the values owned, copied if they are borrowed, for a step that changes them.
     fn into_owned(self) -> TypedArray<Owned> {
         match self {
             Self::Owned(a) => a,
@@ -351,16 +354,17 @@ impl<'a> Vals<'a> {
     }
 }
 
-/// Where a slab sits in its variable: BitGroom quantization alternates by position in the
-/// whole array.
+/// The position of a slab in its variable.
+/// BitGroom quantization alternates by position in the whole array.
 #[derive(Clone, Copy)]
 struct At<'b> {
     start: &'b [usize],
     full: &'b [usize],
 }
 
-/// `t` quantized as `enc` asks (netCDF-C's algorithms, netCDF4-python's
-/// `least_significant_digit`); `fill` values are left as they are.
+/// Quantize `t` as `enc` requests, with the algorithms of netCDF-C or netCDF4-python's
+/// `least_significant_digit`.
+/// `fill` values are left as they are.
 fn quantized(
     t: TypedArray<Owned>,
     enc: &crate::Encoding,
@@ -622,9 +626,10 @@ fn encode_var<'a, R: Repr>(
     })
 }
 
-/// Whether `v` can be encoded slice by slice: its encoding must not depend on all of its
-/// values (string widths, duration units and unset time units do; and without 64-bit
-/// integers the stored type of times depends on whether any is NaT).
+/// Return whether `v` can be encoded slice by slice, which requires that its encoding does not
+/// depend on all of its values.
+/// String widths, duration units and unset time units depend on all values.
+/// Without 64-bit integers, the stored type of times depends on whether any time is NaT.
 fn encodable_lazily<R: Repr>(v: &VariableBase<R>, format: Format) -> bool {
     v.is_lazy()
         && !v.is_empty()
@@ -637,10 +642,8 @@ fn encodable_lazily<R: Repr>(v: &VariableBase<R>, format: Format) -> bool {
         }
 }
 
-/// Encode `v`, lazily when possible: its attributes and stored type come from encoding its
-/// first element, and its values are encoded as they are read.
-/// One variable CF-encoded on its own (values, attributes, on-disk dimensions), for writing
-/// into an existing file.
+/// Encode one variable on its own with the CF conventions
+/// (values, attributes and on-disk dimensions), for writing into an existing file.
 #[cfg(feature = "netcdf4")]
 pub(crate) fn encode_variable<'a, R: Repr>(
     name: &str,
@@ -650,6 +653,9 @@ pub(crate) fn encode_variable<'a, R: Repr>(
     encode_maybe_lazy(name, v, format).map(|e| e.raw)
 }
 
+/// Encode `v`, lazily when possible.
+/// Its attributes and stored type come from encoding its first element, and its values are
+/// encoded as they are read.
 fn encode_maybe_lazy<'a, R: Repr>(
     name: &str,
     v: &'a VariableBase<R>,
@@ -702,7 +708,7 @@ fn encode_maybe_lazy<'a, R: Repr>(
     })
 }
 
-/// A lazy variable encoded slice by slice as it is read (for writing without loading).
+/// A lazy variable encoded slice by slice as it is read, for writing without loading it.
 #[derive(Debug)]
 struct EncodeSource {
     inner: std::sync::Arc<dyn LazySource>,
@@ -761,8 +767,8 @@ impl LazySource for EncodeSource {
 /// Encode a dataset for writing in `opts.format`.
 ///
 /// # Errors
-/// [`CfError`] if values cannot be represented (e.g. NaN in integer data without a fill value,
-/// 64-bit integers too large for a netCDF-3 file).
+/// [`CfError`] if values cannot be represented, such as NaN in integer data without a fill value,
+/// or 64-bit integers too large for a netCDF-3 file.
 ///
 /// Values written unchanged are borrowed from `ds`, not copied.
 pub fn encode<'a, S: Repr>(ds: &'a DatasetBase<S>, opts: &EncodeOptions) -> Result<RawDataset<'a>> {

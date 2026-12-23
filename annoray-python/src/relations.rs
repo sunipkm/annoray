@@ -1,5 +1,5 @@
-//! Whole-object comparison (`equals`, `identical`, `broadcast_equals`), broadcasting
-//! (`broadcast`, `broadcast_like`) and `cov`/`corr`.
+//! Implements whole-object comparison (`equals`, `identical`, `broadcast_equals`).
+//! It also implements broadcasting (`broadcast`, `broadcast_like`), `cov` and `corr`.
 
 use annoray::{DataArray, Name};
 use pyo3::exceptions::PyTypeError;
@@ -19,8 +19,10 @@ fn names(exclude: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String>> {
 
 #[pymethods]
 impl PyDataArray {
-    /// Same dimensions, coordinates and values (units converted: 1 km equals 1000 m; NaN
-    /// equals NaN). Names and attributes are not compared. `False` for a non-DataArray.
+    /// Test whether `other` has the same dimensions, coordinates and values.
+    /// Units are converted, so 1 km equals 1000 m, and NaN equals NaN.
+    /// Names and attributes are not compared.
+    /// The result is `False` if `other` is not a `DataArray`.
     fn equals(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let Ok(o) = other.cast::<PyDataArray>() else {
             return Ok(false);
@@ -30,7 +32,7 @@ impl PyDataArray {
         py.detach(|| self.inner.equals(o)).py_err()
     }
 
-    /// `equals`, and the same units, name and attributes (also of the coordinates).
+    /// Test `equals`, and also the units, name and attributes, those of the coordinates included.
     fn identical(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let Ok(o) = other.cast::<PyDataArray>() else {
             return Ok(false);
@@ -40,7 +42,7 @@ impl PyDataArray {
         py.detach(|| self.inner.identical(o)).py_err()
     }
 
-    /// `equals` once the two are broadcast against each other.
+    /// Test `equals` after the two arrays are broadcast against each other.
     fn broadcast_equals(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let Ok(o) = other.cast::<PyDataArray>() else {
             return Ok(false);
@@ -50,8 +52,8 @@ impl PyDataArray {
         py.detach(|| self.inner.broadcast_equals(o)).py_err()
     }
 
-    /// This array broadcast against `other` (aligned with it, outer join): the missing
-    /// dimensions are added first, with `other`'s lengths and coordinates.
+    /// Broadcast this array against `other`, aligned with it by an outer join.
+    /// The missing dimensions are added first, with the lengths and coordinates of `other`.
     #[pyo3(signature = (other, exclude=None))]
     fn broadcast_like(
         &self,
@@ -72,8 +74,10 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Same variables (any order), each with the same dimensions, coordinates and values
-    /// (units converted; NaN equals NaN). Attributes are not compared.
+    /// Test whether `other` has the same variables in any order.
+    /// Each variable must have the same dimensions, coordinates and values.
+    /// Units are converted, and NaN equals NaN.
+    /// Attributes are not compared.
     fn equals(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let Ok(o) = other.cast::<PyDataset>() else {
             return Ok(false);
@@ -83,7 +87,7 @@ impl PyDataset {
         py.detach(|| self.inner.equals(o)).py_err()
     }
 
-    /// `equals`, and the same units and attributes (global and per variable).
+    /// Test `equals`, and also the units and the attributes, global and per variable.
     fn identical(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let Ok(o) = other.cast::<PyDataset>() else {
             return Ok(false);
@@ -94,7 +98,7 @@ impl PyDataset {
     }
 }
 
-/// Data arrays aligned (outer join) and broadcast against one another.
+/// Align data arrays by an outer join and broadcasts them against one another.
 #[pyfunction]
 #[pyo3(signature = (*args, exclude=None))]
 pub(crate) fn broadcast<'py>(
@@ -121,8 +125,9 @@ pub(crate) fn broadcast<'py>(
     PyTuple::new(py, items)
 }
 
-/// The covariance of `da_a` and `da_b` over `dim` (all dimensions by default), normalised
-/// by the number of valid pairs less `ddof`. Units multiply.
+/// Compute the covariance of `da_a` and `da_b` over `dim`, which defaults to all dimensions.
+/// The covariance is normalized by the number of valid pairs less `ddof`.
+/// Units multiply.
 #[pyfunction]
 #[pyo3(signature = (da_a, da_b, dim=None, ddof=1))]
 pub(crate) fn cov(
@@ -141,7 +146,8 @@ pub(crate) fn cov(
     new_da(py, out)
 }
 
-/// The Pearson correlation of `da_a` and `da_b` over `dim` (all dimensions by default).
+/// Compute the Pearson correlation of `da_a` and `da_b` over `dim`.
+/// `dim` defaults to all dimensions.
 #[pyfunction]
 #[pyo3(signature = (da_a, da_b, dim=None))]
 pub(crate) fn corr(
@@ -190,9 +196,10 @@ fn calendar_options(
 
 #[pymethods]
 impl PyDataArray {
-    /// The data with its time coordinate in another CF calendar: dates that do not exist
-    /// there are dropped; to or from `360_day`, `align_on="date"` or `"year"`; `missing`
-    /// fills the gaps of a regular axis.
+    /// Convert the time coordinate of the data to another CF calendar.
+    /// Dates that do not exist in the target calendar are dropped.
+    /// A conversion to or from `360_day` requires `align_on="date"` or `align_on="year"`.
+    /// `missing` fills the gaps of a regular axis.
     #[pyo3(signature = (calendar, dim="time", align_on=None, missing=None, use_cftime=None))]
     fn convert_calendar(
         &self,
@@ -214,8 +221,8 @@ impl PyDataArray {
 
 #[pymethods]
 impl PyDataset {
-    /// Every variable along the time dimension in another CF calendar; see
-    /// `DataArray.convert_calendar`.
+    /// Convert every variable along the time dimension to another CF calendar.
+    /// The rules are those of `DataArray.convert_calendar`.
     #[pyo3(signature = (calendar, dim="time", align_on=None, missing=None, use_cftime=None))]
     fn convert_calendar(
         &self,

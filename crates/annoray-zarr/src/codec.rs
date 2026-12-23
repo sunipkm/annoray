@@ -1,7 +1,7 @@
-//! The codec pipeline: array→array (`transpose`), one array→bytes (`bytes`, `vlen-utf8`,
-//! `sharding_indexed`), then bytes→bytes (`blosc`, `gzip`, `zlib`, `zstd`, `lz4`, `bz2`,
-//! `shuffle`, `crc32c`). Zarr v2's `order`, `filters` and `compressor` are expressed in the same
-//! pipeline.
+//! The codec pipeline: array-to-array codecs (`transpose`), one array-to-bytes codec (`bytes`,
+//! `vlen-utf8` or `sharding_indexed`), then bytes-to-bytes codecs (`blosc`, `gzip`, `zlib`, `zstd`,
+//! `lz4`, `bz2`, `shuffle` and `crc32c`).
+//! The `order`, `filters` and `compressor` of Zarr v2 are expressed in the same pipeline.
 
 use annoray_codecs::{BloscCodec, BloscShuffle};
 use ndarray::{ArrayD, IxDyn};
@@ -10,44 +10,46 @@ use serde_json::{Value, json};
 use crate::data::{ArrayData, DType, Endian, Fill, map_each};
 use crate::{Error, bad};
 
-/// Upper bound on a decoded variable-length chunk (fixed-size chunks are bounded exactly).
+/// The upper bound on the decoded size of a variable-length chunk; fixed-size chunks are bounded
+/// exactly.
 const VLEN_LIMIT: usize = 1 << 32;
 
 /// One codec of a pipeline.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Codec {
-    /// Axis permutation: encoded axis `i` is decoded axis `order[i]`.
+    /// An axis permutation, where encoded axis `i` is decoded axis `order[i]`.
     Transpose(Vec<usize>),
-    /// Fixed-size elements as bytes in this order.
+    /// Fixed-size elements as bytes in this byte order.
     Bytes(Endian),
-    /// Variable-length UTF-8 (numcodecs `VLenUTF8`): a `u32` count, then `u32` length + text
-    /// per element, little-endian.
+    /// Variable-length UTF-8 text (numcodecs `VLenUTF8`).
+    /// The encoding is a `u32` count, then a `u32` length and the text of each element,
+    /// little-endian.
     VlenUtf8,
-    /// Chunks of chunks in one object, with an index.
+    /// Chunks of inner chunks in one object, with an index.
     Sharding(Box<Sharding>),
-    /// Blosc.
+    /// The Blosc codec.
     Blosc {
-        /// Inner compressor.
+        /// The inner compressor.
         cname: BloscCodec,
-        /// Level, 0–9.
+        /// The compression level, from 0 to 9.
         clevel: u8,
-        /// Shuffle.
+        /// The shuffle that Blosc applies before compression.
         shuffle: BloscShuffle,
-        /// Element size for the shuffle.
+        /// The element size for the shuffle.
         typesize: usize,
     },
-    /// gzip at a level.
+    /// The gzip codec at a level.
     Gzip(u8),
-    /// zlib at a level (v2 / numcodecs).
+    /// The zlib codec at a level (v2 and numcodecs).
     Zlib(u8),
-    /// Zstandard at a level (written at the fastest level).
+    /// Zstandard at a level; the data is written at the fastest level.
     Zstd(i32),
-    /// numcodecs' LZ4.
+    /// The LZ4 codec of numcodecs.
     Lz4,
-    /// bzip2 (read only).
+    /// The bzip2 codec, which is read only.
     Bz2,
-    /// Byte shuffle of elements of this size (numcodecs `Shuffle`).
+    /// The byte shuffle of elements of this size (numcodecs `Shuffle`).
     Shuffle(usize),
     /// A CRC-32C appended to the bytes.
     Crc32c,
@@ -56,11 +58,11 @@ pub enum Codec {
 /// The `sharding_indexed` codec.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sharding {
-    /// Shape of the inner chunks.
+    /// The shape of the inner chunks.
     pub chunk_shape: Vec<usize>,
-    /// Their codecs.
+    /// The codecs of the inner chunks.
     pub codecs: Vec<Codec>,
-    /// Codecs of the index (`bytes` little-endian and `crc32c`, as written).
+    /// The codecs of the index (`bytes` little-endian and `crc32c`, as written).
     pub index_codecs: Vec<Codec>,
     /// Whether the index follows the chunks (`"end"`, the default) or precedes them.
     pub index_at_end: bool,
@@ -107,8 +109,8 @@ fn blosc(
     })
 }
 
-/// A numcodecs compressor or filter (v2 `compressor`/`filters`, or a v3 `numcodecs.*` codec)
-/// as a bytes→bytes codec.
+/// A numcodecs compressor or filter (v2 `compressor` or `filters`, or a v3 `numcodecs.*` codec) as
+/// a bytes-to-bytes codec.
 fn numcodecs(id: &str, c: &Value, typesize: usize) -> Result<Codec, Error> {
     let get = |k: &str| c.get(k).or_else(|| conf(c, k));
     Ok(match id {
@@ -282,8 +284,8 @@ pub(crate) fn to_v3(codecs: &[Codec]) -> Result<Value, Error> {
         .map(Value::Array)
 }
 
-/// The v2 `(filters, compressor)` of a pipeline (`bytes`/`vlen-utf8` first, then at most a
-/// shuffle and a compressor).
+/// The v2 `(filters, compressor)` of a pipeline: `bytes` or `vlen-utf8` first, then at most one
+/// shuffle and one compressor.
 pub(crate) fn to_v2(codecs: &[Codec]) -> Result<(Value, Value), Error> {
     let mut filters = Vec::new();
     let mut compressor = Value::Null;
@@ -503,7 +505,8 @@ fn vlen_decode(bytes: &[u8], shape: &[usize]) -> Result<ArrayData, Error> {
 
 // ----- array transforms -----
 
-/// `data` with axes permuted (`out` axis `i` = `data` axis `order[i]`), in standard layout.
+/// The array `data` with its axes permuted (axis `i` of the result is axis `order[i]` of `data`),
+/// in standard layout.
 pub(crate) fn permute(data: ArrayData, order: &[usize]) -> Result<ArrayData, Error> {
     if order.len() != data.shape().len() || !is_permutation(order) {
         return Err(bad("transpose order does not match the array"));
@@ -529,7 +532,7 @@ fn inverse(order: &[usize]) -> Vec<usize> {
     inv
 }
 
-/// Split a pipeline into array→array, array→bytes and bytes→bytes stages.
+/// Split a pipeline into its array-to-array, array-to-bytes and bytes-to-bytes stages.
 fn stages(codecs: &[Codec]) -> Result<(&[Codec], &Codec, &[Codec]), Error> {
     let at = codecs
         .iter()
@@ -542,7 +545,7 @@ fn stages(codecs: &[Codec]) -> Result<(&[Codec], &Codec, &[Codec]), Error> {
     Ok((pre, mid, post))
 }
 
-/// Decode one stored chunk of `shape` (logical, C order).
+/// Decode one stored chunk of the logical shape `shape`, in C order.
 pub(crate) fn decode(
     codecs: &[Codec],
     mut bytes: Vec<u8>,
@@ -606,7 +609,7 @@ pub(crate) fn decode(
     Ok(data)
 }
 
-/// Encode one chunk (logical shape, C order; already padded to the full chunk).
+/// Encode one chunk of the logical shape, in C order, already padded to the full chunk.
 pub(crate) fn encode(
     codecs: &[Codec],
     data: ArrayData,
@@ -659,7 +662,7 @@ pub(crate) fn encode(
 
 // ----- sharding -----
 
-/// Inner chunks per shard along each axis.
+/// The number of inner chunks per shard along each axis.
 fn grid(shard: &[usize], inner: &[usize]) -> Result<Vec<usize>, Error> {
     if shard.len() != inner.len() {
         return Err(bad("sharding chunk_shape has the wrong rank"));
@@ -679,7 +682,7 @@ fn grid(shard: &[usize], inner: &[usize]) -> Result<Vec<usize>, Error> {
         .collect()
 }
 
-/// The `n`-th position (C order) in a grid.
+/// The `k`-th position, in C order, in a grid.
 fn unravel(mut k: usize, grid: &[usize]) -> Vec<usize> {
     let mut out = vec![0; grid.len()];
     for (slot, g) in out.iter_mut().zip(grid).rev() {

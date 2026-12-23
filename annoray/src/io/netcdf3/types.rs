@@ -1,4 +1,4 @@
-//! netCDF-3 external types and big-endian (de)serialisation of values.
+//! The netCDF-3 external types, and the big-endian serialisation and deserialisation of values.
 
 use crate::io::IoError;
 use crate::{AttrValue, DType, Owned, TypedArray, View};
@@ -27,7 +27,7 @@ pub(crate) enum NcType {
 }
 
 impl NcType {
-    /// The element type values are read as (characters are bytes).
+    /// The element type that values are read as; characters are read as bytes.
     pub(crate) const fn dtype(self) -> DType {
         match self {
             Self::Byte => DType::I8,
@@ -93,7 +93,7 @@ impl NcType {
         )
     }
 
-    /// The external type for an in-memory element type, if the version has one.
+    /// The external type for an in-memory element type, if the format version has one.
     pub(crate) fn of(d: DType, is_char: bool, v: Version) -> Option<Self> {
         let t = match (d, is_char) {
             (DType::U8, true) => Self::Char,
@@ -122,7 +122,7 @@ macro_rules! from_be {
     };
 }
 
-/// Decode `bytes` (exactly `shape.product() * ty.size()` long) into an array.
+/// Decode `bytes`, exactly `shape.product() * ty.size()` long, into an array.
 pub(crate) fn decode_array(
     ty: NcType,
     bytes: &[u8],
@@ -164,7 +164,7 @@ pub(crate) fn decode_array(
     })
 }
 
-/// Decode an attribute's values.
+/// Decode the values of an attribute.
 pub(crate) fn decode_attr(ty: NcType, bytes: &[u8]) -> AttrValue {
     match ty {
         NcType::Char => {
@@ -189,7 +189,7 @@ pub(crate) fn decode_attr(ty: NcType, bytes: &[u8]) -> AttrValue {
     }
 }
 
-/// Big-endian bytes of an array (logical order).
+/// Encode an array as big-endian bytes, in logical order.
 pub(crate) fn encode_array(a: &TypedArray<View<'_>>) -> Option<Vec<u8>> {
     // Row-major, as the file holds it: going through strided values one by one is slow.
     if !crate::array::typed_dispatch!(a, x => x.is_standard_layout()) {
@@ -215,7 +215,7 @@ pub(crate) fn encode_array(a: &TypedArray<View<'_>>) -> Option<Vec<u8>> {
     })
 }
 
-/// An attribute's external type, element count and big-endian bytes.
+/// Encode an attribute as its external type, element count and big-endian bytes.
 pub(crate) fn encode_attr(a: &AttrValue, v: Version) -> Option<(NcType, usize, Vec<u8>)> {
     macro_rules! be {
         ($t:expr, $x:expr) => {
@@ -243,8 +243,9 @@ pub(crate) fn encode_attr(a: &AttrValue, v: Version) -> Option<(NcType, usize, V
     (v == Version::Cdf5 || !out.0.cdf5_only()).then_some(out)
 }
 
-/// One element of the fill value netCDF-C uses for padding: the variable's `_FillValue` if it
-/// has the variable's type, else the type's default fill.
+/// Return one element of the fill value that netCDF-C uses for padding.
+/// It is the `_FillValue` of the variable if that attribute has the type of the variable, and the
+/// default fill value of the type otherwise.
 pub(crate) fn fill_element(ty: NcType, fill_attr: Option<&AttrValue>) -> Vec<u8> {
     let own = fill_attr.and_then(|a| match a {
         AttrValue::I8(v) if ty == NcType::Byte => v.first().map(|x| x.to_be_bytes().to_vec()),

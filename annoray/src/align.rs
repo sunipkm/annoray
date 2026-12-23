@@ -1,17 +1,21 @@
-//! Aligning data arrays and datasets on their dimension coordinates (xarray's `align`).
+//! Aligns data arrays and datasets on their dimension coordinates, as xarray's `align` does.
 //!
-//! For each dimension with a coordinate, the objects' labels are joined (intersection, union,
-//! first, last, or required equal) and every object is reindexed onto the result. Labels
-//! missing from an object become NaN (integer data turns into `f64`) or, for times, NaT;
-//! strings and booleans have no missing value and give an error. Objects whose labels already
-//! match are not touched (lazy data stays unread).
+//! For each dimension with a coordinate, the labels of the objects are joined by intersection, by
+//! union, by the labels of the first or the last object, or by requiring them to be equal.
+//! Every object is then reindexed onto the joined labels.
+//! A label missing from an object becomes NaN, with integer data converted to `f64`, or NaT for
+//! times.
+//! Strings and booleans have no missing value, so a missing label in them is an error.
+//! An object whose labels already match is left unchanged, and its lazy data is not read.
 //!
-//! Labels must have the same element type and unit to be joined: integer and float
-//! coordinates, or `m` and `km`, are an error rather than an implicit cast (xarray compares
-//! integers with floats by value). Convert one side explicitly.
+//! Labels are joined only when they have the same element type and unit.
+//! Integer and float coordinates, or coordinates in `m` and `km`, are an error rather than an
+//! implicit cast, whereas xarray compares integers with floats by value.
+//! One side must be converted explicitly.
 //!
-//! Ordering follows pandas: an inner join keeps the first object's order, an outer join sorts
-//! (unless the indexes are equal or one is empty).
+//! The order of the joined labels follows pandas.
+//! An inner join keeps the order of the first object.
+//! An outer join sorts the labels, unless the indexes are equal or one of them is empty.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -33,16 +37,16 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Join {
-    /// Labels present in every object (the default, as in arithmetic).
+    /// Labels present in every object, the default, as in arithmetic.
     #[default]
     Inner,
     /// Labels present in any object.
     Outer,
-    /// The first object's labels.
+    /// The labels of the first object.
     Left,
-    /// The last object's labels.
+    /// The labels of the last object.
     Right,
-    /// Labels must already be equal; anything else is an error.
+    /// Labels that are already equal in every object; any difference is an error.
     Exact,
 }
 
@@ -55,7 +59,7 @@ pub(crate) enum Key {
 }
 
 impl Key {
-    /// `-0.0` and `0.0` are one label, as are all NaNs.
+    /// Treat `-0.0` and `0.0` as one label, and all NaNs as one label.
     fn norm_bits(v: f64) -> u64 {
         if v.is_nan() {
             f64::NAN.to_bits()
@@ -109,7 +113,7 @@ impl Hash for Key {
     }
 }
 
-/// What alignment needs from one object: its dimension sizes and dimension coordinates.
+/// The parts of one object that alignment requires: its dimension sizes and dimension coordinates.
 pub(crate) struct Obj<'a> {
     pub(crate) sizes: IndexMap<Name, usize>,
     pub(crate) indexes: IndexMap<Name, VariableView<'a>>,
@@ -145,8 +149,8 @@ fn dim_coords<'a, C: Repr + 'a>(
 pub(crate) struct DimPlan {
     /// The joined dimension coordinate.
     coord: Variable,
-    /// Per object: positions of the joined labels in it (`None` inside for a missing label),
-    /// or `None` if the object is already aligned.
+    /// For each object, the positions of the joined labels in it, with `None` for a missing label.
+    /// The entry is `None` if the object is already aligned.
     positions: Vec<Option<Vec<Option<usize>>>>,
 }
 
@@ -170,7 +174,8 @@ fn cannot(dim: &Name, reason: impl Into<String>) -> CoreError {
     }
 }
 
-/// Labels of one index, with what must match across objects for them to be comparable.
+/// The labels of one index, with the properties that must match across objects for the labels to be
+/// comparable.
 fn labels(coord: &VariableView<'_>, dim: &Name) -> Result<(Vec<Key>, String)> {
     let (keys, kind) = match index_keys(coord, dim)? {
         Keys::Num(v) => (v.into_iter().map(Key::F).collect(), "number".to_owned()),
@@ -202,7 +207,8 @@ fn union(a: &[Key], b: &[Key]) -> Vec<Key> {
     all
 }
 
-/// Copy the elements `picks` (object, position) of 1-D coordinates into one array.
+/// Copy the elements `picks`, given as (object, position) pairs, of 1-D coordinates into one
+/// array.
 fn gather(
     sources: &[(usize, TypedArray<crate::View<'_>>)],
     picks: &[(usize, usize)],
@@ -230,7 +236,7 @@ fn gather_as<T: Element>(
     Ok(T::wrap(arr))
 }
 
-/// Work out how to align `objs`.
+/// Plan the alignment of `objs`.
 pub(crate) fn plan(objs: &[Obj<'_>], join: Join) -> Result<Plan> {
     let mut dims: IndexMap<Name, DimPlan> = IndexMap::new();
     let mut names: Vec<Name> = Vec::new();
@@ -370,7 +376,7 @@ pub(crate) fn plan(objs: &[Obj<'_>], join: Join) -> Result<Plan> {
     Ok(Plan { dims })
 }
 
-/// `v` with the elements at `pos` along `dim`, NaN where a position is `None`.
+/// Return `v` with the elements at `pos` along `dim`, and NaN where a position is `None`.
 fn reindex<S: Repr>(v: &VariableBase<S>, dim: &str, pos: &[Option<usize>]) -> Result<Variable> {
     let axis = v.axis(dim)?;
     let overflow = || CoreError::ArithmeticOverflow("reindex");
@@ -452,7 +458,8 @@ fn is_int(d: DType) -> bool {
     )
 }
 
-/// Reindex one variable (data or non-index coordinate) of object `i` along every planned dim.
+/// Reindex one variable of object `i`, a data variable or a non-index coordinate, along every
+/// planned dimension.
 fn apply_var<S: Repr>(v: &VariableBase<S>, plan: &Plan, i: usize) -> Result<Variable> {
     let mut out: Option<Variable> = None;
     for (dim, dp) in &plan.dims {
@@ -470,7 +477,7 @@ fn apply_var<S: Repr>(v: &VariableBase<S>, plan: &Plan, i: usize) -> Result<Vari
     Ok(out.unwrap_or_else(|| v.to_owned()))
 }
 
-/// Coordinates of object `i`, with index coordinates replaced by the joined ones.
+/// Return the coordinates of object `i`, with the index coordinates replaced by the joined ones.
 fn apply_coords<'c, C: Repr + 'c>(
     coords: impl Iterator<Item = (&'c Name, &'c VariableBase<C>)>,
     plan: &Plan,
@@ -523,10 +530,11 @@ pub(crate) fn apply_dataset<S: Repr>(
 /// Align data arrays on their dimension coordinates.
 ///
 /// # Errors
-/// [`CoreError::NotAligned`] for [`Join::Exact`] with differing labels;
-/// [`CoreError::CannotAlign`] for coordinates of different types or units, duplicate labels, or
-/// a dimension without a coordinate whose length disagrees; [`CoreError::UnsupportedDType`]
-/// when missing labels would need NaN in non-float data.
+/// [`CoreError::NotAligned`] for [`Join::Exact`] with labels that differ.
+/// [`CoreError::CannotAlign`] for coordinates of different types or units, for duplicate labels, or
+/// for a dimension without a coordinate whose lengths disagree.
+/// [`CoreError::UnsupportedDType`] when a missing label would require NaN in data that is not
+/// floating point.
 pub fn align<S: Repr>(arrays: &[&DataArrayBase<S>], join: Join) -> Result<Vec<DataArray>> {
     let objs: Vec<Obj<'_>> = arrays.iter().map(|a| Obj::of_array(*a)).collect();
     let plan = plan(&objs, join)?;
@@ -540,7 +548,7 @@ pub fn align<S: Repr>(arrays: &[&DataArrayBase<S>], join: Join) -> Result<Vec<Da
 /// Align datasets on their dimension coordinates.
 ///
 /// # Errors
-/// As for [`align`].
+/// The same errors as [`align`].
 pub fn align_datasets<S: Repr>(datasets: &[&DatasetBase<S>], join: Join) -> Result<Vec<Dataset>> {
     let objs: Vec<Obj<'_>> = datasets.iter().map(|d| Obj::of_dataset(*d)).collect();
     let plan = plan(&objs, join)?;

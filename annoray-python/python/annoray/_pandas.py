@@ -1,9 +1,13 @@
-"""pandas and dict conversions (xarray's ``to_pandas``, ``to_series``, ``to_dataframe``,
-``from_series``, ``from_dataframe``, ``to_dict``, ``from_dict``).
+"""Conversions to and from pandas and dicts.
 
-Units travel with the data: in pandas as ``attrs["units"]`` (a string on a Series, a
-column → unit mapping on a DataFrame), in dicts as the ``"units"`` attribute (the
-convention of ``to_xarray`` and netCDF), and are read back from there.
+The conversions follow those of xarray: ``to_pandas``, ``to_series``, ``to_dataframe``,
+``from_series``, ``from_dataframe``, ``to_dict`` and ``from_dict``.
+
+Units travel with the data and are read back from there.
+In pandas, they are stored in ``attrs["units"]``: a string on a Series, and a mapping of
+columns to units on a DataFrame.
+In dicts, they are stored in the ``"units"`` attribute, the convention of ``to_xarray`` and
+netCDF.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ def _full_index(obj: Any, dims: list[str]) -> Any:
 
 
 def _spread(da: DataArray, dims: list[str], sizes: dict[str, int]) -> np.ndarray:
-    """``da``'s values broadcast over ``dims`` (in that order), flattened."""
+    """Return the values of ``da`` broadcast over ``dims``, in that order, and flattened."""
     own = [d for d in dims if d in da.dims]
     values = np.asarray(da.transpose(*own).values) if own else np.asarray(da.values)
     shape = [sizes[d] if d in da.dims else 1 for d in dims]
@@ -119,7 +123,9 @@ def ds_to_pandas(ds: Dataset) -> Any:
 
 
 def _dims_and_values(index: Any, values: Any) -> tuple[list[str], dict[str, Any], Any]:
-    """The dimensions, their labels and the reshaped values of a (multi-)indexed column."""
+    """Return the dimensions, their labels and the reshaped values of an indexed column.
+
+    The column may have a MultiIndex."""
     pd = _pd()
     if isinstance(index, pd.MultiIndex):
         index = index.remove_unused_levels()

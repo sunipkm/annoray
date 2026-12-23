@@ -1,21 +1,23 @@
-//! Vectorized (pointwise) indexing, as xarray's `isel`/`sel` with `DataArray` indexers.
+//! Vectorized (pointwise) indexing, as `isel` and `sel` of xarray with `DataArray` indexers.
 //!
-//! - Each indexer is an integer array with its own dimensions (or a 1-D boolean mask,
-//!   taken as its true positions). Indexers broadcast against each other by name; the
-//!   result picks one element per point of that broadcast shape, so
-//!   `isel_vectorized([("x", ix), ("y", iy)])` with `ix`, `iy` along `points` gives the
-//!   values at `(ix[p], iy[p])` along `points`.
-//! - Result dimensions follow the array's order, each indexed dimension replaced (at its
-//!   position) by its indexer's dimensions not already placed. A dimension of the array that
-//!   is not indexed but that an indexer also has is matched elementwise (xarray turns it
-//!   into `arange`): `isel_vectorized([("x", i)])` with `i` along the array's `y` picks
-//!   `(i[j], j)` along `y`.
-//! - Coordinates along indexed dimensions are indexed alike; the indexers' own coordinates
-//!   are attached (one that disagrees with an existing coordinate of the same name is an
-//!   error, except, for `sel`, the indexed dimensions' coordinates, which the selection
-//!   determines).
+//! - Each indexer is an integer array with its own dimensions, or a 1-D boolean mask, taken as its
+//!   true positions.
+//!   Indexers broadcast against each other by name.
+//!   The result picks one element per point of that broadcast shape, so
+//!   `isel_vectorized([("x", ix), ("y", iy)])` with `ix` and `iy` along `points` gives the values
+//!   at
+//!   `(ix[p], iy[p])` along `points`.
+//! - The result dimensions follow the order of the array, with each indexed dimension replaced (at
+//!   its position) by those dimensions of its indexer that are not already placed.
+//!   A dimension of the array that is not indexed, but that an indexer also has, is matched
+//!   elementwise (xarray converts it into `arange`): `isel_vectorized([("x", i)])` with `i` along
+//!   the `y` of the array picks `(i[j], j)` along `y`.
+//! - Coordinates along indexed dimensions are indexed in the same way.
+//!   The own coordinates of the indexers are attached.
+//!   One that disagrees with an existing coordinate of the same name is an error, except, for
+//!   `sel`, the coordinates of the indexed dimensions, which the selection determines.
 //! - Lazy data is read only within the bounding box of the selected positions.
-//! - `sel_vectorized` turns label arrays (numbers, in the coordinate's unit or as
+//! - `sel_vectorized` converts label arrays (numbers, in the unit of the coordinate or as
 //!   quantities; strings; dates) into positions with the usual `Method` and tolerance.
 
 use indexmap::IndexMap;
@@ -33,14 +35,14 @@ fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::InvalidReduction(reason.into())
 }
 
-/// Positions (normalized) along one dimension, with the indexer's dimensions.
+/// Normalized positions along one dimension, with the dimensions of the indexer.
 #[derive(Clone)]
 struct Ix {
     dims: Vec<Name>,
     pos: ArrayD<usize>,
 }
 
-/// An indexer for `dim` (of length `len`) from an integer array or a 1-D boolean mask.
+/// Build an indexer for `dim` (of length `len`) from an integer array or a 1-D boolean mask.
 fn ix_from<R: Repr>(dim: &Name, len: usize, idx: &VariableBase<R>) -> Result<Ix> {
     let typed = idx.typed()?;
     let ints: ArrayD<i64> = match &typed {
@@ -83,7 +85,8 @@ fn ix_from<R: Repr>(dim: &Name, len: usize, idx: &VariableBase<R>) -> Result<Ix>
     })
 }
 
-/// `var` indexed by those of `ix` along its dimensions; unchanged without any.
+/// Index `var` by those indexers of `ix` that lie along its dimensions; `var` is unchanged if
+/// there are none.
 fn vindex_var<R: Repr>(var: &VariableBase<R>, ix: &IndexMap<Name, Ix>) -> Result<Variable> {
     let mut mine: IndexMap<Name, Ix> = var
         .dims()
@@ -268,7 +271,7 @@ fn vindex_var<R: Repr>(var: &VariableBase<R>, ix: &IndexMap<Name, Ix>) -> Result
     Ok(out)
 }
 
-/// The indexers as positions, checked against `sizes`.
+/// Return the indexers as positions, checked against `sizes`.
 fn indexers<R: Repr>(
     sizes: &IndexMap<Name, usize>,
     given: &[(&str, &DataArrayBase<R>)],
@@ -285,8 +288,8 @@ fn indexers<R: Repr>(
         .collect()
 }
 
-/// The positions a boolean `mask` selects along `dim` (of length `len`): the mask must lie
-/// along `dim` alone, and its coordinates must agree with `coords`.
+/// Return the positions that a boolean `mask` selects along `dim` (of length `len`).
+/// The mask must lie along `dim` alone, and its coordinates must agree with `coords`.
 fn positions_of_mask<C: Repr, R: Repr>(
     coords: &IndexMap<Name, VariableBase<C>>,
     dim: &str,
@@ -321,7 +324,7 @@ fn positions_of_mask<C: Repr, R: Repr>(
         .collect()
 }
 
-/// Attach the indexers' coordinates (skipping `skip`), refusing conflicting ones.
+/// Attach the coordinates of the indexers (skipping `skip`), rejecting conflicting ones.
 fn attach<R: Repr>(
     coords: &mut IndexMap<Name, Variable>,
     given: &[(&str, &DataArrayBase<R>)],
@@ -348,7 +351,7 @@ fn attach<R: Repr>(
     Ok(())
 }
 
-/// Labels of a label array, with its unit as quantities.
+/// Return the labels of a label array, as quantities with its unit.
 fn labels_of<R: Repr>(v: &VariableBase<R>) -> Result<Vec<Label>> {
     let unit = v.unit();
     let num = |x: f64| match unit {
@@ -374,7 +377,7 @@ fn labels_of<R: Repr>(v: &VariableBase<R>) -> Result<Vec<Label>> {
     })
 }
 
-/// Label indexers turned into position arrays (same dimensions and coordinates).
+/// Convert label indexers into position arrays with the same dimensions and coordinates.
 fn positions_of<C: Repr, R: Repr>(
     coords: &IndexMap<Name, VariableBase<C>>,
     given: &[(&str, &DataArrayBase<R>)],
@@ -421,14 +424,16 @@ fn index_coords<C: Repr>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Pointwise selection by integer arrays with their own dimensions (xarray's `isel`
-    /// with `DataArray` indexers); see the module notes.
+    /// Select pointwise by integer arrays with their own dimensions (`isel` of xarray with
+    /// `DataArray`
+    /// indexers); see the module documentation.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`IndexError::OutOfBounds`]; [`CoreError::DimLengthMismatch`]
-    /// for indexers that do not broadcast; [`CoreError::UnsupportedDType`] for non-integer
-    /// positions; [`CoreError::InvalidReduction`] for a multi-dimensional mask or conflicting
-    /// indexer coordinates.
+    /// [`CoreError::NoSuchDim`]; [`IndexError::OutOfBounds`]; [`CoreError::DimLengthMismatch`] for
+    /// indexers that do not broadcast; [`CoreError::UnsupportedDType`] for non-integer positions;
+    /// and
+    /// [`CoreError::InvalidReduction`] for a multi-dimensional mask or conflicting indexer
+    /// coordinates.
     pub fn isel_vectorized<R: Repr>(
         &self,
         given: &[(&str, &DataArrayBase<R>)],
@@ -449,11 +454,13 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// The positions boolean `mask` selects along `dim`, for [`take`](Self::take).
+    /// Return the positions that the boolean `mask` selects along `dim`, for [`take`](Self::take).
     ///
     /// # Errors
-    /// A mask that does not lie along `dim` alone or differs from it in length, or whose
-    /// coordinates differ from this array's; [`CoreError::DTypeMismatch`] for other values.
+    /// An error for a mask that does not lie along `dim` alone, that differs from it in length, or
+    /// whose coordinates differ from those of this array, and [`CoreError::DTypeMismatch`] for
+    /// values
+    /// that are not boolean.
     pub fn mask_positions<R: Repr>(
         &self,
         dim: &str,
@@ -462,8 +469,8 @@ impl<S: Repr> DataArrayBase<S> {
         positions_of_mask(self.coords(), dim, self.variable().len_of(dim)?, mask)
     }
 
-    /// Pointwise selection by label arrays (xarray's `sel` with `DataArray` indexers):
-    /// labels become positions with `method`/`tolerance`, then as
+    /// Select pointwise by label arrays (`sel` of xarray with `DataArray` indexers).
+    /// Labels become positions with `method` and `tolerance`, and the selection then proceeds as
     /// [`isel_vectorized`](Self::isel_vectorized).
     ///
     /// # Errors
@@ -482,7 +489,7 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::isel_vectorized`] of every variable.
+    /// Apply [`DataArrayBase::isel_vectorized`] to every variable.
     ///
     /// # Errors
     /// As for [`DataArrayBase::isel_vectorized`].
@@ -509,7 +516,7 @@ impl<S: Repr> DatasetBase<S> {
         Ok(out)
     }
 
-    /// [`DataArrayBase::mask_positions`] against every variable.
+    /// Apply [`DataArrayBase::mask_positions`] against every variable.
     ///
     /// # Errors
     /// As for [`DataArrayBase::mask_positions`].
@@ -526,7 +533,7 @@ impl<S: Repr> DatasetBase<S> {
         positions_of_mask(self.coords(), dim, len, mask)
     }
 
-    /// [`DataArrayBase::sel_vectorized`] of every variable.
+    /// Apply [`DataArrayBase::sel_vectorized`] to every variable.
     ///
     /// # Errors
     /// As for [`DataArrayBase::sel_vectorized`].

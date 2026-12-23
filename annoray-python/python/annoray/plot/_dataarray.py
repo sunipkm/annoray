@@ -1,7 +1,9 @@
-"""Plots of a DataArray: ``plot`` (dispatch by rank), ``line``, ``step``, ``hist``,
-``scatter``, and the 2-D ``pcolormesh``, ``imshow``, ``contour``, ``contourf``, ``surface``.
+"""Plots of a DataArray.
 
-Signatures and semantics mirror ``xarray.plot``; ``row``/``col`` facet into a
+The plots are ``plot`` (dispatch by rank), ``line``, ``step``, ``hist`` and ``scatter``, and
+the 2-D plots ``pcolormesh``, ``imshow``, ``contour``, ``contourf`` and ``surface``.
+
+Signatures and semantics follow ``xarray.plot``; ``row`` and ``col`` facet into a
 :class:`~annoray.plot.FacetGrid`.
 """
 
@@ -36,7 +38,7 @@ def _values(da: DataArray) -> np.ndarray:
 
 
 def _broadcast(c: DataArray, dims: Sequence[str], shape: Sequence[int]) -> np.ndarray:
-    """A coordinate's values broadcast to an array of ``dims``/``shape``."""
+    """Return the values of a coordinate broadcast to an array of ``dims`` and ``shape``."""
     own = [d for d in dims if d in c.dims]
     v = np.asarray(c.transpose(*own).values) if list(c.dims) != own else _values(c)
     index = tuple(slice(None) if d in c.dims else np.newaxis for d in dims)
@@ -107,9 +109,11 @@ def plot(
     subplot_kws: Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Default plot by rank after dropping length-1 dimensions: 1-D :func:`line`, 2-D
-    :func:`pcolormesh` (:func:`line` with ``hue``), anything else :func:`hist`. ``row`` and
-    ``col`` facet over further dimensions."""
+    """Draw the default plot by rank, after length-1 dimensions are dropped.
+
+    1-D data is drawn with :func:`line`, 2-D data with :func:`pcolormesh` (:func:`line` with
+    ``hue``), and data of any other rank with :func:`hist`.
+    ``row`` and ``col`` facet over further dimensions."""
     darray = u.squeezed(darray, keep=(row, col, hue))
     plot_dims = set(darray.dims) - {row, col, hue}
     ndims = len(plot_dims)
@@ -145,8 +149,9 @@ def plot(
 def _line_data(
     da: DataArray, x: str | None, y: str | None, hue: str | None
 ) -> tuple[DataArray, DataArray, np.ndarray, np.ndarray, DataArray | None, str]:
-    """``(xplt, yplt, xvalues, yvalues, hue coordinate, hue label)``; for 2-D data the
-    values are columns per hue."""
+    """Return ``(xplt, yplt, xvalues, yvalues, hue coordinate, hue label)``.
+
+    For 2-D data, the values are columns per hue."""
     if x is not None and y is not None:
         raise ValueError("Cannot specify both x and y kwargs for line plots.")
     u.check_name(da, x, "x")
@@ -219,9 +224,11 @@ def line(
     _labels: bool = True,
     **kwargs: Any,
 ) -> Any:
-    """Line plot of a 1-D array, or one line per ``hue`` value of a 2-D array
-    (:meth:`matplotlib.axes.Axes.plot`). ``x`` or ``y`` names the coordinate on that axis.
-    Returns the ``Line2D`` list, or a :class:`FacetGrid` with ``row``/``col``."""
+    """Draw a line plot of a 1-D array, or one line per ``hue`` value of a 2-D array.
+
+    The plot uses :meth:`matplotlib.axes.Axes.plot`.
+    ``x`` or ``y`` names the coordinate on that axis.
+    Returns the list of ``Line2D``, or a :class:`FacetGrid` with ``row`` or ``col``."""
     if row or col:
         return _facets(
             darray,
@@ -287,8 +294,9 @@ def step(
     col: str | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Step plot: :func:`line` with ``drawstyle="steps-<where>"`` (``where`` is ``"pre"``,
-    ``"post"`` or ``"mid"``)."""
+    """Draw a step plot: :func:`line` with ``drawstyle="steps-<where>"``.
+
+    ``where`` is ``"pre"``, ``"post"`` or ``"mid"``."""
     if where not in {"pre", "post", "mid"}:
         raise ValueError("'where' argument to step must be 'pre', 'post' or 'mid'")
     if ds is not None:
@@ -317,7 +325,9 @@ def hist(
     ylim: Any = None,
     **kwargs: Any,
 ) -> tuple[Any, Any, Any]:
-    """Histogram of all non-missing values, any rank (:meth:`matplotlib.axes.Axes.hist`)."""
+    """Draw a histogram of all non-missing values, of any rank.
+
+    The plot uses :meth:`matplotlib.axes.Axes.hist`."""
     if darray.ndim == 0 or darray.size == 0:
         raise TypeError("No numeric data to plot.")
     ax = u.get_axis(figsize, size, aspect, ax)
@@ -364,9 +374,11 @@ def scatter(
     subplot_kws: Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Scatter of the values against coordinate ``x`` (default: the first dimension),
-    coloured by ``hue`` (colorbar for numeric, legend for categorical) and sized by
-    ``markersize`` (:meth:`matplotlib.axes.Axes.scatter`)."""
+    """Draw a scatter plot of the values against the coordinate ``x``.
+
+    ``x`` is the first dimension by default.
+    The points are coloured by ``hue``, with a colorbar for numeric values and a legend for
+    categorical ones, and sized by ``markersize`` (:meth:`matplotlib.axes.Axes.scatter`)."""
     if row or col:
         return _facets(
             darray,
@@ -436,7 +448,7 @@ def scatter(
 
 
 def _marker_sizes(s: np.ndarray) -> np.ndarray:
-    """Marker areas spanning 18 to 72 points² over the range of ``s`` (as seaborn)."""
+    """Return marker areas from 18 pt² to 72 pt² over the range of ``s``, as seaborn does."""
     s = s.astype(float)
     lo, hi = np.nanmin(s), np.nanmax(s)
     return 18.0 + (s - lo) / ((hi - lo) or 1.0) * (72.0 - 18.0)
@@ -458,8 +470,10 @@ def _scatter_core(
     norm: Any,
     kwargs: dict[str, Any],
 ) -> Any:
-    """Scatter coloured by ``hue_values``: a colormap and colorbar when numeric, one labelled
-    series per value (and a legend) otherwise."""
+    """Draw a scatter plot coloured by ``hue_values``.
+
+    Numeric values use a colormap and a colorbar; other values give one labelled series per
+    value and a legend."""
     kwargs = dict(kwargs)
     if sizes is not None:
         kwargs["s"] = _marker_sizes(sizes)
@@ -838,7 +852,7 @@ def _plot2d(
 def _infer_xy_rgb(
     da: DataArray, x: str | None, y: str | None, rgb: str | None
 ) -> tuple[str, str, str]:
-    """x, y and the colour dimension of a 3-D array for imshow."""
+    """Return the x, y and colour dimensions of a 3-D array for ``imshow``."""
     if rgb is not None and rgb not in da.dims:
         raise ValueError(f"rgb must be one of {da.dims!r}")
     for name, value in (("x", x), ("y", y)):

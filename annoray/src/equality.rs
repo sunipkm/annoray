@@ -1,23 +1,26 @@
-//! Whole-object comparison (xarray's `equals`, `identical`, `broadcast_equals`).
+//! Whole-object comparison, as xarray's `equals`, `identical` and `broadcast_equals`.
 //!
-//! - `equals`: the same dimensions (in order), coordinates and values. Values in different
-//!   units of a kind are converted (1 km equals 1000 m, with the exactness of comparisons);
-//!   missing values (NaN, NaT) equal each other; values of different kinds (text and
-//!   numbers) are not equal. Names and attributes are not compared.
-//! - `identical`: `equals`, and the same units exactly, names, and attributes (of the
-//!   object and of every variable; NaN attribute values equal each other, as in xarray).
-//! - `broadcast_equals`: `equals` after broadcasting the two against each other.
+//! - `equals` requires the same dimensions, in order, the same coordinates and the same values.
+//!   Values in different units of one kind are converted, so 1 km equals 1000 m, with the exactness
+//!   of comparisons.
+//!   Missing values (NaN, NaT) equal each other.
+//!   Values of different kinds, such as text and numbers, are not equal.
+//!   Names and attributes are not compared.
+//! - `identical` requires what `equals` requires, and also exactly the same units, names and
+//!   attributes, of the object and of every variable.
+//!   NaN attribute values equal each other, as in xarray.
+//! - `broadcast_equals` applies `equals` after broadcasting the two objects against each other.
 //!
-//! Lazy data is compared in slabs within the streaming budget ([`crate::stream_bytes`]),
-//! stopping at the first difference.
+//! Lazy data is compared in slabs within the streaming budget ([`crate::stream_bytes`]), stopping
+//! at the first difference.
 
 use crate::{
     AttrValue, Attrs, CmpOp, CoreError, DataArrayBase, DataArrayView, DatasetBase, Indexer,
     PySlice, Repr, Result, VariableBase,
 };
 
-/// Whether two variables hold the same values (see the module notes); `exact` also requires
-/// the same unit.
+/// Return whether two variables hold the same values, as the module documentation describes.
+/// `exact` also requires the same unit.
 pub(crate) fn same_values<S: Repr, R: Repr>(
     a: &VariableBase<S>,
     b: &VariableBase<R>,
@@ -69,7 +72,7 @@ pub(crate) fn same_values<S: Repr, R: Repr>(
     same_block(a, b)
 }
 
-/// [`same_values`] of data already checked for dimensions and units, read whole.
+/// Apply [`same_values`] to data already checked for dimensions and units, read whole.
 fn same_block<S: Repr, R: Repr>(a: &VariableBase<S>, b: &VariableBase<R>) -> Result<bool> {
     if crate::variables_equal(a, b) {
         return Ok(true);
@@ -88,7 +91,7 @@ fn same_block<S: Repr, R: Repr>(a: &VariableBase<S>, b: &VariableBase<R>) -> Res
         .all(|e, p, q| *e || (*p && *q)))
 }
 
-/// Attribute values equal, with NaN equal to NaN.
+/// Return whether two attribute values are equal, with NaN equal to NaN.
 fn attr_equal(a: &AttrValue, b: &AttrValue) -> bool {
     fn floats<T: num_like::Float>(x: &[T], y: &[T]) -> bool {
         x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p == q || (p.nan() && q.nan()))
@@ -116,7 +119,7 @@ mod num_like {
     }
 }
 
-/// Attribute sets equal (any order; NaN equal to NaN).
+/// Return whether two sets of attributes are equal, in any order, with NaN equal to NaN.
 pub(crate) fn attrs_equal(a: &Attrs, b: &Attrs) -> bool {
     a.len() == b.len()
         && a.iter()
@@ -131,7 +134,7 @@ fn same_variable<S: Repr, R: Repr>(
     Ok(same_values(a, b, identical)? && (!identical || attrs_equal(a.attrs(), b.attrs())))
 }
 
-/// Coordinates of `a` and `b` (as name → variable maps) match one to one.
+/// Return whether the coordinates of `a` and `b`, as maps from name to variable, match one to one.
 fn same_coords<'a, 'b, S: Repr + 'a, R: Repr + 'b>(
     a: impl ExactSizeIterator<Item = (&'a crate::Name, &'a VariableBase<S>)>,
     b: &indexmap::IndexMap<crate::Name, VariableBase<R>>,
@@ -150,8 +153,8 @@ fn same_coords<'a, 'b, S: Repr + 'a, R: Repr + 'b>(
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Whether `other` has the same dimensions, coordinates and values (see the module
-    /// notes).
+    /// Return whether `other` has the same dimensions, coordinates and values, as the module
+    /// documentation describes.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -160,7 +163,8 @@ impl<S: Repr> DataArrayBase<S> {
             && same_coords(self.coords().iter(), other.coords(), false)?)
     }
 
-    /// [`equals`](Self::equals), and the same units, name and attributes.
+    /// Return whether `other` [`equals`](Self::equals) this array and has the same units, name and
+    /// attributes.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -170,11 +174,12 @@ impl<S: Repr> DataArrayBase<S> {
             && same_coords(self.coords().iter(), other.coords(), true)?)
     }
 
-    /// Whether the two are [equal](Self::equals) once broadcast against each other (the
-    /// dimension order of the result of broadcasting).
+    /// Return whether the two arrays are [equal](Self::equals) once broadcast against each other,
+    /// in the dimension order of the result of broadcasting.
     ///
     /// # Errors
-    /// Read errors for lazy data; alignment errors.
+    /// Read errors for lazy data.
+    /// Alignment errors.
     pub fn broadcast_equals<R: Repr>(&self, other: &DataArrayBase<R>) -> Result<bool> {
         let b = match crate::broadcast(&[&self.to_owned(), &other.to_owned()], &[]) {
             Ok(b) => b,
@@ -192,8 +197,8 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Whether `other` has the same variables (any order), each with the same dimensions
-    /// and values (see the module notes).
+    /// Return whether `other` has the same variables, in any order, each with the same dimensions
+    /// and values, as the module documentation describes.
     ///
     /// # Errors
     /// Read errors for lazy data.
@@ -204,7 +209,8 @@ impl<S: Repr> DatasetBase<S> {
         )
     }
 
-    /// [`equals`](Self::equals), and the same units and attributes (global and per variable).
+    /// Return whether `other` [`equals`](Self::equals) this dataset and has the same units and
+    /// attributes, global and per variable.
     ///
     /// # Errors
     /// Read errors for lazy data.

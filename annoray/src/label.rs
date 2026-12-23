@@ -7,16 +7,18 @@ use annoray_units::{CfDate, Duration, Instant, Unit, UnitError};
 
 use crate::CoreError;
 
-/// A coordinate label: what `sel` looks up.
+/// A coordinate label: the value that `sel` looks up.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Label {
-    /// An integer, in the coordinate's unit.
+    /// An integer, in the unit of the coordinate.
     Int(i64),
-    /// A float, in the coordinate's unit.
+    /// A float, in the unit of the coordinate.
     Float(f64),
-    /// A string. On date coordinates it is parsed as an ISO 8601 date, possibly partial
-    /// (`"2020-01"` selects all of January 2020).
+    /// A string.
+    /// On date coordinates it is parsed as an ISO 8601 date, possibly partial: `"2020-01"` selects
+    /// all
+    /// of January 2020.
     Str(String),
     /// A real-world date and time.
     DateTime(Instant),
@@ -24,12 +26,12 @@ pub enum Label {
     CfDate(CfDate),
     /// A duration.
     TimeDelta(Duration),
-    /// A number with an explicit unit; converted into the coordinate's unit before lookup.
+    /// A number with an explicit unit, converted into the unit of the coordinate before lookup.
     Quantity(f64, Unit),
 }
 
 impl Label {
-    /// A value with a unit, e.g. `Label::quantity(2.0, "km")`.
+    /// Create a value with a unit, such as `Label::quantity(2.0, "km")`.
     ///
     /// # Errors
     /// If `unit` does not parse.
@@ -80,7 +82,7 @@ label_from!(
 );
 
 impl<K: annoray_units::Kind> From<annoray_units::Quantity<K>> for Label {
-    /// A quantity, converted into the coordinate's unit before lookup.
+    /// A quantity, converted into the unit of the coordinate before lookup.
     fn from(q: annoray_units::Quantity<K>) -> Self {
         let (v, u) = q.into_parts();
         Self::Quantity(v, u)
@@ -93,39 +95,43 @@ pub enum Method {
     /// Only an exact match.
     #[default]
     Exact,
-    /// The closest value (optionally within a tolerance).
+    /// The closest value, optionally within a tolerance.
     Nearest,
-    /// The last value at or before the label (forward fill). Needs a sorted coordinate.
+    /// The last value at or before the label (forward fill).
+    /// Requires a sorted coordinate.
     Pad,
-    /// The first value at or after the label (back fill). Needs a sorted coordinate.
+    /// The first value at or after the label (back fill).
+    /// Requires a sorted coordinate.
     Backfill,
 }
 
-/// What to select along one dimension, by label.
+/// The selection along one dimension, by label.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LabelIndexer {
-    /// One label. Drops the dimension (except partial date strings, which select a range).
+    /// One label.
+    /// It drops the dimension, except for a partial date string, which selects a range.
     Scalar {
         /// The label.
         label: Label,
-        /// How to match it.
+        /// The method of matching the label.
         method: Method,
-        /// For `Nearest`: the largest acceptable distance.
+        /// For `Nearest`: the largest accepted distance.
         tolerance: Option<Label>,
     },
-    /// A label range, inclusive at both ends as in xarray. Keeps the dimension.
+    /// A label range, inclusive at both ends as in xarray.
+    /// It keeps the dimension.
     Slice {
-        /// First label (inclusive); `None` for the start.
+        /// The first label (inclusive), or `None` for the start.
         start: Option<Label>,
-        /// Last label (inclusive); `None` for the end.
+        /// The last label (inclusive), or `None` for the end.
         stop: Option<Label>,
-        /// Positional step.
+        /// The positional step.
         step: Option<isize>,
     },
 }
 
 impl LabelIndexer {
-    /// Exact match.
+    /// Select by exact match.
     pub fn exact(label: impl Into<Label>) -> Self {
         Self::Scalar {
             label: label.into(),
@@ -133,7 +139,7 @@ impl LabelIndexer {
             tolerance: None,
         }
     }
-    /// Nearest match.
+    /// Select by nearest match.
     pub fn nearest(label: impl Into<Label>) -> Self {
         Self::Scalar {
             label: label.into(),
@@ -141,7 +147,7 @@ impl LabelIndexer {
             tolerance: None,
         }
     }
-    /// Nearest match within `tolerance`.
+    /// Select by nearest match within `tolerance`.
     pub fn nearest_within(label: impl Into<Label>, tolerance: impl Into<Label>) -> Self {
         Self::Scalar {
             label: label.into(),
@@ -149,7 +155,7 @@ impl LabelIndexer {
             tolerance: Some(tolerance.into()),
         }
     }
-    /// Last value at or before `label`.
+    /// Select the last value at or before `label`.
     pub fn pad(label: impl Into<Label>) -> Self {
         Self::Scalar {
             label: label.into(),
@@ -157,7 +163,7 @@ impl LabelIndexer {
             tolerance: None,
         }
     }
-    /// First value at or after `label`.
+    /// Select the first value at or after `label`.
     pub fn backfill(label: impl Into<Label>) -> Self {
         Self::Scalar {
             label: label.into(),
@@ -165,7 +171,7 @@ impl LabelIndexer {
             tolerance: None,
         }
     }
-    /// Inclusive label range.
+    /// Select an inclusive label range.
     pub fn slice(start: Option<Label>, stop: Option<Label>) -> Self {
         Self::Slice {
             start,
@@ -175,12 +181,15 @@ impl LabelIndexer {
     }
 }
 
-/// Conversion into a [`LabelIndexer`]: scalars give exact matches, inclusive ranges give slices.
+/// Conversion into a [`LabelIndexer`]: scalars give exact matches, and inclusive ranges give
+/// slices.
 pub trait IntoLabelIndexer {
     /// Perform the conversion.
     ///
     /// # Errors
-    /// Conversions are infallible today; the `Result` leaves room for checked ones.
+    /// The conversions that annoray implements never fail; the `Result` permits conversions that
+    /// check
+    /// their input.
     fn into_label_indexer(self) -> Result<LabelIndexer, CoreError>;
 }
 
@@ -232,7 +241,7 @@ into_label_indexer!(
     i8, i16, i32, i64, u8, u16, u32, f32, f64, &str, String, Instant, CfDate, Duration
 );
 
-/// How precisely a (possibly partial) date string was written.
+/// The precision to which a date string, possibly partial, was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Resolution {
     Year,

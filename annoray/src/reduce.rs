@@ -1,29 +1,38 @@
-//! Reductions over named dimensions (`sum`, `mean`, `std`, `min`, `argmax`, …), following
-//! numpy and xarray.
+//! Reductions over named dimensions (`sum`, `mean`, `std`, `min`, `argmax` and others), following
+//! NumPy and xarray.
 //!
-//! - **Missing values**: with `skipna` (the default) NaNs are ignored, as numpy's `nan*`
-//!   functions do: an all-NaN sum is 0, an all-NaN mean is NaN. Without it any NaN gives NaN.
+//! - **Missing values**: with `skipna` (the default), NaNs are ignored, as the `nan*` functions of
+//!   NumPy ignore them: an all-NaN sum is 0, and an all-NaN mean is NaN.
+//!   Without `skipna`, any NaN gives NaN.
 //!   Floats can be missing (NaN), and so can times (NaT, see [`NaT`](crate::NaT)), which are
-//!   skipped the same way. (Unlike xarray, whose `min`/`max` of dates do not skip NaT by
-//!   default while its `mean` does.)
-//! - **Rounding**: floating-point sums, means and spreads add values in whatever order is quickest
-//!   (memory order, in fixed blocks), as numpy does, so the last bits can depend on the layout
-//!   and on whether the data was streamed from a file. The same values in the same layout give
-//!   the same bits, whatever the number of threads.
-//! - **Element types**: integer and boolean sums and products are exact (checked) and give
-//!   `i64` (`u64` for unsigned input); means, medians and spreads of integers are `f64`;
-//!   `f32` stays `f32`. `count`, `argmin` and `argmax` give `i64`; `any` and `all` give `bool`.
-//!   Dates support `min`, `max`, `mean`, `median`; durations also `sum`. Complex numbers
-//!   support `sum`, `prod` and `mean` (complex, accumulated in `f64`, `complex64` staying
-//!   `complex64`), `var` and `std` (real: the mean squared modulus of the deviations, as
-//!   numpy's) and `count`; they have no order, so `min`, `max`, `median`, `argmin`, `argmax`,
-//!   `any` and `all` are errors. A complex value is missing when either part is NaN.
-//! - **Units**: kept by `sum`, `mean`, `median`, `min`, `max`; `std` of an affine unit (°C)
-//!   becomes its difference unit; `var` squares the unit; `prod` raises it to the number of
-//!   elements; `count`, `argmin`, `argmax`, `any`, `all` drop it. Summing °C is an error.
-//! - **Coordinates** along reduced dimensions are dropped; **attributes** are kept, as
-//!   xarray's default `keep_attrs` (units are not attributes, so they never go stale), unless
+//!   skipped in the same way.
+//!   This differs from xarray, whose `min` and `max` of dates do not skip NaT by default while its
+//!   `mean` does.
+//! - **Rounding**: floating-point sums, means and spreads add values in the fastest order (memory
+//!   order, in fixed blocks), as NumPy does.
+//!   The last bits can therefore depend on the layout, and on whether the data was streamed from a
+//!   file.
+//!   The same values in the same layout give the same bits, whatever the number of threads.
+//! - **Element types**: integer and boolean sums and products are exact (checked), and give `i64`
+//!   (`u64` for unsigned input).
+//!   Means, medians and spreads of integers are `f64`, and `f32` stays `f32`.
+//!   `count`, `argmin` and `argmax` give `i64`, and `any` and `all` give `bool`.
+//!   Dates support `min`, `max`, `mean` and `median`; durations also support `sum`.
+//!   Complex numbers support `sum`, `prod` and `mean` (complex, accumulated in `f64`, with
+//!   `complex64` staying `complex64`), `var` and `std` (real: the mean squared modulus of the
+//!   deviations, as in NumPy), and `count`.
+//!   Complex numbers have no order, so `min`, `max`, `median`, `argmin`, `argmax`, `any` and `all`
+//!   are errors.
+//!   A complex value is missing when either part is NaN.
+//! - **Units**: `sum`, `mean`, `median`, `min` and `max` keep the unit.
+//!   `std` of an affine unit (°C) gives its difference unit.
+//!   `var` squares the unit, and `prod` raises it to the number of elements.
+//!   `count`, `argmin`, `argmax`, `any` and `all` drop the unit.
+//!   Summing °C is an error.
+//! - **Coordinates** along reduced dimensions are dropped.
+//!   **Attributes** are kept, as with the default `keep_attrs` of xarray, unless
 //!   [`ReduceOptions::keep_attrs`] is false.
+//!   Units are not attributes, so they never become stale.
 
 use std::cmp::Ordering;
 use std::ops::RangeFull;
@@ -44,27 +53,27 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Reduction {
-    /// Sum.
+    /// The sum.
     Sum,
-    /// Product.
+    /// The product.
     Prod,
-    /// Arithmetic mean.
+    /// The arithmetic mean.
     Mean,
-    /// Median.
+    /// The median.
     Median,
-    /// Standard deviation (with [`ReduceOptions::ddof`]).
+    /// The standard deviation (with [`ReduceOptions::ddof`]).
     Std,
-    /// Variance (with [`ReduceOptions::ddof`]).
+    /// The variance (with [`ReduceOptions::ddof`]).
     Var,
-    /// Minimum.
+    /// The minimum.
     Min,
-    /// Maximum.
+    /// The maximum.
     Max,
-    /// Number of non-missing values.
+    /// The number of non-missing values.
     Count,
-    /// Position of the minimum along one dimension.
+    /// The position of the minimum along one dimension.
     ArgMin,
-    /// Position of the maximum along one dimension.
+    /// The position of the maximum along one dimension.
     ArgMax,
     /// Whether any value is true (non-zero).
     Any,
@@ -73,7 +82,7 @@ pub enum Reduction {
 }
 
 impl Reduction {
-    /// The operation's name.
+    /// The name of the operation.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -93,7 +102,7 @@ impl Reduction {
         }
     }
 
-    /// Whether a dataset reduction skips non-numeric variables (xarray's `numeric_only`).
+    /// Whether a dataset reduction skips non-numeric variables (`numeric_only` of xarray).
     pub(crate) const fn numeric_only(self) -> bool {
         matches!(
             self,
@@ -106,14 +115,18 @@ impl Reduction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReduceOptions {
-    /// Ignore NaNs (default: yes).
+    /// Whether to ignore NaNs; the default is to ignore them.
     pub skipna: Option<bool>,
-    /// Delta degrees of freedom for `std` and `var`: the divisor is `n - ddof`.
+    /// The delta degrees of freedom for `std` and `var`: the divisor is `n - ddof`.
     pub ddof: usize,
-    /// For `sum` and `prod`: fewer valid values than this gives NaN (and a float result).
+    /// For `sum` and `prod`: the minimum number of valid values, below which the result is NaN (and
+    /// of
+    /// a float type).
     pub min_count: Option<usize>,
-    /// Keep the attributes of reduced variables (and of a dataset); the default, as xarray's
-    /// `keep_attrs` (units are not attributes, so they never go stale).
+    /// Whether to keep the attributes of reduced variables and of a dataset.
+    /// Keeping them is the default, as with `keep_attrs` of xarray; units are not attributes, so
+    /// they
+    /// never become stale.
     pub keep_attrs: bool,
 }
 
@@ -129,28 +142,28 @@ impl Default for ReduceOptions {
 }
 
 impl ReduceOptions {
-    /// Whether to ignore NaNs.
+    /// Set whether to ignore NaNs.
     #[must_use]
     pub const fn skipna(mut self, skipna: bool) -> Self {
         self.skipna = Some(skipna);
         self
     }
 
-    /// Delta degrees of freedom.
+    /// Set the delta degrees of freedom.
     #[must_use]
     pub const fn ddof(mut self, ddof: usize) -> Self {
         self.ddof = ddof;
         self
     }
 
-    /// Minimum number of valid values for `sum` and `prod`.
+    /// Set the minimum number of valid values for `sum` and `prod`.
     #[must_use]
     pub const fn min_count(mut self, min_count: usize) -> Self {
         self.min_count = Some(min_count);
         self
     }
 
-    /// Keep attributes.
+    /// Set whether to keep attributes.
     #[must_use]
     pub const fn keep_attrs(mut self, keep: bool) -> Self {
         self.keep_attrs = keep;
@@ -206,7 +219,7 @@ impl ReduceDims for Vec<Name> {
     }
 }
 
-/// Check the requested dimensions against `have` (all of them for `None`), without repeats.
+/// Check the requested dimensions against `have`, all of them for `None`, without repeats.
 fn resolve(have: &[Name], dims: Option<Vec<Name>>) -> Result<Vec<Name>> {
     let Some(dims) = dims else {
         return Ok(have.to_vec());
@@ -225,13 +238,13 @@ fn resolve(have: &[Name], dims: Option<Vec<Name>>) -> Result<Vec<Name>> {
 
 // ----- elements -----
 
-/// What reductions need to know about an element type.
+/// The properties of an element type that reductions require.
 trait RedElem: Element {
     /// Whether the value is missing (NaN).
     fn missing(&self) -> bool {
         false
     }
-    /// Ordering for `min`/`max` (never called on missing values).
+    /// The ordering for `min` and `max`, never called on missing values.
     fn order(&self, other: &Self) -> Ordering;
     /// The value as a float, for numeric types.
     fn as_f64(&self) -> Option<f64> {
@@ -241,24 +254,26 @@ trait RedElem: Element {
     fn as_i128(&self) -> Option<i128> {
         None
     }
-    /// The extreme of a non-empty contiguous run, as [`extreme`] would pick it, if this type has
-    /// a faster way than comparing one value at a time.
+    /// The extreme of a non-empty contiguous run, as [`extreme`] would pick it, if this type has a
+    /// faster method than comparing one value at a time.
     fn slice_extreme(_xs: &[Self], _want: Ordering, _skipna: bool) -> Option<Self> {
         None
     }
 }
 
-/// Values given to a thread at a time by the slice kernels.
+/// The number of values given to a thread at a time by the slice kernels.
 const SLICE_BLOCK: usize = 1 << 16;
-/// Values a slice kernel handles at once: running one accumulator per value makes the loops
-/// vectorize, where a single floating-point accumulator would have to keep its order.
+/// The number of values that a slice kernel handles at once.
+/// One accumulator per value makes the loops vectorize, where a single floating-point accumulator
+/// would have to keep its order.
 const SLICE_LANES: usize = 16;
-/// Values below which comparing them one at a time is as quick.
+/// The number of values below which comparing them one at a time is as fast.
 const SLICE_MIN: usize = 64;
 
-/// `f` of `xs` in blocks, across threads when large, joined by `join` in block order: rounding
-/// then depends on neither the number of threads nor how they share the work. `None` for no
-/// values.
+/// Apply `f` to `xs` in blocks, across threads when `xs` is large, joined by `join` in block
+/// order.
+/// The rounding then depends neither on the number of threads nor on how they share the work.
+/// The result is `None` when there are no values.
 fn in_blocks<T: Sync, R: Send>(
     xs: &[T],
     f: impl Fn(&[T]) -> R + Sync + Send,
@@ -275,7 +290,7 @@ fn in_blocks<T: Sync, R: Send>(
     xs.chunks(SLICE_BLOCK).map(f).reduce(join)
 }
 
-/// The value `pick` prefers over all of `xs`, starting from `start`.
+/// Return the value that `pick` prefers over all of `xs`, starting from `start`.
 fn picked<T: Copy>(xs: &[T], start: T, pick: impl Fn(T, T) -> T + Copy) -> T {
     let mut acc = [start; SLICE_LANES];
     let (chunks, rest) = xs.as_chunks::<SLICE_LANES>();
@@ -422,8 +437,8 @@ impl RedElem for CfDate {
     }
 }
 
-/// Complex numbers have no order: reductions that need one are refused before they get here
-/// (see `complex_stats`), so `order` is never called on them.
+/// Complex numbers have no order: reductions that require one are rejected before they reach this
+/// code (see `complex_stats`), so `order` is never called on them.
 macro_rules! red_complex {
     ($($t:ty),*) => {$(
         impl RedElem for Complex<$t> {
@@ -446,7 +461,7 @@ fn product(v: impl IntoIterator<Item = usize>) -> Result<usize> {
         .ok_or(CoreError::ArithmeticOverflow("reduction size"))
 }
 
-/// Apply `f` to every lane along `axes` (the lanes are the reduced axes, flattened in order).
+/// Apply `f` to every lane along `axes`; the lanes are the reduced axes, flattened in order.
 fn map_lanes<T: Clone, O>(
     a: &ArrayViewD<'_, T>,
     axes: &[usize],
@@ -472,12 +487,13 @@ fn map_lanes<T: Clone, O>(
         .map_err(|_| CoreError::ArithmeticOverflow("reduction shape"))
 }
 
-/// Lanes above which [`map_lanes_with`] splits the work across threads.
+/// The number of lanes above which [`map_lanes_with`] splits the work across threads.
 #[cfg(feature = "rayon")]
 const PAR_ELEMENTS: usize = 1 << 16;
 
-/// [`map_lanes`] with per-thread scratch state from `init`; lanes run in parallel with the
-/// `rayon` feature (for large inputs). Results are in lane order either way.
+/// Run [`map_lanes`] with per-thread scratch state from `init`.
+/// Lanes run in parallel with the `rayon` feature, for large inputs.
+/// The results are in lane order in either case.
 fn map_lanes_with<T: Clone + Sync, O: Send, W>(
     a: &ArrayViewD<'_, T>,
     axes: &[usize],
@@ -521,8 +537,9 @@ fn map_lanes_with<T: Clone + Sync, O: Send, W>(
         .map_err(|_| CoreError::ArithmeticOverflow("reduction shape"))
 }
 
-/// Position of the first extreme (`Less` for the minimum), or of the first missing value
-/// when not skipping them. `None` if there is no valid value.
+/// Return the position of the first extreme (`Less` for the minimum), or of the first missing
+/// value when missing values are not skipped.
+/// The result is `None` if there is no valid value.
 fn extreme<T: RedElem>(lane: &ArrayView1<'_, T>, want: Ordering, skipna: bool) -> Option<usize> {
     let mut best: Option<(usize, &T)> = None;
     for (i, v) in lane.iter().enumerate() {
@@ -637,7 +654,7 @@ fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / as_count(v.len())
 }
 
-/// One lane's statistic, numpy-style (`nan*` functions when skipping NaNs).
+/// Compute the statistic of one lane as NumPy does (the `nan*` functions when NaNs are skipped).
 pub(crate) fn float_stat(
     op: Reduction,
     buf: &mut Vec<f64>,
@@ -726,9 +743,10 @@ fn float_stats<T: RedElem>(
     })
 }
 
-/// The sum of `term` of a lane's values and how many were summed, NaNs left out with `skipna`.
-/// A long contiguous lane runs in blocks across threads, a few values at a time. `None` for
-/// non-numeric values.
+/// Return the sum of `term` over the values of a lane and the number of values summed, with NaNs
+/// left out under `skipna`.
+/// A long contiguous lane runs in blocks across threads, a few values at a time.
+/// The result is `None` for non-numeric values.
 fn lane_sum<T: RedElem>(
     lane: &ArrayView1<'_, T>,
     skipna: bool,
@@ -772,8 +790,9 @@ fn lane_sum<T: RedElem>(
     }))
 }
 
-/// [`float_stat`] for sums, means, variances and standard deviations, streamed over a lane
-/// (twice for variances) instead of copied. `None` for non-numeric values.
+/// Run [`float_stat`] for sums, means, variances and standard deviations, streamed over a lane
+/// (twice for variances) instead of copied.
+/// The result is `None` for non-numeric values.
 fn lane_stat<T: RedElem>(
     op: Reduction,
     lane: &ArrayView1<'_, T>,
@@ -814,14 +833,14 @@ fn lane_stat<T: RedElem>(
 
 // ----- row accumulation -----
 
-/// Values left after reducing below which lanes are used instead of rows.
+/// The number of values left after reducing, below which lanes are used instead of rows.
 const ROW_MIN_KEPT: usize = 256;
 
-/// Values left per thread when accumulating rows in parallel.
+/// The number of values left per thread when rows are accumulated in parallel.
 #[cfg(feature = "rayon")]
 const ROW_PER_TASK: usize = 4096;
 
-/// The operations that rows (and streaming) handle.
+/// Whether rows, and streaming, handle the operation.
 fn row_op(op: Reduction) -> bool {
     matches!(
         op,
@@ -834,8 +853,8 @@ fn row_op(op: Reduction) -> bool {
     )
 }
 
-/// `a` with the kept axes first (in their own order, so rows stay contiguous for standard
-/// layouts) and the reduced ones after; and the kept shape.
+/// Return `a` with the kept axes first, in their own order so that rows stay contiguous for
+/// standard layouts, and the reduced axes after, together with the kept shape.
 fn kept_first<'a, T>(a: &ArrayViewD<'a, T>, axes: &[usize]) -> (ArrayViewD<'a, T>, Vec<usize>) {
     let keep: Vec<usize> = (0..a.ndim()).filter(|i| !axes.contains(i)).collect();
     let order: Vec<usize> = keep.iter().chain(axes).copied().collect();
@@ -846,11 +865,14 @@ fn kept_first<'a, T>(a: &ArrayViewD<'a, T>, axes: &[usize]) -> (ArrayViewD<'a, T
     (a.clone().permuted_axes(IxDyn(&order)), kshape)
 }
 
-/// Reductions over leading or middle dimensions, by accumulating whole rows (sub-arrays of
-/// the kept shape) into the result, as numpy does: no transposed copy, simple loops over
-/// memory, large results split across threads. Everything reduced from values
-/// that are not contiguous takes this path too, as lanes would copy them. `None` where lanes
-/// suit better (reducing trailing dimensions, few values left) or for other operations.
+/// Reduce over leading or middle dimensions by accumulating whole rows (sub-arrays of the kept
+/// shape) into the result, as NumPy does.
+/// This avoids a transposed copy, keeps simple loops over memory, and splits large results across
+/// threads.
+/// Every reduction of values that are not contiguous takes this path too, because lanes would copy
+/// them.
+/// The result is `None` where lanes are better suited (reducing trailing dimensions, or few values
+/// left) and for other operations.
 fn row_stats<T: RedElem + Sync>(
     a: &ArrayViewD<'_, T>,
     axes: &[usize],
@@ -880,23 +902,25 @@ fn row_stats<T: RedElem + Sync>(
     Some(Ok(state.finish()))
 }
 
-/// Accumulators of a row reduction, one per kept position: fed rows (sub-arrays of the kept
-/// shape) in order, possibly over several calls (slabs of a larger array), then finished.
+/// The accumulators of a row reduction, one per kept position.
+/// They are fed rows (sub-arrays of the kept shape) in order, possibly over several calls (slabs of
+/// a larger array), and then finished.
 struct RowState {
     op: Reduction,
     skipna: bool,
     ddof: usize,
     min_count: Option<usize>,
-    /// Sum and count for sums, means and the first pass of variances.
+    /// The sum and count for sums, means and the first pass of variances.
     sums: ArrayD<f64>,
     counts: ArrayD<usize>,
-    /// (best so far, NaN until a value is seen; whether a NaN was seen) for min and max.
+    /// The best value so far (NaN until a value is seen), and whether a NaN was seen, for `min` and
+    /// `max`.
     best: ArrayD<(f64, bool)>,
-    /// (sum of squared deviations, mean) for the second pass of variances.
+    /// The sum of squared deviations and the mean, for the second pass of variances.
     dev: ArrayD<(f64, f64)>,
     second: bool,
-    /// Variances streamed in one pass: (count, mean, sum of squared deviations) merged slab
-    /// by slab (see [`feed_slab`](Self::feed_slab)).
+    /// The variances streamed in one pass: the count, the mean and the sum of squared deviations,
+    /// merged slab by slab (see [`feed_slab`](Self::feed_slab)).
     moments: ArrayD<(usize, f64, f64)>,
     merged: bool,
     kshape: Vec<usize>,
@@ -929,11 +953,14 @@ impl RowState {
         }
     }
 
-    /// Feed one slab of a larger array (kept axes first). Sums, means, minima and maxima
-    /// accumulate as [`feed`](Self::feed) does. Variances get the slab's exact
-    /// two-pass moments, merged into the running ones with the pairwise update of Chan,
-    /// Golub and LeVeque: one read of the data instead of two, at the cost of rounding a
-    /// little differently from the in-memory (two-pass) result.
+    /// Feed one slab of a larger array, with the kept axes first.
+    /// Sums, means, minima and maxima accumulate as [`feed`](Self::feed) accumulates them.
+    /// Variances receive the exact two-pass moments of the slab, merged into the running moments
+    /// with
+    /// the pairwise update of Chan, Golub and LeVeque.
+    /// This reads the data once instead of twice, at the cost of rounding slightly differently from
+    /// the
+    /// in-memory two-pass result.
     fn feed_slab<T: RedElem + Sync>(&mut self, p: &ArrayViewD<'_, T>) {
         if !self.two_pass() {
             self.feed(p);
@@ -979,8 +1006,9 @@ impl RowState {
         self.second = true;
     }
 
-    /// Feed every row of `p` (kept axes first, then reduced ones), in row-major order of
-    /// the reduced positions.
+    /// Feed every row of `p` (the kept axes first, then the reduced axes), in row-major order of
+    /// the
+    /// reduced positions.
     fn feed<T: RedElem + Sync>(&mut self, p: &ArrayViewD<'_, T>) {
         let val = |x: &T| x.as_f64().unwrap_or(f64::NAN);
         let skipna = self.skipna;
@@ -1058,8 +1086,9 @@ fn mean_of(s: f64, c: usize) -> f64 {
     if c > 0 { s / as_count(c) } else { f64::NAN }
 }
 
-/// How to split rows across threads: along which kept axis, how many positions per task.
-/// `None` when the rows are too short to be worth it.
+/// Return how to split rows across threads: the kept axis to split along, and the number of
+/// positions per task.
+/// The result is `None` when the rows are too short for the split to be worthwhile.
 #[cfg(feature = "rayon")]
 fn row_tasks(kshape: &[usize]) -> Option<(usize, usize)> {
     let kept: usize = kshape.iter().product();
@@ -1080,8 +1109,10 @@ fn row_tasks(kshape: &[usize]) -> Option<(usize, usize)> {
     Some((ax, per))
 }
 
-/// `f(acc, value)` for every row of `p` and every kept position, rows in the order of the
-/// reduced axes; split across threads along a kept axis for large results.
+/// Apply `f(acc, value)` for every row of `p` and every kept position, with rows in the order of
+/// the
+/// reduced axes.
+/// The work is split across threads along a kept axis for large results.
 fn accumulate<T: RedElem + Sync, A: Send + Sync>(
     p: &ArrayViewD<'_, T>,
     acc: &mut ArrayD<A>,
@@ -1100,8 +1131,9 @@ fn accumulate<T: RedElem + Sync, A: Send + Sync>(
     rows_into(p, &mut acc.view_mut(), nk, f);
 }
 
-/// The sums and counts of every row of `p` into `sums` and `counts`, NaNs left out with
-/// `skipna`: [`accumulate`] with the two held apart, so that whole rows vectorize.
+/// Add the sums and counts of every row of `p` into `sums` and `counts`, with NaNs left out under
+/// `skipna`.
+/// This is [`accumulate`] with the two accumulators held apart, so that whole rows vectorize.
 fn add_rows<T: RedElem + Sync>(
     p: &ArrayViewD<'_, T>,
     sums: &mut ArrayD<f64>,
@@ -1172,7 +1204,7 @@ fn add_rows_into<T: RedElem>(
     }
 }
 
-/// `f` of every value of `inp`, lane by lane along its last axis.
+/// Apply `f` to every value of `inp`, lane by lane along its last axis.
 fn for_each_lane<T>(inp: &ArrayViewD<'_, T>, mut f: impl FnMut(&T)) {
     match inp.ndim().checked_sub(1) {
         Some(last) => {
@@ -1190,7 +1222,8 @@ fn for_each_lane<T>(inp: &ArrayViewD<'_, T>, mut f: impl FnMut(&T)) {
     }
 }
 
-/// `f` of every sub-array of `inp` over its first `nk` axes, in the order of the others.
+/// Apply `f` to every sub-array of `inp` over its first `nk` axes, in the order of the other
+/// axes.
 fn for_each_row<T>(inp: &ArrayViewD<'_, T>, nk: usize, mut f: impl FnMut(ArrayViewD<'_, T>)) {
     let rshape: Vec<usize> = inp.shape().iter().skip(nk).copied().collect();
     if let [_] = rshape.as_slice() {
@@ -1208,8 +1241,9 @@ fn for_each_row<T>(inp: &ArrayViewD<'_, T>, nk: usize, mut f: impl FnMut(ArrayVi
     }
 }
 
-/// The sequential part of [`accumulate`]: contiguous rows and accumulators are walked as
-/// slices, others element by element in place.
+/// The sequential part of [`accumulate`].
+/// Contiguous rows and accumulators are traversed as slices, and other rows element by element in
+/// place.
 fn rows_into<T, A>(
     inp: &ArrayViewD<'_, T>,
     acc: &mut ArrayViewMutD<'_, A>,
@@ -1236,13 +1270,14 @@ fn rows_into<T, A>(
 
 // ----- streaming lazy data -----
 
-/// Bytes of lazy data a streamed reduction reads at a time.
+/// The number of bytes of lazy data that a streamed reduction reads at a time.
 static STREAM_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64 << 20);
 
-/// Set the streaming budget (default 64 MiB): how many bytes of lazy (on-disk) data a
-/// reduction reads at a time, and how many bytes of chunks the HDF5 reader decodes and the
-/// writer compresses at once. Lower it to use less memory; raise it for more parallelism on
-/// small chunks.
+/// Set the streaming budget (64 MiB by default).
+/// It is the number of bytes of lazy (on-disk) data that a reduction reads at a time, and the
+/// number
+/// of bytes of chunks that the HDF5 reader decodes and the writer compresses at once.
+/// Lower it to use less memory, and raise it for more parallelism on small chunks.
 pub fn set_stream_bytes(bytes: usize) {
     STREAM_BYTES.store(bytes.max(1), std::sync::atomic::Ordering::Relaxed);
     annoray_hdf5::set_batch_bytes(bytes);
@@ -1254,12 +1289,15 @@ pub fn stream_bytes() -> usize {
     STREAM_BYTES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Reduce lazy float data slab by slab along its first axis, within the streaming budget,
-/// reading each slab once. Reducing that axis feeds the slabs to row accumulators; keeping
-/// it reduces each slab on its own. Sums, means, minima and maxima add values in the
-/// in-memory order, so they equal the in-memory results; variances merge per-slab moments
-/// (see [`RowState::feed_slab`]) and agree to rounding. `None` for in-memory data and for
-/// reductions this does not handle.
+/// Reduce lazy float data slab by slab along its first axis, within the streaming budget, reading
+/// each slab once.
+/// Reducing that axis feeds the slabs to row accumulators, and keeping it reduces each slab on its
+/// own.
+/// Sums, means, minima and maxima add values in the in-memory order, so they equal the in-memory
+/// results.
+/// Variances merge per-slab moments (see [`RowState::feed_slab`]) and agree to rounding.
+/// The result is `None` for in-memory data and for the reductions that this function does not
+/// handle.
 fn streamed<S: Repr>(
     v: &VariableBase<S>,
     op: Reduction,
@@ -1359,13 +1397,14 @@ fn stream_slabs<S: Repr>(
     Ok(wrap(state.finish()))
 }
 
-/// Group reductions of lazy float data along its first axis in one streamed pass: each slab
-/// is read once and its rows go to their group's accumulators. (Reducing group by group
-/// would read every chunk once per group.) Rows reach each group in increasing position,
-/// as when a group is reduced in memory, so results are the same (variances agree to
-/// rounding: see [`RowState::feed_slab`]). One entry per group, in
-/// order: an error for an empty group where its reduction is undefined, as in memory.
-/// `None` where this does not apply.
+/// Run group reductions of lazy float data along its first axis in one streamed pass.
+/// Each slab is read once, and its rows go to the accumulators of their group.
+/// Reducing group by group would read every chunk once per group.
+/// Rows reach each group in increasing position, as when a group is reduced in memory, so the
+/// results are the same; variances agree to rounding (see [`RowState::feed_slab`]).
+/// The result has one entry per group, in order, with an error for an empty group where its
+/// reduction is undefined, as in memory.
+/// The result is `None` where this function does not apply.
 #[allow(clippy::type_complexity)]
 pub(crate) fn stream_groups<S: Repr>(
     v: &VariableBase<S>,
@@ -1487,9 +1526,9 @@ fn stream_groups_impl<S: Repr>(
         .collect()
 }
 
-/// Slabs `(start, len)` covering `0..n` about `per` long. With the data's chunking along the
-/// axis, slabs end on chunk boundaries (a slab grows to the next boundary rather than split
-/// a chunk), so each chunk is read and decoded once.
+/// Plan slabs `(start, len)` of about `per` positions covering `0..n`.
+/// With the chunking of the data along the axis, slabs end on chunk boundaries: a slab grows to the
+/// next boundary rather than split a chunk, so that each chunk is read and decoded once.
 fn plan_slabs(n: usize, per: usize, chunking: Option<(usize, usize)>) -> Vec<(usize, usize)> {
     let per = per.max(1);
     let mut out = Vec::new();
@@ -1529,7 +1568,7 @@ fn concat_axis0<T: crate::Element>(
     ndarray::concatenate(Axis(0), &views).ok().map(T::wrap)
 }
 
-/// Exact integer sums and products.
+/// Compute exact integer sums and products.
 fn int_stats<T: RedElem>(
     a: &ArrayViewD<'_, T>,
     axes: &[usize],
@@ -1551,7 +1590,8 @@ fn int_stats<T: RedElem>(
     })
 }
 
-/// Statistics of dates and durations, on nanosecond offsets (`key`/`back` convert).
+/// Compute statistics of dates and durations on nanosecond offsets, which `key` and `back`
+/// convert.
 fn time_stats<T: RedElem + NaT>(
     a: &ArrayViewD<'_, T>,
     axes: &[usize],
@@ -1732,7 +1772,7 @@ impl ComplexPart for f64 {
     }
 }
 
-/// Reductions of complex numbers (see the module documentation).
+/// Compute reductions of complex numbers (see the module documentation).
 fn complex_stats<P: ComplexPart>(
     a: &ArrayViewD<'_, Complex<P>>,
     op: Reduction,
@@ -1817,9 +1857,10 @@ fn f32_of(v: f64) -> f32 {
     v as f32
 }
 
-/// The axes of `a` from the largest stride to the smallest, if they are not already so: the
-/// order that walks memory forwards. `None` for row-major layouts. Axes of length 1 have no
-/// meaningful stride, and go first.
+/// Return the axes of `a` from the largest stride to the smallest, if they are not already in that
+/// order, which traverses memory forwards.
+/// The result is `None` for row-major layouts.
+/// Axes of length 1 have no meaningful stride, and go first.
 fn memory_order(a: &TypedArray<View<'_>>) -> Option<Vec<usize>> {
     let (shape, strides) = (a.shape(), a.strides());
     let distance = |axis: &usize| match (shape.get(*axis), strides.get(*axis)) {
@@ -1839,10 +1880,11 @@ fn memory_order(a: &TypedArray<View<'_>>) -> Option<Vec<usize>> {
     Some(order)
 }
 
-/// Reduce raw data over `axes`, walking memory forwards whatever the layout, as numpy does: a
-/// transposed or reversed view costs what contiguous values cost. Floating-point sums follow
-/// that order, so views of other layouts round a little differently from row-major values.
-/// Results come back in the order of the kept dimensions.
+/// Reduce raw data over `axes`, traversing memory forwards whatever the layout, as NumPy does.
+/// A transposed or reversed view costs what contiguous values cost.
+/// Floating-point sums follow that order, so views of other layouts round slightly differently from
+/// row-major values.
+/// The results come back in the order of the kept dimensions.
 fn reduce_typed(
     a: &TypedArray<View<'_>>,
     op: Reduction,
@@ -1886,7 +1928,7 @@ fn reduce_typed(
     Ok(out.permuted(&back))
 }
 
-/// Reduce raw data over `axes`, in the order of `a`'s axes.
+/// Reduce raw data over `axes`, in the order of the axes of `a`.
 fn reduce_in_order(
     a: &TypedArray<View<'_>>,
     op: Reduction,
@@ -1914,7 +1956,7 @@ fn reduce_in_order(
     }
 }
 
-/// The unit of a reduction's result.
+/// Return the unit of the result of a reduction.
 pub(crate) fn reduced_unit(unit: Option<&Unit>, op: Reduction, n: usize) -> Result<Option<Unit>> {
     let Some(u) = unit else { return Ok(None) };
     Ok(match op {
@@ -1938,7 +1980,7 @@ pub(crate) fn reduced_unit(unit: Option<&Unit>, op: Reduction, n: usize) -> Resu
     })
 }
 
-/// Reduce a variable over the named dimensions (already checked).
+/// Reduce a variable over the named dimensions, which are already checked.
 fn reduce_var<S: Repr>(
     v: &VariableBase<S>,
     op: Reduction,
@@ -1990,8 +2032,8 @@ macro_rules! shortcuts {
     ($out:ty; $($m:ident $op:ident $doc:literal),* $(,)?) => {$(
         #[doc = $doc]
         ///
-        /// `dims` is `..` (all dimensions), a name, or a list of names. Default options; see
-        /// [`reduce`](Self::reduce).
+        /// `dims` is `..` (all dimensions), a name, or a list of names.
+        /// The options are the defaults; see [`reduce`](Self::reduce).
         ///
         /// # Errors
         /// As for [`reduce`](Self::reduce).
@@ -2022,14 +2064,16 @@ macro_rules! all_shortcuts {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// Reduce over `dims` (`..` for all).
+    /// Reduce over `dims` (`..` for all dimensions).
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] (e.g. the mean of strings);
-    /// [`CoreError::EmptyReduction`] (e.g. the minimum of nothing, or `argmin` of all-NaN);
+    /// [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] (such as the mean of strings);
+    /// [`CoreError::EmptyReduction`] (such as the minimum of nothing, or `argmin` of all-NaN
+    /// values);
     /// [`CoreError::ArithmeticOverflow`] for integer sums; unit errors (summing °C);
-    /// [`CoreError::InvalidReduction`] for `argmin`/`argmax` over other than one dimension;
-    /// [`CoreError::Read`] if lazy data cannot be read.
+    /// [`CoreError::InvalidReduction`] for `argmin` or `argmax` over a number of dimensions other
+    /// than
+    /// one; and [`CoreError::Read`] if lazy data cannot be read.
     pub fn reduce(
         &self,
         op: Reduction,
@@ -2044,7 +2088,8 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Reduce over `dims` (`..` for all). Coordinates along them are dropped.
+    /// Reduce over `dims` (`..` for all dimensions).
+    /// Coordinates along the reduced dimensions are dropped.
     ///
     /// # Errors
     /// As for [`VariableBase::reduce`].
@@ -2069,12 +2114,13 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Reduce every data variable over those of `dims` it has (`..` for all). Variables with
-    /// none of them are kept as they are; for numeric reductions (`sum`, `mean`, …)
-    /// non-numeric variables are dropped, as xarray's `numeric_only` does.
+    /// Reduce every data variable over those of `dims` that it has (`..` for all dimensions).
+    /// Variables with none of them are kept unchanged.
+    /// For numeric reductions (`sum`, `mean` and others), non-numeric variables are dropped, as
+    /// `numeric_only` of xarray drops them.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`] if the dataset lacks a dimension; otherwise as for
+    /// [`CoreError::NoSuchDim`] if the dataset lacks a dimension, and otherwise as for
     /// [`VariableBase::reduce`].
     pub fn reduce(
         &self,

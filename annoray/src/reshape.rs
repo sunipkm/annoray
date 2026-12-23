@@ -1,12 +1,16 @@
-//! Shape and order operations (`squeeze`, `expand_dims`, `swap_dims`, `drop_sel`, `sortby`)
-//! and sequential ones along a dimension (`diff`, `shift`, `roll`, `cumsum`, `cumprod`), as in
-//! xarray. Each is built from selection, `take`, `where_` and the unit-checked arithmetic, so
-//! lazy data stays lazy wherever those do (`cumsum`/`cumprod` read it).
+//! Shape and order operations (`squeeze`, `expand_dims`, `swap_dims`, `drop_sel`, `sortby`) and
+//! sequential operations along a dimension (`diff`, `shift`, `roll`, `cumsum`, `cumprod`), as in
+//! xarray.
+//! Each is built from selection, `take`, `where_` and the unit-checked arithmetic, so lazy data
+//! stays lazy wherever those operations keep it lazy; `cumsum` and `cumprod` read it.
 //!
-//! Deviations from xarray: `diff` with `n > 1` applies the label choice at every step
-//! (xarray's recursion drops it after the first, so `label="lower"` mixes lower and upper
-//! labels); `diff` of an absolute temperature gives a temperature difference (°C − °C is a
-//! step in K), as the unit rules say.
+//! Departures from xarray:
+//! - `diff` with `n > 1` applies the label choice at every step.
+//!   The recursion of xarray drops it after the first step, so `label="lower"` mixes lower and
+//!   upper
+//!   labels.
+//! - `diff` of an absolute temperature gives a temperature difference (°C − °C is a step in K), as
+//!   the unit rules state.
 
 use ndarray::{ArrayD, Axis, IxDyn};
 
@@ -20,14 +24,16 @@ fn slice(start: Option<isize>, stop: Option<isize>) -> Indexer {
     Indexer::Slice(PySlice::new(start, stop, None))
 }
 
-/// Positions `0..n` of `dim`, as `take` indices.
+/// Return the positions `0..n` of `dim`, as `take` indices.
 fn positions(n: usize) -> Result<Vec<isize>> {
     (0..n)
         .map(|i| isize::try_from(i).map_err(|_| CoreError::ArithmeticOverflow("index")))
         .collect()
 }
 
-/// The order that sorts `keys` ascending (or descending), NaN/NaT last, ties kept in order.
+/// Return the order that sorts `keys` ascending (or descending), with NaN and NaT last and ties
+/// kept
+/// in order.
 fn sort_order(keys: &Keys, ascending: bool) -> Vec<usize> {
     let n = match keys {
         Keys::Num(v) => v.len(),
@@ -67,12 +73,12 @@ fn sort_order(keys: &Keys, ascending: bool) -> Vec<usize> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Drop length-1 dimensions (all of them for an empty `dims`), keeping their coordinates
-    /// as scalar coordinates.
+    /// Drop dimensions of length 1 (all of them for an empty `dims`), keeping their coordinates as
+    /// scalar coordinates.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] if a named dimension is not
-    /// of length 1.
+    /// [`CoreError::NoSuchDim`], and [`CoreError::InvalidReduction`] if a named dimension is not of
+    /// length 1.
     pub fn squeeze(&self, dims: &[&str]) -> Result<DataArray> {
         let chosen: Vec<Name> = if dims.is_empty() {
             self.dims()
@@ -96,12 +102,15 @@ impl<S: Repr> DataArrayBase<S> {
             .to_owned())
     }
 
-    /// Insert a new dimension of length 1 at position `axis` (counted from the end when
-    /// negative, so `-1` appends). A scalar coordinate of that name becomes its coordinate.
+    /// Insert a new dimension of length 1 at position `axis`, counted from the end when negative,
+    /// so
+    /// that `-1` appends.
+    /// A scalar coordinate of that name becomes the coordinate of the dimension.
     ///
     /// # Errors
-    /// [`CoreError::DuplicateDim`] if the dimension exists; [`CoreError::InvalidReduction`]
-    /// for an axis out of range.
+    /// [`CoreError::DuplicateDim`] if the dimension exists, and [`CoreError::InvalidReduction`] for
+    /// an
+    /// axis out of range.
     pub fn expand_dims(&self, dim: &str, axis: isize) -> Result<DataArray> {
         let var = self.variable().expand_dims(dim, axis)?;
         let name = Name::from(dim);
@@ -116,13 +125,15 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// Make coordinate `new` (one-dimensional along `old`) the index of that dimension,
-    /// renaming the dimension to `new` everywhere; the old dimension coordinate stays, as a
-    /// coordinate along `new`.
+    /// Make the coordinate `new`, one-dimensional along `old`, the index of that dimension,
+    /// renaming the
+    /// dimension to `new` everywhere.
+    /// The old dimension coordinate stays, as a coordinate along `new`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] if `new` is not a coordinate
-    /// along `old` alone.
+    /// [`CoreError::NoSuchDim`], and [`CoreError::InvalidReduction`] if `new` is not a coordinate
+    /// along
+    /// `old` alone.
     pub fn swap_dims(&self, old: &str, new: &str) -> Result<DataArray> {
         check_swap(self.coords().get(new), old, new)?;
         self.variable().axis(old)?;
@@ -136,8 +147,9 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// Rename dimensions and coordinates (`old → new` pairs; xarray's `rename` with a
-    /// mapping): a name may be a dimension, a coordinate, or both.
+    /// Rename dimensions and coordinates with `old → new` pairs (`rename` of xarray with a
+    /// mapping).
+    /// A name may be a dimension, a coordinate, or both.
     ///
     /// # Errors
     /// [`CoreError::NoSuchDim`] for a name that is neither; [`CoreError::DuplicateDim`] or
@@ -189,10 +201,10 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(DataArrayBase::from_parts(self.name().cloned(), var, coords))
     }
 
-    /// Drop the entries of `dim` whose labels are `labels` (each must exist).
+    /// Drop the entries of `dim` whose labels are `labels`; each label must exist.
     ///
     /// # Errors
-    /// [`CoreError::NoIndex`], [`CoreError::LabelNotFound`].
+    /// [`CoreError::NoIndex`] and [`CoreError::LabelNotFound`].
     pub fn drop_sel<L: IntoLabelIndexer>(
         &self,
         dim: &str,
@@ -202,9 +214,9 @@ impl<S: Repr> DataArrayBase<S> {
         self.take(dim, &keep)
     }
 
-    /// Reorder `dim` by the values of the coordinate `by` (one-dimensional along `dim`; the
-    /// dimension's own coordinate when `by` is `dim`). NaN and NaT go last; ties keep their
-    /// order.
+    /// Reorder `dim` by the values of the coordinate `by`, which is one-dimensional along `dim`,
+    /// or the coordinate of the dimension itself when `by` is `dim`.
+    /// NaN and NaT go last, and ties keep their order.
     ///
     /// # Errors
     /// [`CoreError::NoIndex`] if there is no such coordinate along `dim`.
@@ -213,12 +225,13 @@ impl<S: Repr> DataArrayBase<S> {
         self.take(dim, &order)
     }
 
-    /// The `n`-th discrete difference along `dim` (`x[i+1] − x[i]`, `n` times), labelled with
-    /// the upper coordinates (or the lower ones with `upper = false`). Units follow
-    /// subtraction: an absolute temperature gives a temperature difference.
+    /// Return the `n`-th discrete difference along `dim` (`x[i+1] − x[i]`, applied `n` times),
+    /// labelled
+    /// with the upper coordinates, or with the lower ones when `upper` is false.
+    /// Units follow subtraction: an absolute temperature gives a temperature difference.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; unit and dtype errors of subtraction (strings, booleans);
+    /// [`CoreError::NoSuchDim`]; the unit and dtype errors of subtraction (strings, booleans); and
     /// [`CoreError::ArithmeticOverflow`] for integers.
     pub fn diff(&self, dim: &str, n: usize, upper: bool) -> Result<DataArray> {
         let mut out = self.to_owned();
@@ -228,12 +241,15 @@ impl<S: Repr> DataArrayBase<S> {
         Ok(out)
     }
 
-    /// Shift the values by `n` positions along `dim` (positive: towards higher indices),
-    /// filling with NaN (NaT for times); coordinates stay. Integers become `f64`.
+    /// Shift the values by `n` positions along `dim` (positive towards higher indices), filling
+    /// with
+    /// NaN (NaT for times).
+    /// Coordinates stay, and integers become `f64`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] for types without a
-    /// missing value (strings, booleans).
+    /// [`CoreError::NoSuchDim`], and [`CoreError::UnsupportedDType`] for types without a missing
+    /// value
+    /// (strings, booleans).
     pub fn shift(&self, dim: &str, n: isize) -> Result<DataArray> {
         let len = self.variable().len_of(dim)?;
         let len_i = isize::try_from(len).map_err(|_| CoreError::ArithmeticOverflow("shift"))?;
@@ -264,7 +280,7 @@ impl<S: Repr> DataArrayBase<S> {
         taken.where_(&cond)
     }
 
-    /// Rotate the values by `n` positions along `dim` (positive: towards higher indices).
+    /// Rotate the values by `n` positions along `dim` (positive towards higher indices).
     /// Coordinates along `dim` rotate too only with `roll_coords`, as in xarray.
     ///
     /// # Errors
@@ -289,12 +305,14 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// Running sum along `dim`, skipping NaN (a NaN position carries the running total, as
-    /// xarray's default). Integers stay integers (checked); booleans count as integers.
+    /// Compute the running sum along `dim`, skipping NaN.
+    /// A NaN position carries the running total, as by default in xarray.
+    /// Integers stay integers (checked), and booleans count as integers.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] for strings and times; unit
-    /// errors for absolute temperatures; [`CoreError::ArithmeticOverflow`].
+    /// [`CoreError::NoSuchDim`]; [`CoreError::UnsupportedDType`] for strings and times; unit errors
+    /// for
+    /// absolute temperatures; and [`CoreError::ArithmeticOverflow`].
     pub fn cumsum(&self, dim: &str) -> Result<DataArray> {
         if let Some(u) = self.unit()
             && !matches!(u.kind(), annoray_units::UnitKind::Linear)
@@ -316,12 +334,13 @@ impl<S: Repr> DataArrayBase<S> {
         ))
     }
 
-    /// Running product along `dim`, skipping NaN. Only dimensionless data (each product has
-    /// another unit otherwise).
+    /// Compute the running product along `dim`, skipping NaN.
+    /// Only dimensionless data is accepted, because each product would otherwise have another unit.
     ///
     /// # Errors
-    /// As for [`cumsum`](Self::cumsum); [`UnitError::UnsupportedOp`](annoray_units::UnitError)
-    /// for data with a unit.
+    /// As for [`cumsum`](Self::cumsum), and [`UnitError::UnsupportedOp`](annoray_units::UnitError)
+    /// for
+    /// data with a unit.
     pub fn cumprod(&self, dim: &str) -> Result<DataArray> {
         if let Some(u) = self.unit()
             && !u.is_dimensionless()
@@ -503,10 +522,12 @@ fn cumulative<S: Repr>(v: &VariableBase<S>, dim: &str, op: Cumulative) -> Result
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// The variable with a new length-1 dimension at `axis` (negative counts from the end).
+    /// Return the variable with a new dimension of length 1 at `axis`; a negative `axis` counts
+    /// from the
+    /// end.
     ///
     /// # Errors
-    /// [`CoreError::DuplicateDim`]; [`CoreError::InvalidReduction`] for an axis out of range.
+    /// [`CoreError::DuplicateDim`], and [`CoreError::InvalidReduction`] for an axis out of range.
     pub fn expand_dims(&self, dim: &str, axis: isize) -> Result<Variable> {
         let name = Name::from(dim);
         if self.dims().contains(&name) {
@@ -540,8 +561,9 @@ impl<S: Repr> VariableBase<S> {
     }
 }
 
-/// Apply a DataArray operation to every data variable of a dataset that has `dim`, keeping
-/// the others; coordinates come from the results (or are kept).
+/// Apply a `DataArray` operation to every data variable of a dataset that has `dim`, keeping the
+/// others.
+/// Coordinates come from the results, or are kept.
 pub(crate) fn per_variable<S: Repr>(
     ds: &DatasetBase<S>,
     dim: &str,
@@ -577,8 +599,8 @@ pub(crate) fn per_variable<S: Repr>(
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// Drop length-1 dimensions (all of them for an empty `dims`), keeping their coordinates
-    /// as scalars.
+    /// Drop dimensions of length 1 (all of them for an empty `dims`), keeping their coordinates as
+    /// scalars.
     ///
     /// # Errors
     /// As for [`DataArrayBase::squeeze`].
@@ -609,7 +631,7 @@ impl<S: Repr> DatasetBase<S> {
             .to_owned())
     }
 
-    /// Make coordinate `new` (along `old`) the index of that dimension; see
+    /// Make the coordinate `new` (along `old`) the index of that dimension; see
     /// [`DataArrayBase::swap_dims`].
     ///
     /// # Errors
@@ -655,7 +677,7 @@ impl<S: Repr> DatasetBase<S> {
         self.take(dim, &order)
     }
 
-    /// [`DataArrayBase::diff`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::diff`] to every data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::diff`].
@@ -663,7 +685,7 @@ impl<S: Repr> DatasetBase<S> {
         per_variable(self, dim, |da| da.diff(dim, n, upper))
     }
 
-    /// [`DataArrayBase::shift`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::shift`] to every data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::shift`].
@@ -671,7 +693,7 @@ impl<S: Repr> DatasetBase<S> {
         per_variable(self, dim, |da| da.shift(dim, n))
     }
 
-    /// [`DataArrayBase::roll`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::roll`] to every data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::roll`].
@@ -679,7 +701,7 @@ impl<S: Repr> DatasetBase<S> {
         per_variable(self, dim, |da| da.roll(dim, n, roll_coords))
     }
 
-    /// [`DataArrayBase::cumsum`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::cumsum`] to every data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::cumsum`].
@@ -687,7 +709,7 @@ impl<S: Repr> DatasetBase<S> {
         per_variable(self, dim, |da| da.cumsum(dim))
     }
 
-    /// [`DataArrayBase::cumprod`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::cumprod`] to every data variable along `dim`.
     ///
     /// # Errors
     /// As for [`DataArrayBase::cumprod`].

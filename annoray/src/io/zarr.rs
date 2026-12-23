@@ -1,18 +1,21 @@
-//! Zarr v2 and v3 stores (local directories), through [`annoray_zarr`], as xarray's zarr
-//! backend lays them out.
+//! Zarr v2 and v3 stores in local directories, through [`annoray_zarr`], laid out as the zarr
+//! backend of xarray lays them out.
 //!
-//! - Dimensions are the v2 `_ARRAY_DIMENSIONS` attribute or v3 `dimension_names`; arrays
-//!   without them are skipped (with a warning), as xarray refuses them.
-//! - `_FillValue` follows xarray: in v2 it is the array's `fill_value`; in v3 it is an
-//!   attribute (base64 of a little-endian `f64` for floats) and the array's `fill_value` is NaN
-//!   for floats and zero otherwise.
-//! - Reading is lazy and chunk-aware (only the chunks a selection touches are decoded);
-//!   writing goes chunk by chunk, so lazy data is never loaded whole. Variables keep their
-//!   chunk shape from the encoding (`chunks`); otherwise chunks of about 1 MiB are chosen.
-//!   Groups map to subgroups. Consolidated metadata is written by default (xarray and
-//!   zarr-python then open the store with one read).
-//! - CF decoding and encoding (times, packing, units) are the netCDF ones: this module only
-//!   moves the raw data model in and out.
+//! - Dimensions are the `_ARRAY_DIMENSIONS` attribute in v2 and `dimension_names` in v3.
+//!   Arrays without them are skipped with a warning, as xarray rejects them.
+//! - `_FillValue` follows xarray.
+//!   In v2 it is the `fill_value` of the array.
+//!   In v3 it is an attribute (base64 of a little-endian `f64` for floats), and the `fill_value`
+//!   of the array is NaN for floats and zero otherwise.
+//! - Reading is lazy and chunk-aware: only the chunks that a selection touches are decoded.
+//!   Writing proceeds chunk by chunk, so lazy data is never loaded whole.
+//!   Variables keep their chunk shape from the encoding (`chunks`); otherwise chunks of about
+//!   1 MiB are chosen.
+//!   Groups map to subgroups.
+//!   Consolidated metadata is written by default, so that xarray and zarr-python open the store
+//!   with one read.
+//! - CF decoding and encoding (times, packing, units) are those of netCDF.
+//!   This module only moves the raw data model in and out.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -44,7 +47,7 @@ fn bad(message: impl Into<String>) -> IoError {
     }
 }
 
-/// Whether `path` is a Zarr store (a directory with v2 or v3 root metadata).
+/// Whether `path` is a Zarr store: a directory with v2 or v3 root metadata.
 #[must_use]
 pub fn is_zarr(path: &Path) -> bool {
     super::is_zarr(path)
@@ -155,12 +158,12 @@ fn attrs_to(a: &Attrs) -> Map<String, Value> {
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// The shift of 6-bit digit `i` (of 4) in a 24-bit group.
+/// Return the shift of 6-bit digit `i` (of 4) in a 24-bit group.
 fn shift(i: usize) -> u32 {
     18u32.saturating_sub(6u32.saturating_mul(u32::try_from(i).unwrap_or(0)))
 }
 
-/// Standard base64 (RFC 4648), as xarray encodes v3 float fill values.
+/// Decode standard base64 (RFC 4648), as xarray encodes v3 float fill values.
 fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let digits: Vec<u32> = s
         .bytes()
@@ -208,7 +211,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// A fill value as an attribute of the variable's type.
+/// Convert a fill value to an attribute of the type of the variable.
 fn fill_attr(fill: &Fill, d: DType) -> Option<AttrValue> {
     #[allow(clippy::cast_possible_truncation)]
     Some(match (fill, d) {
@@ -227,7 +230,7 @@ fn fill_attr(fill: &Fill, d: DType) -> Option<AttrValue> {
     })
 }
 
-/// A `_FillValue` attribute as a Zarr fill value for `d`.
+/// Convert a `_FillValue` attribute to a Zarr fill value for `d`.
 fn fill_of(a: &AttrValue, d: ZType) -> Option<Fill> {
     let first_f = || -> Option<f64> {
         Some(match a {
@@ -437,10 +440,11 @@ fn read_group(g: &Group, lazy: bool) -> Result<RawDataset<'static>> {
     Ok(ds)
 }
 
-/// Read a store into the raw data model (`lazy`: data read on demand).
+/// Read a store into the raw data model.
+/// With `lazy`, data is read on demand.
 ///
 /// # Errors
-/// [`IoError`] for unreadable stores.
+/// [`IoError`] for an unreadable store.
 pub fn read(path: &Path, lazy: bool) -> Result<RawDataset<'static>> {
     let store = Store::new(path);
     let root = Group::open(&store, "").map_err(err)?;
@@ -453,16 +457,16 @@ pub fn read(path: &Path, lazy: bool) -> Result<RawDataset<'static>> {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ZarrOptions {
-    /// v2 or v3 (the default, as zarr-python 3).
+    /// The format, v2 or v3; v3 is the default, as in zarr-python 3.
     pub format: ZarrFormat,
-    /// The compressor (default: Zstandard when compiled in, else gzip).
+    /// The compressor; the default is Zstandard when it is compiled in, and gzip otherwise.
     pub compressor: Option<Compressor>,
-    /// Skip consolidated metadata.
+    /// Whether to skip consolidated metadata.
     pub no_consolidated: bool,
 }
 
 impl ZarrOptions {
-    /// Options for a format.
+    /// Return the options for a format.
     #[must_use]
     pub fn format(format: ZarrFormat) -> Self {
         Self {
@@ -478,7 +482,7 @@ impl ZarrOptions {
         self
     }
 
-    /// Whether to write consolidated metadata (default yes).
+    /// Set whether to write consolidated metadata; the default is to write it.
     #[must_use]
     pub fn consolidated(mut self, yes: bool) -> Self {
         self.no_consolidated = !yes;
@@ -535,7 +539,7 @@ fn zdata(t: TypedArray<Owned>) -> Result<ArrayData> {
     })
 }
 
-/// Chunks of about 1 MiB: halve the longest axis until the chunk fits.
+/// Choose chunks of about 1 MiB by halving the longest axis until the chunk fits.
 fn default_chunks(shape: &[usize], size: usize) -> Vec<usize> {
     const TARGET: usize = 1 << 20;
     let mut c: Vec<usize> = shape.iter().map(|n| (*n).max(1)).collect();
@@ -666,10 +670,10 @@ fn annoray_join(prefix: &str, name: &str) -> String {
     }
 }
 
-/// Write the raw data model as a store at `path` (replacing it).
+/// Write the raw data model as a store at `path`, replacing any store there.
 ///
 /// # Errors
-/// [`IoError`] for types Zarr cannot hold or I/O failures.
+/// [`IoError`] for types that Zarr cannot hold, or for I/O failures.
 pub fn write(ds: &RawDataset, path: &Path, opts: &ZarrOptions) -> Result<()> {
     if path.exists() {
         if !is_zarr(path) && path.read_dir().is_ok_and(|mut d| d.next().is_some()) {

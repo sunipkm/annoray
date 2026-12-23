@@ -1,9 +1,12 @@
-//! `Unit` and `Quantity`: annoray's Rust unit system, directly from Python.
+//! Implements `Unit` and `Quantity`, which expose the Rust units library of annoray to Python.
 //!
-//! Units are parsed and checked once, when made. Quantities follow the same rules as data
-//! arrays: adding or subtracting needs compatible units in the same scale (`1 km + 1 m` is
-//! an error: convert one first), multiplying and dividing combine units, and temperatures
-//! know absolute from difference. Comparisons convert compatible units first.
+//! Units are parsed and checked once, when they are created.
+//! Quantities follow the same rules as data arrays.
+//! Addition and subtraction require compatible units in the same scale.
+//! For example, `1 km + 1 m` is an error, and one operand must be converted first.
+//! Multiplication and division combine units.
+//! Temperatures distinguish absolute values from differences.
+//! Comparisons convert compatible units first.
 
 // Quantity operators return `Result` (unit errors are values, never panics), which the
 // `arithmetic_side_effects` lint cannot tell.
@@ -21,10 +24,11 @@ use pyo3::types::{PyComplex, PyFloat, PyString};
 
 use crate::convert::{OrPy, UnitError};
 
-/// A physical dimension: the exponents of the base quantities (the seven SI ones and angle).
-/// `Dimension(length=1, time=-1)` is a velocity; dimensions multiply, divide and take
-/// integer powers. `annoray.dims` names the common ones, and `annoray.dimension` declares
-/// your own.
+/// Represents a physical dimension: the exponents of the base quantities.
+/// The base quantities are the seven SI base quantities and angle.
+/// `Dimension(length=1, time=-1)` is a velocity.
+/// Dimensions multiply, divide and take integer powers.
+/// `annoray.dims` names the common dimensions, and `annoray.dimension` declares new ones.
 #[pyclass(
     frozen,
     name = "Dimension",
@@ -38,7 +42,7 @@ pub(crate) struct PyDimension {
     pub(crate) inner: Dimension,
 }
 
-/// Python names of the base quantities, in `BaseDim::ALL` order.
+/// Lists the Python names of the base quantities, in the order of `BaseDim::ALL`.
 const BASE_NAMES: [&str; 8] = [
     "mass",
     "length",
@@ -52,8 +56,10 @@ const BASE_NAMES: [&str; 8] = [
 
 #[pymethods]
 impl PyDimension {
-    /// `Dimension(mass=0, length=0, time=0, current=0, temperature=0, amount=0,
-    /// luminosity=0, angle=0)`.
+    /// Creates a dimension from the exponents of the base quantities.
+    /// Each keyword names a base quantity and defaults to 0.
+    /// The keywords are `mass`, `length`, `time`, `current`, `temperature` and `amount`.
+    /// The keywords `luminosity` and `angle` complete the set.
     #[new]
     #[pyo3(signature = (*, mass=0, length=0, time=0, current=0, temperature=0, amount=0,
         luminosity=0, angle=0))]
@@ -82,7 +88,7 @@ impl PyDimension {
         }
     }
 
-    /// Base quantity → exponent, for the non-zero ones.
+    /// The exponent of each base quantity whose exponent is not zero, by name.
     #[getter]
     fn exponents(&self) -> std::collections::BTreeMap<&'static str, i8> {
         BASE_NAMES
@@ -142,7 +148,7 @@ impl PyDimension {
         })
     }
 
-    /// Canonical form: `m s-1` (`1` when dimensionless).
+    /// Return the canonical form, such as `m s-1`, or `1` for a dimensionless dimension.
     fn __str__(&self) -> String {
         self.inner.to_string()
     }
@@ -157,8 +163,9 @@ impl PyDimension {
     }
 }
 
-/// A dimension from a `Dimension`, or an object with a `dimension` attribute holding one
-/// (named dimension classes). `None` for anything else.
+/// Return the dimension of a `Dimension`, or of an object whose `dimension` attribute holds one.
+/// Such objects are the named dimension classes.
+/// The result is `None` for anything else.
 pub(crate) fn dimension_of(o: &Bound<'_, PyAny>) -> PyResult<Option<Dimension>> {
     if let Ok(d) = o.cast::<PyDimension>() {
         return Ok(Some(d.get().inner));
@@ -171,8 +178,10 @@ pub(crate) fn dimension_of(o: &Bound<'_, PyAny>) -> PyResult<Option<Dimension>> 
     Ok(None)
 }
 
-/// A unit of measurement (`Unit("m s-1")`, `Unit("degC")`), parsed and checked when made.
-/// Units multiply, divide and take integer powers; `2.5 * Unit("km")` is a `Quantity`.
+/// Represents a unit of measurement, such as `Unit("m s-1")` or `Unit("degC")`.
+/// A unit is parsed and checked when it is created.
+/// Units multiply, divide and take integer powers.
+/// `2.5 * Unit("km")` is a `Quantity`.
 #[pyclass(
     frozen,
     name = "Unit",
@@ -192,10 +201,12 @@ impl Hash for PyUnit {
     }
 }
 
-/// Add a unit to this process's registry: `define_unit("SFU", "1e-22 W m-2 Hz-1")`. It parses from
-/// then on, by that exact spelling and with SI prefix symbols, and is read and written as
-/// written. Defining a name again with an equal unit does nothing; a name that already means
-/// another unit is an error. The definition is a string or a `Unit`.
+/// Add a unit to the registry of this process: `define_unit("SFU", "1e-22 W m-2 Hz-1")`.
+/// From then on the unit parses by that exact spelling, also with SI prefix symbols.
+/// It is read and written as it is spelled.
+/// Defining a name again with an equal unit has no effect.
+/// Defining a name that already means another unit is an error.
+/// The definition is a string or a `Unit`.
 #[pyfunction]
 pub(crate) fn define_unit(name: &str, definition: &Bound<'_, PyAny>) -> PyResult<PyUnit> {
     let text = definition.str()?.extract::<String>()?;
@@ -204,7 +215,7 @@ pub(crate) fn define_unit(name: &str, definition: &Bound<'_, PyAny>) -> PyResult
         .map_err(|e| crate::convert::unit_error(&e))
 }
 
-/// A unit from a string, a `Unit`, or an astropy unit.
+/// Convert a string, a `Unit` or an astropy unit into a unit.
 pub(crate) fn unit_from_py(u: &Bound<'_, PyAny>) -> PyResult<Unit> {
     if let Ok(u) = u.cast::<PyUnit>() {
         return Ok(u.get().inner.clone());
@@ -224,14 +235,15 @@ pub(crate) fn unit_from_py(u: &Bound<'_, PyAny>) -> PyResult<Unit> {
     ))
 }
 
-/// `annoray._astropy.to_astropy(o)`.
+/// Call `annoray._astropy.to_astropy(o)`.
 pub(crate) fn to_astropy<'py>(o: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     o.py()
         .import("annoray._astropy")?
         .call_method1("to_astropy", (o,))
 }
 
-/// Whether `o` is an astropy object (by its type's module; astropy is not imported).
+/// Test whether `o` is an astropy object by the module of its type.
+/// The test does not import astropy.
 pub(crate) fn is_astropy(o: &Bound<'_, PyAny>) -> PyResult<bool> {
     let module: String = o.get_type().getattr("__module__")?.extract()?;
     Ok(module == "astropy" || module.starts_with("astropy."))
@@ -250,12 +262,12 @@ impl PyUnit {
         })
     }
 
-    /// Whether values convert between this unit and `other` (same dimension).
+    /// Test whether values convert between this unit and `other`, that is, share a dimension.
     fn is_convertible(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         Ok(self.inner.is_convertible(&unit_from_py(other)?))
     }
 
-    /// The unit's dimension.
+    /// The dimension of the unit.
     #[getter]
     fn dimension(&self) -> PyDimension {
         PyDimension {
@@ -263,25 +275,28 @@ impl PyUnit {
         }
     }
 
-    /// Whether this unit has no dimension (`1`, `%`, `rad` is an angle and is not).
+    /// Whether this unit has no dimension, as `1` and `%` have none.
+    /// The unit `rad` is an angle, and is not dimensionless.
     #[getter]
     fn dimensionless(&self) -> bool {
         self.inner.is_dimensionless()
     }
 
-    /// As an `astropy.units.UnitBase` (needs astropy). Names are kept where astropy reads
-    /// them as the same unit; otherwise the unit is composed from SI base units.
+    /// Convert the unit into an `astropy.units.UnitBase`, which requires astropy.
+    /// Names are kept where astropy reads them as the same unit.
+    /// Otherwise the unit is composed from SI base units.
     fn to_astropy<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         to_astropy(slf.as_any())
     }
 
-    /// The unit in canonical form (prime-factorised scale, base dimensions).
+    /// The unit in canonical form, with a prime-factorized scale and base dimensions.
     #[getter]
     fn canonical(&self) -> String {
         self.inner.canonical()
     }
 
-    /// `"linear"`, `"affine"` (°C), `"epoch"` (`days since …`) or `"log"` (dB).
+    /// The kind of the unit.
+    /// The kind is `"linear"`, `"affine"` (°C), `"epoch"` (`days since …`) or `"log"` (dB).
     #[getter]
     fn kind(&self) -> &'static str {
         match self.inner.kind() {
@@ -292,14 +307,15 @@ impl PyUnit {
         }
     }
 
-    /// The factor to coherent SI base units (and radians): `value_SI = (value + offset) ·
-    /// si_factor`.
+    /// The factor to coherent SI base units and radians.
+    /// The factor satisfies `value_SI = (value + offset) · si_factor`.
     #[getter]
     fn si_factor(&self) -> f64 {
         self.inner.scale().to_f64()
     }
 
-    /// The zero offset of an affine unit, in its own scale (273.15 for °C); else `None`.
+    /// The zero offset of an affine unit in its own scale, such as 273.15 for °C.
+    /// The result is `None` for other units.
     #[getter]
     fn offset(&self) -> Option<f64> {
         match self.inner.kind() {
@@ -373,12 +389,18 @@ impl PyUnit {
     fn __repr__(&self) -> String {
         format!("Unit({:?})", self.inner.to_string())
     }
+
+    /// Pickle the unit as its text, the form in which data arrays store their units.
+    /// A unit made with `define_unit` must be defined again in the process that unpickles it.
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> (Bound<'py, pyo3::types::PyType>, (String,)) {
+        (slf.get_type(), (slf.get().inner.to_string(),))
+    }
 }
 
-/// A quantity's number: real, or complex.
+/// Holds the number of a quantity, real or complex.
 pub(crate) type ComplexQuantity = Quantity<annoray::units::Dyn, Complex<f64>>;
 
-/// The quantity a Python `Quantity` holds.
+/// Holds the quantity of a Python `Quantity`.
 #[derive(Clone, Debug)]
 pub(crate) enum Q {
     Real(Quantity),
@@ -393,7 +415,7 @@ impl Q {
         }
     }
 
-    /// As a complex quantity (a real one with no imaginary part).
+    /// Return the quantity as a complex quantity, with no imaginary part for a real one.
     fn widened(&self) -> ComplexQuantity {
         match self {
             Self::Real(q) => (*q).into(),
@@ -401,7 +423,7 @@ impl Q {
         }
     }
 
-    /// The number, as a Python `float` or `complex`.
+    /// Return the number as a Python `float` or `complex`.
     pub(crate) fn value_py<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
         match self {
             Self::Real(q) => PyFloat::new(py, q.value()).into_any(),
@@ -409,7 +431,7 @@ impl Q {
         }
     }
 
-    /// The same quantity in another unit.
+    /// Return the same quantity in another unit.
     pub(crate) fn to(&self, unit: Unit) -> Result<Self, RsUnitError> {
         Ok(match self {
             Self::Real(q) => Self::Real(q.to(unit)?),
@@ -417,7 +439,8 @@ impl Q {
         })
     }
 
-    /// `a op b`, real when both are, complex otherwise (as Python's numbers mix).
+    /// Compute `a op b`.
+    /// The result is real when both operands are real, and complex otherwise, as in Python.
     fn binary(
         a: &Self,
         b: &Self,
@@ -431,8 +454,8 @@ impl Q {
     }
 }
 
-/// A Python number as a complex one: `complex`, numpy's complex scalars, or anything with
-/// `__complex__`; `None` otherwise.
+/// Convert a Python number into a complex number, or returns `None`.
+/// It accepts `complex`, the complex scalars of NumPy, and any object with `__complex__`.
 fn complex_of(v: &Bound<'_, PyAny>) -> Option<Complex<f64>> {
     if let Ok(c) = v.cast::<PyComplex>() {
         return Some(Complex::new(c.real(), c.imag()));
@@ -442,17 +465,21 @@ fn complex_of(v: &Bound<'_, PyAny>) -> Option<Complex<f64>> {
     Some(Complex::new(c.real(), c.imag()))
 }
 
-/// A number with a unit (`Quantity(2.5, "km")`, `Quantity(3+4j, "V")`, or `2.5 * Unit("km")`):
-/// annoray's Rust `Quantity`, with its dimension checked at run time; the number is a `float`
-/// or a `complex`.
+/// Represents a number with a unit, such as `Quantity(2.5, "km")` or `Quantity(3+4j, "V")`.
+/// The product `2.5 * Unit("km")` is also a quantity.
+/// It is the Rust `Quantity` of annoray, with its dimension checked at run time.
+/// The number is a `float` or a `complex`.
 ///
-/// Arithmetic checks units as data arrays do: `+` and `-` need the same unit (convert with
-/// `.to()` first; adding a plain number works only for dimensionless quantities), `*` and
-/// `/` combine units, `**` takes integer powers; a real and a complex operand give a complex
-/// result. Comparisons convert compatible units, so `Quantity(1, "km") == Quantity(1000, "m")`;
-/// comparing incompatible units is unequal, and ordering them is an error. Complex quantities
-/// are compared for equality only (they have no order), and a unit with an offset (°C) does not
-/// convert them. Quantities work as operands of data arrays and as labels in `sel`.
+/// Arithmetic checks units as data arrays do.
+/// `+` and `-` require the same unit, so one operand must first be converted with `.to()`.
+/// A plain number may be added only to a dimensionless quantity.
+/// `*` and `/` combine units, and `**` takes integer powers.
+/// A real and a complex operand give a complex result.
+/// Comparisons convert compatible units, so `Quantity(1, "km") == Quantity(1000, "m")`.
+/// Quantities with incompatible units compare unequal, and ordering them is an error.
+/// Complex quantities are compared for equality only, because they have no order.
+/// A unit with an offset (°C) does not convert complex quantities.
+/// Quantities serve as operands of data arrays and as labels in `sel`.
 #[pyclass(frozen, name = "Quantity", module = "annoray", skip_from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyQuantity {
@@ -472,7 +499,7 @@ impl PyQuantity {
         })
     }
 
-    /// `value` (a real or complex Python number) in `unit`.
+    /// Create a quantity of `value`, a real or complex Python number, in `unit`.
     pub(crate) fn from_number(value: &Bound<'_, PyAny>, unit: Unit) -> PyResult<Self> {
         if let Ok(v) = value.extract::<f64>() {
             return Self::new(v, unit);
@@ -486,7 +513,8 @@ impl PyQuantity {
         }
     }
 
-    /// The other operand: a quantity, or a plain number (dimensionless), real or complex.
+    /// Read the other operand: a quantity, or a plain number, which is dimensionless.
+    /// Either may be real or complex.
     fn operand(other: &Bound<'_, PyAny>) -> Option<Q> {
         if let Ok(q) = other.cast::<PyQuantity>() {
             return Some(q.get().inner.clone());
@@ -522,7 +550,8 @@ fn wrap(py: Python<'_>, q: Option<Result<Q, RsUnitError>>) -> PyResult<Py<PyAny>
 
 #[pymethods]
 impl PyQuantity {
-    /// `Quantity[Length]`: the dimension, for annotations (checked by `annoray.dims.checked`).
+    /// Return the dimension for annotations, as in `Quantity[Length]`.
+    /// `annoray.dims.checked` checks such annotations.
     #[classmethod]
     fn __class_getitem__<'py>(
         cls: &Bound<'py, pyo3::types::PyType>,
@@ -534,8 +563,9 @@ impl PyQuantity {
             .call1((cls, item))
     }
 
-    /// `Quantity(magnitude, units=None)`: dimensionless without `units`; the magnitude is a
-    /// real or complex number.
+    /// Create a quantity: `Quantity(magnitude, units=None)`.
+    /// The quantity is dimensionless without `units`.
+    /// The magnitude is a real or complex number.
     #[new]
     #[pyo3(signature = (magnitude, units=None))]
     fn py_new(magnitude: &Bound<'_, PyAny>, units: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
@@ -555,12 +585,12 @@ impl PyQuantity {
         Self::from_number(magnitude, unit)
     }
 
-    /// As an `astropy.units.Quantity` (needs astropy).
+    /// Convert the quantity into an `astropy.units.Quantity`, which requires astropy.
     fn to_astropy<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         to_astropy(slf.as_any())
     }
 
-    /// The number, in this quantity's unit: a `float`, or a `complex`.
+    /// The number in the unit of this quantity: a `float` or a `complex`.
     #[getter]
     fn magnitude<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
         self.inner.value_py(py)
@@ -575,7 +605,7 @@ impl PyQuantity {
         }
     }
 
-    /// The imaginary part, in the same unit (0 for a real quantity).
+    /// The imaginary part, in the same unit, which is 0 for a real quantity.
     #[getter]
     fn imag(&self) -> PyResult<Self> {
         Ok(match &self.inner {
@@ -584,7 +614,7 @@ impl PyQuantity {
         })
     }
 
-    /// The complex conjugate (a real quantity is its own).
+    /// Return the complex conjugate, which for a real quantity is the quantity itself.
     fn conjugate(&self) -> Self {
         match &self.inner {
             Q::Real(_) => self.clone(),
@@ -592,12 +622,12 @@ impl PyQuantity {
         }
     }
 
-    /// The complex conjugate, as `conjugate()` (numpy's spelling).
+    /// Return the complex conjugate, as `conjugate()` does; `conj` is the NumPy spelling.
     fn conj(&self) -> Self {
         self.conjugate()
     }
 
-    /// The quantity's dimension.
+    /// The dimension of the quantity.
     #[getter]
     fn dimension(&self) -> PyDimension {
         PyDimension {
@@ -605,7 +635,7 @@ impl PyQuantity {
         }
     }
 
-    /// The unit, as a string (as `DataArray.units`).
+    /// The unit as a string, as `DataArray.units` does.
     #[getter]
     fn units(&self) -> String {
         self.inner.unit().to_string()
@@ -619,8 +649,8 @@ impl PyQuantity {
         }
     }
 
-    /// The same quantity in another (compatible) unit; for a complex quantity, both parts
-    /// scale, and a unit with an offset (°C) is an error.
+    /// Return the same quantity in another, compatible unit.
+    /// For a complex quantity both parts scale, and a unit with an offset (°C) is an error.
     fn to(&self, units: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self::of(
             self.inner.to(unit_from_py(units)?).map_err(rs_err)?,
@@ -702,7 +732,8 @@ impl PyQuantity {
         self.clone()
     }
 
-    /// The magnitude: a real quantity in the same unit (for a complex one, its modulus).
+    /// Return the magnitude as a real quantity in the same unit.
+    /// For a complex quantity, the magnitude is its modulus.
     fn __abs__(&self) -> Self {
         match &self.inner {
             Q::Real(q) if q.value() < 0.0 => self.__neg__(),
@@ -711,8 +742,8 @@ impl PyQuantity {
         }
     }
 
-    /// Only dimensionless quantities are plain numbers (`Quantity(5, "%")` is 0.05); a complex
-    /// one is not a `float` (as `float(1j)` is an error).
+    /// Convert a dimensionless quantity into a plain number, so `Quantity(5, "%")` is 0.05.
+    /// A complex quantity is not a `float`, as `float(1j)` is an error.
     fn __float__(&self) -> PyResult<f64> {
         match &self.inner {
             Q::Real(q) => q.as_number().map_err(rs_err),
@@ -722,7 +753,7 @@ impl PyQuantity {
         }
     }
 
-    /// Only dimensionless quantities are plain numbers.
+    /// Convert a dimensionless quantity into a plain complex number.
     fn __complex__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyComplex>> {
         let c = match &self.inner {
             Q::Real(q) => Complex::new(q.as_number().map_err(rs_err)?, 0.0),
@@ -768,7 +799,7 @@ impl PyQuantity {
         Ok(r.into_pyobject(py)?.to_owned().into_any().unbind())
     }
 
-    /// `f"{q:.2f}"` formats the magnitude and appends the unit: `"2.50 km"`, `"(3+4j) V"`.
+    /// Format the magnitude and appends the unit: `f"{q:.2f}"` gives `"2.50 km"` or `"(3+4j) V"`.
     fn __format__(&self, py: Python<'_>, spec: &str) -> PyResult<String> {
         let m: String = self
             .inner
@@ -789,10 +820,19 @@ impl PyQuantity {
             self.inner.unit().to_string()
         ))
     }
+
+    /// Pickle the quantity as its magnitude, a `float` or a `complex`, and the text of its unit.
+    /// A unit made with `define_unit` must be defined again in the process that unpickles it.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> (Bound<'py, pyo3::types::PyType>, (Bound<'py, PyAny>, String)) {
+        let q = &slf.get().inner;
+        (slf.get_type(), (q.value_py(slf.py()), q.unit().to_string()))
+    }
 }
 
 impl PyQuantity {
-    /// The same number in `unit`.
+    /// Return the same number in `unit`.
     fn with_unit(&self, unit: Unit) -> PyResult<Self> {
         match &self.inner {
             Q::Real(q) => Self::new(q.value(), unit),
@@ -801,22 +841,24 @@ impl PyQuantity {
     }
 }
 
-/// Set the cap on interned units (default 65,536): the units quantities hold are kept once per
-/// spelling in a process-wide table that only grows, and past the cap a quantity in a new unit
-/// is a `UnitError`. Units already interned stay; applications that read untrusted files may
-/// lower it.
+/// Set the cap on interned units, which defaults to 65,536.
+/// The units that quantities hold are kept once per spelling in a process-wide table.
+/// The table only grows.
+/// Past the cap, a quantity in a new unit raises `UnitError`.
+/// Units already interned stay.
+/// Applications that read untrusted files may lower the cap.
 #[pyfunction]
 pub(crate) fn set_intern_cap(cap: usize) {
     annoray::units::set_intern_cap(cap);
 }
 
-/// The cap on interned units.
+/// Return the cap on interned units.
 #[pyfunction]
 pub(crate) fn intern_cap() -> usize {
     annoray::units::intern_cap()
 }
 
-/// The number of units interned so far.
+/// Return the number of units interned so far.
 #[pyfunction]
 pub(crate) fn interned() -> usize {
     annoray::units::interned()

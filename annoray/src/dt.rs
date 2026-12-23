@@ -1,5 +1,5 @@
-//! Date-time components: xarray's `.dt` accessor, and the `"time.month"`-style virtual
-//! variables `groupby` accepts.
+//! Date and time components: xarray's `.dt` accessor, and the virtual variables such as
+//! `"time.month"` that `groupby` accepts.
 
 use std::str::FromStr;
 
@@ -29,7 +29,7 @@ pub enum DtComponent {
     Second,
     /// The day of the year, from 1.
     DayOfYear,
-    /// The day of the week, Monday = 0 (real-world calendars only).
+    /// The day of the week, with Monday as 0, in the real-world calendars only.
     DayOfWeek,
     /// The meteorological season: `"DJF"`, `"MAM"`, `"JJA"` or `"SON"`.
     Season,
@@ -67,7 +67,7 @@ fn season(month: u32) -> &'static str {
     }
 }
 
-/// The number of a component, for dates that are not NaT.
+/// Returns the number of a component, for dates that are not NaT.
 trait Parts {
     fn number(&self, c: DtComponent) -> Option<i64>;
     fn month_number(&self) -> u32;
@@ -106,8 +106,8 @@ impl Parts for CfDate {
     }
 }
 
-/// A component of every date, with a mask of the NaT positions. Numbers are `i64` (0 where
-/// NaT); seasons are strings (empty where NaT).
+/// Return a component of every date, with a mask of the NaT positions.
+/// Numbers are `i64`, with 0 at NaT, and seasons are strings, empty at NaT.
 pub(crate) fn components<S: Repr>(
     v: &VariableBase<S>,
     c: DtComponent,
@@ -168,14 +168,15 @@ pub(crate) fn components<S: Repr>(
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// A component of each date (xarray's `.dt.<component>`): `"year"`, `"month"`, `"day"`,
-    /// `"hour"`, `"minute"`, `"second"`, `"dayofyear"`, `"dayofweek"` or `"season"`.
-    /// Numbers are `i64`, or `f64` with NaN if there is NaT; seasons are strings (empty for
-    /// NaT).
+    /// Return a component of each date, as xarray's `.dt.<component>` does.
+    /// The component is `"year"`, `"month"`, `"day"`, `"hour"`, `"minute"`, `"second"`,
+    /// `"dayofyear"`, `"dayofweek"` or `"season"`.
+    /// Numbers are `i64`, or `f64` with NaN if there is a NaT.
+    /// Seasons are strings, empty for NaT.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for data that are not dates;
-    /// [`CoreError::InvalidReduction`] for an unknown component, or the day of the week in an
+    /// [`CoreError::UnsupportedDType`] for data that is not dates.
+    /// [`CoreError::InvalidReduction`] for an unknown component, or for the day of the week in an
     /// idealized calendar.
     pub fn dt(&self, component: &str) -> Result<Variable> {
         let (data, missing) = components(self, component.parse()?)?;
@@ -203,12 +204,13 @@ fn not_datetimes(op: &'static str, dtype: DType) -> CoreError {
 }
 
 impl<S: Repr> VariableBase<S> {
-    /// The same instants with their wall-clock times in `tz` (`None`: UTC), as pandas'
-    /// `tz_convert`. Only how the times read changes: their components, resampling bins and
+    /// Return the same instants with their wall-clock times in `tz`, or in UTC for `None`, as
+    /// pandas' `tz_convert` does.
+    /// Only the reading of the times changes: their components, their resampling bins and their
     /// display.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for data that are not date-times.
+    /// [`CoreError::UnsupportedDType`] for data that is not date-times.
     pub fn tz_convert(&self, tz: Option<TimeZone>) -> Result<Variable> {
         if self.dtype() != DType::DateTime {
             return Err(not_datetimes("tz_convert", self.dtype()));
@@ -218,14 +220,15 @@ impl<S: Repr> VariableBase<S> {
         Ok(out)
     }
 
-    /// The instants at which clocks in `tz` (`None`: UTC) show the same wall-clock times as
-    /// these do in their own zone, as pandas' `tz_localize` (applied to times read as UTC
-    /// that were local times). Times that `tz` skips or repeats are resolved by `how`.
+    /// Return the instants at which clocks in `tz`, or in UTC for `None`, show the same wall-clock
+    /// times as these instants show in their own zone, as pandas' `tz_localize` does.
+    /// It applies to local times that were read as UTC.
+    /// Times that `tz` skips or repeats are resolved by `how`.
     ///
     /// # Errors
-    /// [`CoreError::UnsupportedDType`] for data that are not date-times; a
-    /// [`UnitError::LocalTime`](annoray_units::UnitError::LocalTime) for a skipped or
-    /// repeated time with [`Disambiguation::Raise`].
+    /// [`CoreError::UnsupportedDType`] for data that is not date-times.
+    /// [`UnitError::LocalTime`](annoray_units::UnitError::LocalTime) for a skipped or repeated time
+    /// with [`Disambiguation::Raise`].
     pub fn tz_localize(&self, tz: Option<TimeZone>, how: Disambiguation) -> Result<Variable> {
         let TypedArray::DateTime(a) = self.typed()? else {
             return Err(not_datetimes("tz_localize", self.dtype()));
@@ -254,27 +257,27 @@ impl<S: Repr> VariableBase<S> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// The time zone of date-time data, if one is set.
+    /// Return the time zone of date-time data, if one is set.
     #[must_use]
     pub fn time_zone(&self) -> Option<&TimeZone> {
         self.variable().time_zone()
     }
 
-    /// The data's instants with their wall-clock times in `tz`; see
+    /// Return the instants of the data with their wall-clock times in `tz`; see
     /// [`VariableBase::tz_convert`].
     ///
     /// # Errors
-    /// As for [`VariableBase::tz_convert`].
+    /// The same errors as [`VariableBase::tz_convert`].
     pub fn tz_convert(&self, tz: Option<TimeZone>) -> Result<DataArray> {
         let var = self.variable().tz_convert(tz)?;
         let (name, _, coords) = self.to_owned().into_parts();
         Ok(DataArray::from_parts(name, var, coords))
     }
 
-    /// The data's wall-clock times read in `tz`; see [`VariableBase::tz_localize`].
+    /// Return the wall-clock times of the data read in `tz`; see [`VariableBase::tz_localize`].
     ///
     /// # Errors
-    /// As for [`VariableBase::tz_localize`].
+    /// The same errors as [`VariableBase::tz_localize`].
     pub fn tz_localize(&self, tz: Option<TimeZone>, how: Disambiguation) -> Result<DataArray> {
         let var = self.variable().tz_localize(tz, how)?;
         let (name, _, coords) = self.to_owned().into_parts();

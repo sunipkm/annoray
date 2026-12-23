@@ -1,26 +1,29 @@
 # Installation
 
+This page is intended for users who install annoray as a Python package or as a Rust crate.
+
 ## Python
 
 ```sh
 pip install annoray
 ```
 
-Wheels use CPython's stable ABI: one per platform covers CPython @PYTHON_VERSION@ and later on Linux,
-macOS and Windows. The only dependency is NumPy; `pip install annoray[plot]` adds matplotlib for plotting.
+The wheels use the stable ABI of CPython.
+One wheel per platform supports CPython @PYTHON_VERSION@ and later on Linux, macOS and Windows.
+The only required dependency is NumPy.
+`pip install annoray[plot]` adds matplotlib for plotting.
 `import annoray` loads neither xarray nor pandas.
 
-Optional extras:
+The optional extras add the following features:
 
-| Extra | Adds |
-|---|---|
-| `annoray[xarray]` | `to_xarray()` / `from_xarray()`, and an xarray backend (`xr.open_dataset(path, engine="annoray")`). |
-| `annoray[astropy]` | `to_astropy()` / `from_astropy()` on units, quantities and arrays; astropy units accepted wherever units are. |
-| `annoray[cftime]` | Dates in non-standard CF calendars (`noleap`, `360_day`, …) as cftime objects. |
-| `annoray[whenever]` | `.dt.to_whenever()`, giving date-times as whenever objects. whenever's date-times are accepted as input without it. |
+| Extra               | Adds                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `annoray[xarray]`   | `to_xarray()` and `from_xarray()`, and an xarray backend (`xr.open_dataset(path, engine="annoray")`).                                   |
+| `annoray[astropy]`  | `to_astropy()` and `from_astropy()` on units, quantities and arrays. Astropy units are accepted wherever annoray units are accepted.    |
+| `annoray[cftime]`   | Dates in non-standard CF calendars (`noleap`, `360_day`, …) as cftime objects.                                                          |
+| `annoray[whenever]` | `.dt.to_whenever()`, which returns date-times as whenever objects. The date-times of whenever are accepted as input without this extra. |
 
-Building from source needs a Rust toolchain (@RUST_VERSION@ or later) and
-[maturin](https://www.maturin.rs):
+Building from source requires a Rust toolchain (@RUST_VERSION@ or later) and [maturin](https://www.maturin.rs):
 
 ```sh
 git clone https://github.com/sunipkm/annoray
@@ -36,13 +39,17 @@ maturin develop --release
 annoray = "@CRATE_VERSION@"
 ```
 
-| Feature | Default | Adds |
-|---|---|---|
-| `rayon` | yes | Data-parallel kernels, and parallel HDF5/Zarr chunk (de)compression. |
-| `zstd`, `lz4` | yes | Zstandard and LZ4 chunk codecs (pure Rust). |
-| `uom` | no | Arrays and `sel` labels of uom SI quantities. |
-| `whippyunits` | no | Arrays and `sel` labels of whippyunits quantities; zero-copy typed views. |
-| `netcdf-c` | no | The netCDF-C/HDF5 C libraries as an alternative backend (static build; needs cmake). |
+The crate has the following features:
 
-The units, HDF5, Zarr and codec layers are standalone crates as well: see
-[Rust crates](../rust.md).
+| Feature       | Default | Adds                                                                                                                                                     |
+| ------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `netcdf4`     | yes     | Reading, writing and writing in place of netCDF-4 and HDF5 files. Without it, only netCDF-3 files are read and written.                                  |
+| `zarr`        | yes     | Zarr v2 and v3 directory stores.                                                                                                                         |
+| `rayon`       | yes     | Data-parallel kernels, and parallel compression and decompression of HDF5 and Zarr chunks.                                                               |
+| `zstd`, `lz4` | yes     | The Zstandard and LZ4 chunk codecs, implemented in pure Rust.                                                                                            |
+| `tzdb-bundle` | no      | The IANA time zone database built into the program, for systems without one. On Windows, the database is built in whether or not the feature is enabled. |
+| `uom`         | no      | Arrays and `sel` labels of uom SI quantities.                                                                                                            |
+| `whippyunits` | no      | Arrays and `sel` labels of whippyunits quantities, and zero-copy typed views.                                                                            |
+| `netcdf-c`    | no      | The netCDF-C and HDF5 C libraries as an alternative backend. They are built from source, which requires cmake.                                           |
+
+The units, HDF5, Zarr and codec layers are also published as standalone crates, which [Rust crates](../rust.md) describes.

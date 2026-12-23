@@ -1,9 +1,11 @@
-"""Assertions for tests (xarray's ``xarray.testing``): ``assert_equal``,
-``assert_identical``, ``assert_allclose``.
+"""Assertions for tests, following ``xarray.testing``.
 
-Units count: ``assert_equal`` and ``assert_allclose`` convert between units of a kind
-(1 km equals 1000 m) and fail for different kinds; ``assert_identical`` needs the same
-units, names and attributes.
+The assertions are ``assert_equal``, ``assert_identical`` and ``assert_allclose``.
+
+Units are compared.
+``assert_equal`` and ``assert_allclose`` convert between units of one kind (1 km equals
+1000 m), and fail for units of different kinds.
+``assert_identical`` requires the same units, names and attributes.
 """
 
 from __future__ import annotations
@@ -38,8 +40,9 @@ def _fail(what: str, a: Any, b: Any) -> None:
 
 
 def assert_equal(a: Any, b: Any, check_dim_order: bool = True) -> None:
-    """Fail unless ``a.equals(b)``: same dimensions, coordinates and values (units
-    converted; NaN equals NaN)."""
+    """Fail unless ``a.equals(b)``: the same dimensions, coordinates and values.
+
+    Units are converted, and NaN equals NaN."""
     __tracebackhide__ = True
     _check_types(a, b)
     if not a.equals(_ordered(a, b, check_dim_order)):
@@ -72,8 +75,10 @@ def _close_arrays(a: DataArray, b: DataArray, rtol: float, atol: float, what: st
 def assert_allclose(
     a: Any, b: Any, rtol: float = 1e-05, atol: float = 1e-08, check_dim_order: bool = True
 ) -> None:
-    """Fail unless ``a`` and ``b`` have the same dimensions and coordinates, and values
-    within ``atol + rtol * |b|`` (numpy's rule; units converted first; NaN matches NaN)."""
+    """Fail unless ``a`` and ``b`` have the same dimensions and coordinates and close values.
+
+    The values agree within ``atol + rtol * |b|``, the rule of NumPy, after units are
+    converted; NaN matches NaN."""
     __tracebackhide__ = True
     _check_types(a, b)
     b = _ordered(a, b, check_dim_order)

@@ -1,7 +1,8 @@
-//! Exact scale factors: `2^p2 · 3^p3 · 5^p5 · π^pπ · residual`.
+//! Exact scale factors of the form `2^p2 · 3^p3 · 5^p5 · π^pπ · residual`.
 //!
-//! Following whippyunits, scales are kept prime-factorised so that SI prefixes, minutes, hours,
-//! days and degrees are exact. Equal scales are equal values (`==`, `Hash`), with no tolerance.
+//! Following whippyunits, scales are kept prime-factorised, so that SI prefixes, minutes,
+//! hours, days and degrees are exact.
+//! Equal scales are equal values (`==`, `Hash`), without tolerance.
 
 use std::fmt;
 
@@ -15,12 +16,13 @@ pub struct Rational {
     den: i128,
 }
 
-/// `num / den` correctly rounded to `f64` (ties to even), for `den > 0`.
+/// Return `num / den` correctly rounded to `f64` (ties to even), for `den > 0`.
 ///
-/// Dividing the two integers as floats rounds each of them first when it exceeds 2^53, so
-/// the quotient can be off by an ulp or more. Instead, long division gives the first 54
-/// significant bits of the quotient exactly (53 for the significand and a rounding bit) and
-/// the remainder says whether anything lies beyond them.
+/// Dividing the two integers as floats rounds each of them first when it exceeds 2^53, so the
+/// quotient can be off by an ulp or more.
+/// Instead, long division gives the first 54 significant bits of the quotient exactly (53 for
+/// the significand and a rounding bit), and the remainder states whether anything lies beyond
+/// them.
 fn ratio_to_f64(num: i128, den: i128) -> f64 {
     let (n, d) = (num.unsigned_abs(), den.unsigned_abs());
     if d == 0 {
@@ -74,7 +76,8 @@ fn ratio_to_f64(num: i128, den: i128) -> f64 {
     if num < 0 { -value } else { value }
 }
 
-/// `x · 2^k`, exact while the result is a normal number (it only changes the exponent).
+/// Return `x · 2^k`, which is exact while the result is a normal number, because only the
+/// exponent changes.
 fn ldexp(mut x: f64, k: i64) -> f64 {
     let mut k = k;
     // 2^±1000 are themselves normal, so each step is exact.
@@ -102,15 +105,15 @@ fn gcd(a: i128, b: i128) -> i128 {
 }
 
 impl Rational {
-    /// Zero.
+    /// The rational number zero.
     pub const ZERO: Self = Self { num: 0, den: 1 };
-    /// One.
+    /// The rational number one.
     pub const ONE: Self = Self { num: 1, den: 1 };
 
-    /// `num / den`, reduced.
+    /// Return `num / den`, reduced.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if `den` is zero or normalisation overflows.
+    /// Returns [`UnitError::Overflow`] if `den` is zero or the normalisation overflows.
     pub fn new(num: i128, den: i128) -> Result<Self, UnitError> {
         if den == 0 {
             return Err(UnitError::Overflow);
@@ -124,41 +127,41 @@ impl Rational {
         Ok(Self { num, den })
     }
 
-    /// An integer.
+    /// Return an integer as a rational number.
     #[must_use]
     pub const fn from_int(n: i128) -> Self {
         Self { num: n, den: 1 }
     }
 
-    /// Numerator.
+    /// Return the numerator.
     #[must_use]
     pub const fn numer(&self) -> i128 {
         self.num
     }
 
-    /// Denominator (always positive).
+    /// Return the denominator, which is always positive.
     #[must_use]
     pub const fn denom(&self) -> i128 {
         self.den
     }
 
-    /// Whether this is zero.
+    /// Return whether this number is zero.
     #[must_use]
     pub const fn is_zero(&self) -> bool {
         self.num == 0
     }
 
-    /// Nearest `f64` (correctly rounded, ties to even), however large the numerator and
-    /// denominator.
+    /// Return the nearest `f64`, correctly rounded with ties to even, however large the
+    /// numerator and the denominator are.
     #[must_use]
     pub fn to_f64(&self) -> f64 {
         ratio_to_f64(self.num, self.den)
     }
 
-    /// `mantissa · 10^exp10`.
+    /// Return `mantissa · 10^exp10`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if the result does not fit.
+    /// Returns [`UnitError::Overflow`] if the result does not fit.
     pub fn from_decimal(mantissa: i128, exp10: i32) -> Result<Self, UnitError> {
         let p = Ck::new(10)
             .0
@@ -171,10 +174,10 @@ impl Rational {
         }
     }
 
-    /// `self + rhs`.
+    /// Return `self + rhs`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn checked_add(self, rhs: Self) -> Result<Self, UnitError> {
         let g = gcd(self.den, rhs.den);
         let l = (Ck::new(self.den) / g).get()?;
@@ -183,10 +186,10 @@ impl Rational {
         Self::new(num.get()?, (Ck::new(self.den) * r).get()?)
     }
 
-    /// `self - rhs`.
+    /// Return `self - rhs`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn checked_sub(self, rhs: Self) -> Result<Self, UnitError> {
         self.checked_add(Self {
             num: (-Ck::new(rhs.num)).get()?,
@@ -194,10 +197,10 @@ impl Rational {
         })
     }
 
-    /// `self * rhs`.
+    /// Return `self * rhs`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn checked_mul(self, rhs: Self) -> Result<Self, UnitError> {
         // Cross-reduce first to keep intermediates small.
         let g1 = gcd(self.num, rhs.den);
@@ -207,18 +210,18 @@ impl Rational {
         Self::new(num.get()?, den.get()?)
     }
 
-    /// `1 / self`.
+    /// Return `1 / self`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if `self` is zero.
+    /// Returns [`UnitError::Overflow`] if `self` is zero.
     pub fn recip(self) -> Result<Self, UnitError> {
         Self::new(self.den, self.num)
     }
 
-    /// `self ^ n` for any integer `n`.
+    /// Return `self ^ n` for any integer `n`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`], including `0 ^ negative`.
+    /// Returns [`UnitError::Overflow`] on overflow, and for zero to a negative power.
     pub fn powi(self, n: i32) -> Result<Self, UnitError> {
         let e = n.unsigned_abs();
         let num = Ck(self.num.checked_pow(e)).get()?;
@@ -241,7 +244,8 @@ impl fmt::Display for Rational {
     }
 }
 
-/// A non-zero scale factor `2^p2 · 3^p3 · 5^p5 · π^pπ · residual`, with the residual coprime to 30.
+/// A non-zero scale factor `2^p2 · 3^p3 · 5^p5 · π^pπ · residual`, with the residual coprime
+/// to 30.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Scale {
     p2: i16,
@@ -251,7 +255,7 @@ pub struct Scale {
     residual: Rational,
 }
 
-/// Remove all factors of `p` from `n > 0`, returning the reduced value and the count.
+/// Remove all factors of `p` from `n > 0`, and returns the reduced value and the count.
 fn strip(mut n: i128, p: i128) -> Result<(i128, i16), UnitError> {
     let mut count: i16 = 0;
     while n != 0 && n.checked_rem(p) == Some(0) {
@@ -274,7 +278,7 @@ fn pow10_f64(k: i32) -> f64 {
     format!("1e{k}").parse().unwrap_or(f64::NAN)
 }
 
-/// Exact integer `n`-th root of `v >= 0`, if there is one.
+/// Return the exact integer `n`-th root of `v >= 0`, if there is one.
 fn int_root(v: i128, n: u32) -> Option<i128> {
     if v < 2 || n == 1 {
         return Some(v);
@@ -296,7 +300,7 @@ impl Scale {
         residual: Rational::ONE,
     };
 
-    /// `2^p2 · 3^p3 · 5^p5 · π^ppi`.
+    /// Return the scale `2^p2 · 3^p3 · 5^p5 · π^ppi`.
     #[must_use]
     pub const fn from_exponents(p2: i16, p3: i16, p5: i16, ppi: i16) -> Self {
         Self {
@@ -308,7 +312,7 @@ impl Scale {
         }
     }
 
-    /// The scale `π`.
+    /// Return the scale `π`.
     #[must_use]
     pub const fn pi() -> Self {
         Self {
@@ -320,11 +324,12 @@ impl Scale {
         }
     }
 
-    /// A scale from a non-zero rational. Negative scales exist in UDUNITS
-    /// (`degree_west = -1 degree_east`); the sign is kept in the residual.
+    /// Return a scale from a non-zero rational number.
+    /// Negative scales exist in UDUNITS (`degree_west = -1 degree_east`), and the sign is kept
+    /// in the residual.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if `r == 0`.
+    /// Returns [`UnitError::Overflow`] if `r == 0`.
     pub fn from_rational(r: Rational) -> Result<Self, UnitError> {
         if r.num == 0 {
             return Err(UnitError::Overflow);
@@ -344,10 +349,11 @@ impl Scale {
         })
     }
 
-    /// `mantissa · 10^exp10`, with `mantissa != 0`. Exact for any exponent in `i16` range.
+    /// Return `mantissa · 10^exp10`, with `mantissa != 0`.
+    /// The result is exact for any exponent in the range of `i16`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`] if `mantissa == 0` or the exponent is out of range.
+    /// Returns [`UnitError::Overflow`] if `mantissa == 0` or the exponent is out of range.
     pub fn from_decimal(mantissa: i128, exp10: i32) -> Result<Self, UnitError> {
         let base = Self::from_rational(Rational::from_int(mantissa))?;
         let e = i16::try_from(exp10).map_err(|_| UnitError::Overflow)?;
@@ -358,28 +364,29 @@ impl Scale {
         })
     }
 
-    /// Whether this is exactly one.
+    /// Return whether this scale is exactly one.
     #[must_use]
     pub fn is_one(&self) -> bool {
         *self == Self::ONE
     }
 
-    /// Exponents of 2, 3, 5 and π.
+    /// Return the exponents of 2, 3, 5 and π.
     #[must_use]
     pub const fn exponents(&self) -> (i16, i16, i16, i16) {
         (self.p2, self.p3, self.p5, self.ppi)
     }
 
-    /// The part not made of 2, 3, 5 or π (e.g. `127/50 → 127` for the inch, after factoring).
+    /// Return the part not made of 2, 3, 5 or π, such as 127 for the inch (127/50) after
+    /// factoring.
     #[must_use]
     pub const fn residual(&self) -> Rational {
         self.residual
     }
 
-    /// `self · rhs`.
+    /// Return `self · rhs`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn checked_mul(self, rhs: Self) -> Result<Self, UnitError> {
         Ok(Self {
             p2: add16(self.p2, rhs.p2)?,
@@ -390,26 +397,26 @@ impl Scale {
         })
     }
 
-    /// `1 / self`.
+    /// Return `1 / self`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn recip(self) -> Result<Self, UnitError> {
         self.powi(-1)
     }
 
-    /// `self / rhs`.
+    /// Return `self / rhs`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn checked_div(self, rhs: Self) -> Result<Self, UnitError> {
         self.checked_mul(rhs.recip()?)
     }
 
-    /// `self ^ n`.
+    /// Return `self ^ n`.
     ///
     /// # Errors
-    /// [`UnitError::Overflow`].
+    /// Returns [`UnitError::Overflow`] on overflow.
     pub fn powi(self, n: i32) -> Result<Self, UnitError> {
         Ok(Self {
             p2: mul16(self.p2, n)?,
@@ -420,8 +427,9 @@ impl Scale {
         })
     }
 
-    /// The exact `n`-th root, if every exponent is divisible by `n` and the residual is a
-    /// perfect power. `n` must be positive.
+    /// Return the exact `n`-th root, if every exponent is divisible by `n` and the residual is
+    /// a perfect power.
+    /// The degree `n` must be positive.
     #[must_use]
     pub fn root(self, n: i32) -> Option<Self> {
         let div = |p: i16| -> Option<i16> {
@@ -449,7 +457,7 @@ impl Scale {
         })
     }
 
-    /// The value as an exact rational, unless it involves π or overflows `i128`.
+    /// Return the value as an exact rational number, unless it involves π or overflows `i128`.
     #[must_use]
     pub fn to_rational(&self) -> Option<Rational> {
         if self.ppi != 0 {
@@ -465,8 +473,8 @@ impl Scale {
             .ok()
     }
 
-    /// Nearest `f64`: correctly rounded (ties to even) unless the scale involves π, which
-    /// adds the rounding of `π^n` and one multiplication.
+    /// Return the nearest `f64`, correctly rounded with ties to even, unless the scale involves
+    /// π, which adds the rounding of `π^n` and one multiplication.
     #[must_use]
     pub fn to_f64(&self) -> f64 {
         // The odd part (3s, 5s and the residual) is an exact rational rounded once; the
@@ -487,8 +495,8 @@ impl Scale {
         }
     }
 
-    /// The scale without π as a product of separately rounded factors: the fallback for
-    /// exponents of 3 or 5 too large for an exact `i128` rational.
+    /// Return the scale without π as a product of separately rounded factors.
+    /// This is the fallback for exponents of 3 or 5 too large for an exact `i128` rational.
     fn product_of_rounded_factors(self) -> f64 {
         // Pair 2s with 5s into a power of ten, which parses exactly-rounded.
         let m = i32::from(self.p2.unsigned_abs().min(self.p5.unsigned_abs()));

@@ -1,5 +1,8 @@
-"""Pickling and copying of DataArray and Dataset: a plain-data state (values, units,
-attributes and encoding of every variable) and its inverse. Lazy data is read."""
+"""Pickling and copying of DataArray and Dataset.
+
+The state is plain data, the values, units, attributes and encoding of every variable, and
+the module also provides its inverse.
+Lazy data is read."""
 
 from __future__ import annotations
 

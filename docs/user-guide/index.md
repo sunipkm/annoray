@@ -1,7 +1,7 @@
-# User guide
+# User Guide
 
-Each chapter covers one area of annoray in depth, with examples that run when the
-documentation is built.
+The user guide is intended for users of annoray who require a complete account of one area of the library.
+Each chapter covers one area in depth, with examples that run when the documentation is built.
 
 ```{toctree}
 :maxdepth: 2

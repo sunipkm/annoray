@@ -1,13 +1,16 @@
-//! ZFP (LLNL's compressed floating-point and integer arrays) decoding, bit for bit as the
-//! reference library decodes (codec version 5, `ZFP_ROUND_NEVER`): fixed-rate,
-//! fixed-precision, fixed-accuracy and reversible modes; 32- and 64-bit floats and integers;
-//! 1 to 4 dimensions.
+//! Decoding of ZFP, the compressed floating-point and integer arrays of LLNL, bit for bit as the
+//! reference library decodes (codec version 5, `ZFP_ROUND_NEVER`).
+//! The decoder supports the fixed-rate, fixed-precision, fixed-accuracy and reversible modes,
+//! 32-bit and 64-bit floating-point numbers and integers, and 1 to 4 dimensions.
 //!
-//! A field is cut into blocks of 4 values per dimension (the first dimension, `x`, varying
-//! fastest), each decoded from a bit stream read least significant bit first in 64-bit
-//! little-endian words: a common exponent (floats), bit planes of the coefficients in
-//! negabinary with group tests, then the inverse decorrelating transform. The integer
-//! arithmetic wraps where the reference's does (two's complement).
+//! A field is divided into blocks of 4 values per dimension, with the first dimension, `x`, varying
+//! fastest.
+//! Each block is decoded from a bit stream read least significant bit first in 64-bit little-endian
+//! words.
+//! The stream holds a common exponent (for floating-point values), then the bit planes of the
+//! coefficients in negabinary with group tests, and the decoder then applies the inverse
+//! decorrelating transform.
+//! The integer arithmetic wraps where that of the reference library wraps (two's complement).
 
 use crate::Error;
 use crate::bits::corrupt;
@@ -22,18 +25,18 @@ fn err() -> Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ZfpType {
-    /// 32-bit signed integers.
+    /// A 32-bit signed integer.
     Int32,
-    /// 64-bit signed integers.
+    /// A 64-bit signed integer.
     Int64,
-    /// 32-bit floats.
+    /// A 32-bit floating-point number.
     Float,
-    /// 64-bit floats.
+    /// A 64-bit floating-point number.
     Double,
 }
 
 impl ZfpType {
-    /// Bytes per value.
+    /// The number of bytes per value.
     #[must_use]
     pub fn size(self) -> usize {
         match self {
@@ -43,21 +46,21 @@ impl ZfpType {
     }
 }
 
-/// What a ZFP header describes: the field and the compression parameters.
+/// The contents of a ZFP header: the field and the compression parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ZfpHeader {
-    /// The value type.
+    /// The value type of the field.
     pub ztype: ZfpType,
-    /// Extents, `x` (fastest varying) first.
+    /// The extents of the field, `x` (fastest varying) first.
     pub dims: Vec<usize>,
-    /// Least bits per block.
+    /// The minimum number of bits per block.
     pub minbits: u32,
-    /// Most bits per block.
+    /// The maximum number of bits per block.
     pub maxbits: u32,
-    /// Most bit planes.
+    /// The maximum number of bit planes.
     pub maxprec: u32,
-    /// Least exponent (below the library's minimum: reversible mode).
+    /// The minimum exponent; a value below the minimum of the library selects the reversible mode.
     pub minexp: i32,
 }
 
@@ -67,7 +70,7 @@ const MAX_PREC: u32 = 64;
 const MIN_EXP: i32 = -1074;
 const MODE_SHORT_MAX: u64 = (1 << 12) - 2;
 
-/// Bits least significant first, from 64-bit little-endian words.
+/// A reader of bits, least significant first, from 64-bit little-endian words.
 struct Bits<'a> {
     data: &'a [u8],
     pos: u64,
@@ -82,7 +85,7 @@ impl Bits<'_> {
         Ok(v)
     }
 
-    /// `n` (at most 64) bits, the first read the least significant.
+    /// Read `n` bits, at most 64, with the first bit read as the least significant.
     fn bits(&mut self, n: u32) -> Result<u64, Error> {
         let mut v = 0u64;
         let mut i = 0u32;
@@ -108,11 +111,11 @@ impl Bits<'_> {
     }
 }
 
-/// Parse a full ZFP header (magic, field metadata, mode) from the start of `bytes`.
+/// Parse a full ZFP header (magic, field metadata and mode) from the start of `bytes`.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for a missing magic or invalid values; [`Error::Unsupported`] for
-/// codec versions other than 5.
+/// [`Error::Corrupt`] for a missing magic or invalid values, and [`Error::Unsupported`] for codec
+/// versions other than 5.
 pub fn read_header(bytes: &[u8]) -> Result<ZfpHeader, Error> {
     let mut s = Bits {
         data: bytes,
@@ -223,7 +226,7 @@ fn perm(dims: usize) -> &'static [u8] {
     }
 }
 
-/// Values per block: 4 per dimension.
+/// The number of values per block: 4 per dimension.
 fn block_size(dims: usize) -> usize {
     match dims {
         1 => 4,
@@ -233,8 +236,9 @@ fn block_size(dims: usize) -> usize {
     }
 }
 
-/// Decode `size` unsigned coefficients of `intprec` bits, at most `maxprec` bit planes and
-/// (when that can bind) `maxbits` bits; the bits read.
+/// Decode `size` unsigned coefficients of `intprec` bits, with at most `maxprec` bit planes and,
+/// when that limit can bind, at most `maxbits` bits.
+/// Returns the number of bits read.
 fn decode_ints(
     s: &mut Bits<'_>,
     maxbits: u32,
@@ -295,7 +299,8 @@ fn decode_ints(
     Ok((data, u32::try_from(used).unwrap_or(u32::MAX)))
 }
 
-/// Apply `f` to the four values `p[at + i * s]`, `i` in `0..4` (unchanged out of range).
+/// Apply `f` to the four values `p[at + i * s]` for `i` in `0..4`, leaving values out of range
+/// unchanged.
 fn lift4<T: Copy>(p: &mut [T], at: usize, s: usize, f: impl Fn([T; 4]) -> [T; 4]) {
     let idx = [
         at,
@@ -315,8 +320,8 @@ fn lift4<T: Copy>(p: &mut [T], at: usize, s: usize, f: impl Fn([T; 4]) -> [T; 4]
     }
 }
 
-/// The inverse decorrelating transform of a block, one dimension after another (the
-/// slowest first) as the reference orders it.
+/// Apply the inverse decorrelating transform to a block, one dimension after another, the slowest
+/// first, in the order of the reference library.
 fn inv_xform<T: Copy>(p: &mut [T], dims: usize, lift: &impl Fn([T; 4]) -> [T; 4]) {
     let r = 0..4usize;
     match dims {
@@ -396,7 +401,8 @@ macro_rules! int_codec {
 
             const INTPREC: u32 = $bits;
 
-            /// The non-orthogonal inverse lifting step (wrapping, as the reference's).
+            /// The non-orthogonal inverse lifting step, with wrapping arithmetic as in the
+            /// reference library.
             fn inv_lift(v: [$int; 4]) -> [$int; 4] {
                 let [mut x, mut y, mut z, mut w] = v;
                 y = y.wrapping_add(w >> 1);
@@ -438,7 +444,7 @@ macro_rules! int_codec {
                 }
             }
 
-            /// Negabinary coefficients, reordered, as two's complement integers.
+            /// Convert the negabinary coefficients, reordered, to two's complement integers.
             fn reorder(ublock: &[u64], dims: usize) -> Result<Vec<$int>, Error> {
                 let mut iblock = vec![<$int>::default(); ublock.len()];
                 let mask: $uint = $nbmask;
@@ -450,7 +456,7 @@ macro_rules! int_codec {
                 Ok(iblock)
             }
 
-            /// A block of integers (lossy coding); the bits read.
+            /// Decode a block of integers with lossy coding, and returns the number of bits read.
             pub(super) fn decode_block(
                 s: &mut Bits<'_>,
                 minbits: u32,
@@ -469,7 +475,8 @@ macro_rules! int_codec {
                 Ok((iblock, bits))
             }
 
-            /// A block of integers (reversible coding); the bits read.
+            /// Decode a block of integers with reversible coding, and returns the number of bits
+            /// read.
             pub(super) fn rev_decode_block(
                 s: &mut Bits<'_>,
                 minbits: u32,
@@ -503,7 +510,7 @@ macro_rules! int_codec {
 int_codec!(i32c, i32, u32, 32, 5, 0xaaaa_aaaa_u32);
 int_codec!(i64c, i64, u64, 64, 6, 0xaaaa_aaaa_aaaa_aaaa_u64);
 
-/// `2^e` as an `f32` (0 below the smallest subnormal).
+/// Compute `2^e` as an `f32`, or 0 below the smallest subnormal.
 fn pow2_f32(e: i32) -> f32 {
     if e > 127 {
         f32::INFINITY
@@ -534,7 +541,7 @@ fn pow2_f64(e: i32) -> f64 {
     }
 }
 
-/// The bit planes to decode for a block with largest exponent `emax`.
+/// The number of bit planes to decode for a block whose largest exponent is `emax`.
 fn precision(emax: i32, maxprec: u32, minexp: i32, dims: usize) -> u32 {
     let d = i32::try_from(dims).unwrap_or(4);
     let p = emax
@@ -545,7 +552,7 @@ fn precision(emax: i32, maxprec: u32, minexp: i32, dims: usize) -> u32 {
     maxprec.min(u32::try_from(p).unwrap_or(0))
 }
 
-/// One block's values.
+/// The values of one block.
 enum Block {
     F32(Vec<f32>),
     F64(Vec<f64>),
@@ -569,7 +576,7 @@ impl Block {
     }
 }
 
-/// The bits a float block's leading tests used, for the integer block's limits.
+/// The bits that the leading tests of a floating-point block used, which limit the integer block.
 struct Limits {
     minbits: u32,
     maxbits: u32,
@@ -582,8 +589,9 @@ fn limits(h: &ZfpHeader, bits: u32) -> Limits {
     }
 }
 
-/// The leading tests of a float block. `None`: all zero; `Some(None)`: reversible block of
-/// reinterpreted integers; `Some(Some(emax))`: the common exponent follows.
+/// Decode the leading tests of a floating-point block.
+/// The result is `None` when all values are zero, `Some(None)` for a reversible block of
+/// reinterpreted integers, and `Some(Some(emax))` when the common exponent follows.
 fn float_head(
     s: &mut Bits<'_>,
     h: &ZfpHeader,
@@ -692,11 +700,11 @@ fn decode_block(s: &mut Bits<'_>, h: &ZfpHeader, dims: usize) -> Result<Block, E
     })
 }
 
-/// Decode a ZFP stream (no header) of the field `h` describes into its values' bytes
-/// (native-endian, `x` fastest), at most `limit` bytes.
+/// Decode a ZFP stream, without a header, of the field that `h` describes into the bytes of its
+/// values (native-endian, `x` fastest), at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for a truncated or malformed stream; [`Error::TooLarge`] past `limit`.
+/// [`Error::Corrupt`] for a truncated or malformed stream, and [`Error::TooLarge`] past `limit`.
 pub fn decompress(stream: &[u8], h: &ZfpHeader, limit: usize) -> Result<Vec<u8>, Error> {
     let nd = h.dims.len();
     if nd == 0 || nd > 4 || h.dims.contains(&0) {

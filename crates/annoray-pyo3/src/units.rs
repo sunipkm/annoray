@@ -1,4 +1,5 @@
-//! Units and quantities: [`ArUnit`] for `annoray.Unit`, [`ArQuantity`] for `annoray.Quantity`.
+//! Units and quantities: [`ArUnit`] for `annoray.Unit`, and [`ArQuantity`] for
+//! `annoray.Quantity`.
 
 use annoray::Unit;
 use annoray::num_complex::Complex;
@@ -9,8 +10,9 @@ use pyo3::types::{PyComplex, PyFloat, PyString, PyType};
 
 use crate::compat::annoray_module;
 
-/// `annoray.UnitError` (the `annoray` package's, a `ValueError`) with `msg`: for unit errors
-/// of annoray in Rust (`UnitError`, or a `CoreError` about units).
+/// Return an `annoray.UnitError` with `msg`, for unit errors of annoray in Rust (`UnitError`,
+/// or a `CoreError` about units).
+/// The class is that of the `annoray` package, a subclass of `ValueError`.
 #[must_use]
 pub fn unit_error(py: Python<'_>, msg: impl std::fmt::Display) -> PyErr {
     let class = annoray_module(py)
@@ -22,18 +24,18 @@ pub fn unit_error(py: Python<'_>, msg: impl std::fmt::Display) -> PyErr {
     }
 }
 
-/// `ValueError` with `msg`: for other errors of annoray in Rust (`CoreError`, I/O).
+/// Return a `ValueError` with `msg`, for other errors of annoray in Rust (`CoreError`, I/O).
 #[must_use]
 pub fn value_error(msg: impl std::fmt::Display) -> PyErr {
     pyo3::exceptions::PyValueError::new_err(msg.to_string())
 }
 
-/// Whether `obj` is an instance of `annoray.<class>` (the class of the imported package).
+/// Return whether `obj` is an instance of `annoray.<class>`, the class of the imported package.
 pub(crate) fn is_annoray(obj: &Bound<'_, PyAny>, class: &str) -> PyResult<bool> {
     obj.is_instance(&annoray_module(obj.py())?.getattr(class)?)
 }
 
-/// `TypeError`: `obj` is not what `expected` names.
+/// Return a `TypeError` stating that `obj` is not what `expected` names.
 pub(crate) fn not_a(obj: &Bound<'_, PyAny>, expected: &str) -> PyErr {
     let found = obj
         .get_type()
@@ -46,10 +48,10 @@ fn parse_unit(py: Python<'_>, s: &str) -> PyResult<Unit> {
     s.parse::<Unit>().map_err(|e| unit_error(py, e))
 }
 
-/// A unit at the boundary with Python: `annoray.Unit` in Python.
+/// A unit at the boundary with Python, which is an `annoray.Unit` in Python.
 ///
-/// From Python it takes an `annoray.Unit` or a unit string (`"mm"`, `"W m-2 sr-1"`); to
-/// Python it is an `annoray.Unit`, spelled as the Rust unit displays.
+/// From Python, it takes an `annoray.Unit` or a unit string (`"mm"`, `"W m-2 sr-1"`).
+/// To Python, it is an `annoray.Unit`, spelled as the Rust unit displays.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArUnit(pub Unit);
 
@@ -87,15 +89,16 @@ mod sealed {
     impl Sealed for annoray::num_complex::Complex<f64> {}
 }
 
-/// The number of an [`ArQuantity`]: `f64` (a real quantity) or `Complex<f64>`.
+/// The number of an [`ArQuantity`]: `f64` for a real quantity, or `Complex<f64>`.
 pub trait Magnitude: Scalar + sealed::Sealed {
-    /// The number from a quantity's Python magnitude.
+    /// Return the number from the Python magnitude of a quantity.
     ///
     /// # Errors
-    /// `TypeError` for a complex magnitude where a real one is needed, or not a number.
+    /// Returns `TypeError` for a complex magnitude where a real one is required, or for a value
+    /// that is not a number.
     fn from_py(m: &Bound<'_, PyAny>) -> PyResult<Self>;
 
-    /// The number as Python's `float` or `complex`.
+    /// Return the number as a Python `float` or `complex`.
     fn to_py(self, py: Python<'_>) -> Bound<'_, PyAny>;
 }
 
@@ -126,13 +129,15 @@ impl Magnitude for Complex<f64> {
     }
 }
 
-/// A quantity at the boundary with Python: `annoray.Quantity` in Python.
+/// A quantity at the boundary with Python, which is an `annoray.Quantity` in Python.
 ///
-/// `ArQuantity<K, T>` holds a [`Quantity<K, T>`]: `K` is its dimension (`Dyn`, checked at run
-/// time, or a typed one such as `Length`, checked when converted from Python) and `T` its
-/// number, `f64` or `Complex<f64>`. From Python it takes an `annoray.Quantity` or a unit
-/// string (one of that unit: `"mm"` is 1 mm); a real quantity becomes a complex one, not the
-/// reverse.
+/// An `ArQuantity<K, T>` holds a [`Quantity<K, T>`].
+/// Its dimension `K` is `Dyn`, checked at run time, or a typed one such as `Length`, checked
+/// when converted from Python.
+/// Its number `T` is `f64` or `Complex<f64>`.
+/// From Python, it takes an `annoray.Quantity` or a unit string, which means one of that unit:
+/// `"mm"` is 1 mm.
+/// A real quantity becomes a complex one, but not the reverse.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArQuantity<K: Kind = Dyn, T: Magnitude = f64>(pub Quantity<K, T>);
 

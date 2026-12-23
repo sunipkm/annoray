@@ -1,4 +1,4 @@
-//! `annoray.Schema`: what a dataset must hold, checked with every problem reported.
+//! Implements `annoray.Schema`, which states what a dataset must hold and reports every problem.
 
 use annoray::schema::{Schema, Var};
 use annoray::{AttrValue, DType};
@@ -17,7 +17,7 @@ pyo3::create_exception!(
     "A dataset does not match a `Schema`; `problems` lists every way it differs."
 );
 
-/// The keys of a variable's dict.
+/// Lists the keys of the dict that describes a variable.
 const VAR_KEYS: &[&str] = &[
     "dims",
     "ndim",
@@ -31,20 +31,24 @@ const VAR_KEYS: &[&str] = &[
     "optional",
 ];
 
-/// What a dataset must hold. `data_vars` and `coords` map names to dicts of what each
-/// variable must be (each key optional):
+/// Describes what a dataset must hold, and reports every way a dataset differs from it.
 ///
-/// - `dims`: its dimensions, in order; `ndim`: only how many;
-/// - `dtype`: its element type (a name or numpy dtype: `"float32"`, `np.int64`, …);
-/// - `units`: its unit (equal as units compare: `"km"` is `"1000 m"`), or `None` for no
-///   unit; `convertible`: a unit it must convert to; `dimension`: a `Dimension`, or a unit
-///   whose dimension it must have (`"m"`: any length);
-/// - `sizes` / `min_sizes`: dimension lengths, exactly or at least;
-/// - `attrs`: its attributes, as for the dataset's;
-/// - `optional`: whether it may be absent (default `False`).
+/// `data_vars` and `coords` map variable names to dicts that state what each variable must be.
+/// Every key of such a dict is optional:
 ///
-/// `attrs` maps attribute names to the value they must have, a `set` of values they may have,
-/// or `...` for any value. Variables not named are allowed unless `closed`.
+/// - `dims` lists the dimensions of the variable in order, and `ndim` states only their number.
+/// - `dtype` is the element type: a name or a NumPy dtype, such as `"float32"` or `np.int64`.
+/// - `units` is the unit, or `None` for a variable without a unit.
+///   Units are equal as units compare: `"km"` equals `"1000 m"`.
+/// - `convertible` is a unit that the variable must convert to.
+/// - `dimension` is a `Dimension`, or a unit whose dimension the variable must have.
+///   For example, `"m"` permits any length.
+/// - `sizes` and `min_sizes` give the lengths of dimensions, exactly or as a minimum.
+/// - `attrs` states the attributes of the variable, as for the attributes of the dataset.
+/// - `optional` states whether the variable may be absent, and defaults to `False`.
+///
+/// `attrs` maps each attribute name to a required value, a `set` of permitted values, or `...`.
+/// Variables that the schema does not name are permitted unless `closed` is true.
 #[pyclass(name = "Schema", module = "annoray", frozen)]
 pub(crate) struct PySchema {
     inner: Schema,
@@ -74,7 +78,7 @@ fn dtype_of(v: &Bound<'_, PyAny>) -> PyResult<DType> {
     }
 }
 
-/// An attribute rule: a value, a set of values, or `...`.
+/// States an attribute rule: a value, a set of values, or `...` for any value.
 enum AttrRule {
     Present,
     Eq(AttrValue),
@@ -116,7 +120,7 @@ fn sizes(d: Option<Bound<'_, PyAny>>) -> PyResult<Vec<(String, usize)>> {
     }
 }
 
-/// A variable's dict as a `Var`, and whether it is optional.
+/// Read the dict of a variable as a `Var`, together with whether the variable is optional.
 fn var_of(name: &str, spec: &Bound<'_, PyAny>) -> PyResult<(Var, bool)> {
     let d = spec.cast::<PyDict>().map_err(|_| {
         PyTypeError::new_err(format!("Schema: the entry of {name:?} must be a dict"))
@@ -244,8 +248,9 @@ impl PySchema {
         Ok(Self { inner: s, shown })
     }
 
-    /// Every way `ds` differs from the schema, as messages (empty if it matches). Only
-    /// metadata is read: lazy values stay unread.
+    /// Return every way `ds` differs from the schema, as messages.
+    /// The list is empty if `ds` matches.
+    /// Only metadata is read, and lazy values stay unread.
     fn problems(&self, ds: &Bound<'_, PyDataset>) -> Vec<String> {
         let ds = ds.borrow();
         self.inner
@@ -255,7 +260,8 @@ impl PySchema {
             .collect()
     }
 
-    /// Raise `SchemaError` (with `problems`, every way `ds` differs) unless `ds` matches.
+    /// Raise `SchemaError` unless `ds` matches the schema.
+    /// The error carries `problems`, every way `ds` differs from the schema.
     fn check(&self, py: Python<'_>, ds: &Bound<'_, PyDataset>) -> PyResult<()> {
         let ds = ds.borrow();
         match self.inner.check(&ds.inner) {

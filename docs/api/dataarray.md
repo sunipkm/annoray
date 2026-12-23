@@ -7,7 +7,8 @@ kernelspec:
 
 # DataArray
 
-A labelled, units-aware N-dimensional array.
+This page is intended for Python users who work with labelled arrays.
+A `DataArray` is a labelled, units-aware N-dimensional array.
 
 ```{eval-rst}
 .. currentmodule:: annoray
@@ -18,7 +19,7 @@ A labelled, units-aware N-dimensional array.
    DataArray
 ```
 
-Each section has a short example; the examples share this setup:
+Each section has a short example, and the examples share this setup:
 
 ```{code-cell} python
 import numpy as np
@@ -85,7 +86,7 @@ print(temp.to("degC").values[0])  # exact conversion
    DataArray.to
 ```
 
-## Memory and copying
+## Memory and Copying
 
 ```{code-cell} python
 print(temp.astype("float32").dtype)
@@ -146,7 +147,7 @@ print(temp.sortby("station", ascending=False).station.values)
    DataArray.broadcast_like
 ```
 
-## Missing values
+## Missing Values
 
 ```{code-cell} python
 gappy = temp.where(temp > ar.Quantity(283.0, "K"))
@@ -270,7 +271,7 @@ print(z.real.values, z.imag.values, z.conj().values, abs(z).values, abs(z).units
    DataArray.map_blocks
 ```
 
-## Grouped and windowed
+## Grouped and Windowed
 
 ```{code-cell} python
 print(temp.resample(time="2D").mean().values)
@@ -293,7 +294,7 @@ print(temp.weighted(w).mean("station").values)
    DataArray.weighted
 ```
 
-## Reshaping and renaming
+## Reshaping and Renaming
 
 ```{code-cell} python
 print(temp.transpose("station", "time").dims)
@@ -320,7 +321,7 @@ print(temp.rename("t").name)
    DataArray.reset_coords
 ```
 
-## Time and text
+## Time and Text
 
 ```{code-cell} python
 print(temp.time.dt.dayofweek.values)
@@ -350,7 +351,7 @@ temp.isel(station=0).plot();
    DataArray.plot
 ```
 
-## Input and output
+## Input and Output
 
 ```{code-cell} python
 import os, tempfile

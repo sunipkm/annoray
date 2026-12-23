@@ -1,9 +1,9 @@
-//! netCDF backend for annoray over the C libraries (netCDF-C and HDF5, built from source by
-//! the `netcdf` crate's `static` feature).
+//! The netCDF backend of annoray over the C libraries (netCDF-C and HDF5, built from source by the
+//! `static` feature of the `netcdf` crate).
 //!
-//! Reads and writes netCDF-3 (classic, 64-bit offset, 64-bit data) and netCDF-4 files,
-//! including groups. It is the reference implementation that the pure-Rust backends are tested
-//! against.
+//! The backend reads and writes netCDF-3 (classic, 64-bit offset and 64-bit data) and netCDF-4
+//! files, groups included.
+//! It is the reference implementation against which the pure-Rust backends are tested.
 
 use std::path::Path;
 
@@ -215,8 +215,8 @@ fn read_group(g: &netcdf::Group<'_>) -> Result<RawDataset<'static>> {
 
 // ----- writing -----
 
-/// `add_variable::<T>` for the Rust type matching `d` (the generic form has the right
-/// lifetimes on both files and groups).
+/// Calls `add_variable::<T>` for the Rust type matching `d`.
+/// The generic form has the right lifetimes on both files and groups.
 macro_rules! add_typed {
     ($t:expr, $name:expr, $dims:expr, $d:expr, $is_char:expr) => {{
         let r = match ($d, $is_char) {
@@ -241,7 +241,7 @@ macro_rules! add_typed {
     }};
 }
 
-/// Something that can hold dimensions, variables and attributes: a classic file or a group.
+/// A container of dimensions, variables and attributes: a classic file or a group.
 trait Target {
     fn dim(&mut self, name: &str, d: RawDim) -> netcdf::Result<()>;
     fn var(&mut self, name: &str, dims: &[&str], d: DType, is_char: bool) -> Result<()>;

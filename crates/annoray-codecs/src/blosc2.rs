@@ -1,13 +1,14 @@
-//! Blosc2: chunks (`README_CHUNK_FORMAT`), contiguous frames holding them
-//! (`README_CFRAME_FORMAT`), and the `b2nd` metalayer that tiles a chunk into
-//! n-dimensional blocks (`README_B2ND_METALAYER`), as the HDF5 Blosc2 filter (32026) stores
-//! each HDF5 chunk: a frame of one Blosc2 chunk, block-tiled when the HDF5 chunk has more
-//! than one dimension.
+//! Blosc2 chunks (`README_CHUNK_FORMAT`), the contiguous frames that hold them
+//! (`README_CFRAME_FORMAT`), and the `b2nd` metalayer that tiles a chunk into n-dimensional blocks
+//! (`README_B2ND_METALAYER`).
+//! The HDF5 Blosc2 filter (32026) stores each HDF5 chunk as a frame of one Blosc2 chunk, tiled into
+//! blocks when the HDF5 chunk has more than one dimension.
 //!
-//! Codecs: BloscLZ, LZ4 and LZ4HC, zlib, Zstandard (LZ4 and Zstandard need their features).
-//! Filters: byte and bit shuffles, delta and precision truncation (which needs no undoing).
-//! Zstandard dictionaries, user-defined codecs and filters, and lazy chunks are not
-//! supported.
+//! The supported codecs are BloscLZ, LZ4, LZ4HC, zlib and Zstandard; LZ4 and Zstandard require
+//! their features.
+//! The supported filters are the byte and bit shuffles, delta, and precision truncation, which
+//! requires no undoing.
+//! Zstandard dictionaries, user-defined codecs and filters, and lazy chunks are not supported.
 
 use crate::bits::{corrupt, le32};
 use crate::ck::Ck;
@@ -36,10 +37,10 @@ fn le_i32(b: &[u8], at: usize) -> Result<i32, Error> {
     Ok(i32::from_le_bytes(v.to_le_bytes()))
 }
 
-/// The decompressed size a chunk declares.
+/// The decompressed size that a chunk declares.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for a chunk too short to have a header.
+/// [`Error::Corrupt`] for a chunk too short to hold a header.
 pub fn chunk_nbytes(chunk: &[u8]) -> Result<usize, Error> {
     usize::try_from(le32(chunk, 4, CODEC)?).map_err(|_| err())
 }
@@ -47,8 +48,8 @@ pub fn chunk_nbytes(chunk: &[u8]) -> Result<usize, Error> {
 /// Decompress one Blosc2 chunk into at most `limit` bytes.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed chunks; [`Error::TooLarge`] past `limit`;
-/// [`Error::Unsupported`] for features listed in the module documentation.
+/// [`Error::Corrupt`] for malformed chunks, [`Error::TooLarge`] past `limit`, and
+/// [`Error::Unsupported`] for the features that the module documentation lists.
 pub fn decompress_chunk(chunk: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let version = byte(chunk, 0)?;
     let flags = byte(chunk, 2)?;
@@ -219,8 +220,9 @@ pub fn decompress_chunk(chunk: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Undo the delta filter on one block: the reference block (block 0) XORs each item with the
-/// one before it; the others XOR with the reference block's items (`reference`, decoded).
+/// Undo the delta filter on one block.
+/// The reference block (block 0) XORs each item with the item before it, and the other blocks XOR
+/// each item with the corresponding item of the decoded reference block, `reference`.
 fn undo_delta(block: &mut [u8], reference: &[u8], first: bool, typesize: usize) {
     let width = match typesize {
         1 | 2 | 4 | 8 => typesize,
@@ -243,18 +245,18 @@ fn undo_delta(block: &mut [u8], reference: &[u8], first: bool, typesize: usize) 
 
 // ----- frames -----
 
-/// The parts of a frame needed to decode it.
+/// The parts of a frame that its decoding requires.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct B2nd {
-    /// The array's shape.
+    /// The shape of the array.
     pub shape: Vec<usize>,
-    /// Its chunks' shape.
+    /// The shape of the chunks of the array.
     pub chunkshape: Vec<usize>,
-    /// Its blocks' shape (inside chunks).
+    /// The shape of the blocks inside the chunks.
     pub blockshape: Vec<usize>,
 }
 
-/// A tiny msgpack reader, for the frame's header and metalayers.
+/// A minimal msgpack reader, for the header and the metalayers of a frame.
 struct Msg<'a> {
     b: &'a [u8],
     at: usize,
@@ -435,12 +437,14 @@ fn b2nd(frame: &[u8], header_len: usize) -> Result<Option<B2nd>, Error> {
     }))
 }
 
-/// Decompress a frame of one chunk into at most `limit` bytes: the chunk's bytes, in C order
-/// of the `b2nd` shape when there is one (the chunk's blocks untiled), and its metalayer.
+/// Decompress a frame of one chunk into at most `limit` bytes.
+/// The result holds the bytes of the chunk and its metalayer.
+/// When the frame has a `b2nd` metalayer, the blocks of the chunk are untiled, and the bytes are in
+/// C order of the `b2nd` shape.
 ///
 /// # Errors
-/// [`Error::Corrupt`] for malformed frames; [`Error::Unsupported`] for frames of other than
-/// one chunk, and as for [`decompress_chunk`].
+/// [`Error::Corrupt`] for malformed frames, [`Error::Unsupported`] for frames that do not hold
+/// exactly one chunk, and otherwise as for [`decompress_chunk`].
 pub fn decompress_frame(frame: &[u8], limit: usize) -> Result<(Vec<u8>, Option<B2nd>), Error> {
     if frame.get(2..10) != Some(b"b2frame\0") {
         return Err(err());
@@ -512,8 +516,8 @@ pub fn decompress_frame(frame: &[u8], limit: usize) -> Result<(Vec<u8>, Option<B
     Ok((untiled, Some(meta)))
 }
 
-/// The chunk's items (blocks of `blockshape`, block after block in C order of the block
-/// grid, each in C order) in C order of `shape` (the chunk is the whole array).
+/// Reorder the items of a chunk from blocks of `blockshape` (block after block in C order of the
+/// block grid, each block in C order) into C order of `shape`, where the chunk is the whole array.
 fn untile(data: &[u8], meta: &B2nd, typesize: usize) -> Result<Vec<u8>, Error> {
     let nd = meta.shape.len();
     if meta.chunkshape.len() != nd || meta.blockshape.len() != nd {

@@ -1,49 +1,62 @@
-//! Additions to the UDUNITS-2 database (`table.rs`, generated): exact definitions where
-//! UDUNITS rounds, the usual symbols of CGS and US/imperial units (so they also take SI
-//! prefixes: `kG`, `cP`, `mJy`), and a few units UDUNITS lacks.
+//! The additions to the UDUNITS-2 database (`table.rs`, generated).
+//! They are exact definitions where UDUNITS rounds, the usual symbols of CGS, US and imperial
+//! units, and a few units that UDUNITS lacks.
+//! The added symbols also take SI prefixes (`kG`, `cP`, `mJy`).
 //!
-//! - **Exact values.** UDUNITS gives many customary units to 7 digits (the US gallon as
-//!   3.785412 L); here they are defined from their legal definitions (231 in³), so
-//!   conversions keep annoray's exact scales. Sources: NIST SP 811 (2008), NIST Handbook 44
-//!   (2024) Appendix C, and the exact speed of light for the Gaussian units.
-//! - **US survey foot.** Since 2023 NIST bases the fathom, chain, rod and furlong on the
-//!   international foot; the survey-foot units keep their own names (`US_survey_foot`, …).
+//! - **Exact values.** UDUNITS gives many customary units to 7 digits, such as the US gallon
+//!   as 3.785412 L.
+//!   This crate defines them from their legal definitions (231 in³), so conversions keep the
+//!   exact scales of annoray.
+//!   The sources are NIST SP 811 (2008), NIST Handbook 44 (2024) Appendix C, and the exact
+//!   speed of light for the Gaussian units.
+//! - **US survey foot.** Since 2023, NIST bases the fathom, chain, rod and furlong on the
+//!   international foot.
+//!   The survey-foot units keep their own names, such as `US_survey_foot`.
 //! - **CGS electromagnetic units** are mapped onto SI quantities by their standard
 //!   correspondence (1 G = 1e-4 T, 1 statC = 1/2997924580 C, 1 Oe = 1000/4π A/m), as UDUNITS
-//!   and astropy do. The units convert; equations in Gaussian form still differ from their SI
-//!   form by factors of 4π and c.
-//! - **Symbols that would otherwise parse as something else** are given their usual meaning:
-//!   `nmi` is the nautical mile (not a nano-mile), `mph` miles per hour and `kph` kilometres
-//!   per hour (not milli- and kilo-phot), `oz` the avoirdupois ounce (UDUNITS: the US fluid
-//!   ounce, which keeps `fl_oz` and `floz`).
-//! - **Symbols UDUNITS lacks but astropy, FITS and optics files use:** `deg` for the arc
-//!   degree (UDUNITS spells it `degree`, `arcdeg` or `°`), `arcmin` and `arcsec` as symbols
-//!   (UDUNITS has them only as names, so they did not take SI prefixes: `marcsec`), `mas` and
-//!   `uas`/`µas` for the milli- and micro-arcsecond, and `AA` for the ångström.
-//! - **Physical constants** are the 2019 SI's exact values (UDUNITS predates them: its
-//!   electronvolt is CODATA 1986's) or, where not exact, CODATA 2022's; the parsec and light
-//!   year follow from the exact astronomical unit and the Julian year (IAU).
-//! - **`TECU`**, the total electron content unit (10¹⁶ electrons per m²), is built in, so it
-//!   crosses between extension modules without anyone defining it.
-//! - **Photons** count, as `count` does: `photons cm-2 s-1` is a flux. `ph` stays UDUNITS' phot
-//!   (10⁴ lx), so it does not mean a photon here, as it does in astropy.
-//! - **Kept as UDUNITS has them**, because CF data use them: `gal`/`Gal` is the galileo
-//!   (gravity anomalies in `mGal`/`mgal`), not the gallon (`gallon`, `US_gallon`,
-//!   `UK_gallon`); `pt` is the US liquid pint.
+//!   and astropy map them.
+//!   The units convert, but equations in Gaussian form still differ from their SI form by
+//!   factors of 4π and c.
+//! - **Symbols that would otherwise parse as other units** are given their usual meaning.
+//!   The symbol `nmi` is the nautical mile, not a nanomile.
+//!   The symbols `mph` and `kph` are miles per hour and kilometres per hour, not milliphot and
+//!   kilophot.
+//!   The symbol `oz` is the avoirdupois ounce.
+//!   UDUNITS defines it as the US fluid ounce, which keeps the symbols `fl_oz` and `floz`.
+//! - **Symbols that UDUNITS lacks but astropy, FITS and optics files use** are added.
+//!   The symbol `deg` is the arc degree, which UDUNITS spells `degree`, `arcdeg` or `°`.
+//!   The units `arcmin` and `arcsec` become symbols, which UDUNITS has only as names, so they
+//!   take SI prefixes (`marcsec`).
+//!   The symbols `mas`, and `uas` or `µas`, are the milliarcsecond and the microarcsecond.
+//!   The symbol `AA` is the ångström.
+//! - **Physical constants** take the exact values of the 2019 SI, or the values of CODATA 2022
+//!   where they are not exact.
+//!   UDUNITS predates the 2019 SI, and its electronvolt is that of CODATA 1986.
+//!   The parsec and the light year follow from the exact astronomical unit and the Julian year
+//!   (IAU).
+//! - **`TECU`**, the total electron content unit (10¹⁶ electrons per m²), is built in.
+//!   It therefore crosses between extension modules without a definition in each.
+//! - **Photons** count as `count` does, so `photons cm-2 s-1` is a flux.
+//!   The symbol `ph` remains the phot of UDUNITS (10⁴ lx), and does not mean a photon as it
+//!   does in astropy.
+//! - **Units kept as UDUNITS defines them**, because CF data use them, are left unchanged.
+//!   The symbols `gal` and `Gal` are the galileo (gravity anomalies in `mGal` or `mgal`), not
+//!   the gallon (`gallon`, `US_gallon`, `UK_gallon`).
+//!   The symbol `pt` is the US liquid pint.
 
 use crate::registry::{Def, UnitEntry};
 
-/// A change to a UDUNITS unit, found by any of its names or symbols: an exact definition, and
-/// names and symbols added to it. Symbols and names given here are taken from any other unit
-/// that had them.
+/// An amendment to a UDUNITS unit, found by any of its names or symbols.
+/// It holds an exact definition, and names and symbols added to the unit.
+/// The names and symbols given here are taken from any other unit that had them.
 pub(crate) struct Amend {
     /// A name or symbol of the UDUNITS unit.
     pub(crate) unit: &'static str,
-    /// A new definition, if UDUNITS' is rounded or outdated.
+    /// A new definition, where the definition of UDUNITS is rounded or outdated.
     pub(crate) def: Option<&'static str>,
-    /// Names added (case-insensitive).
+    /// The names added, which are case-insensitive.
     pub(crate) names: &'static [&'static str],
-    /// Symbols added (case-sensitive; they take SI prefixes).
+    /// The symbols added, which are case-sensitive and take SI prefixes.
     pub(crate) symbols: &'static [&'static str],
 }
 
@@ -183,7 +196,7 @@ pub(crate) static AMENDMENTS: &[Amend] = &[
     amend("angstrom", None, &[], &["AA"]),
 ];
 
-/// Units UDUNITS does not have.
+/// The units that UDUNITS does not have.
 pub(crate) static EXTRA_UNITS: &[UnitEntry] = &[
     // The total electron content unit.
     UnitEntry {

@@ -1,26 +1,33 @@
-//! Filling missing values along a dimension: `ffill`, `bfill` (xarray's, bottleneck's
-//! `push`) and `interpolate_na`.
+//! Filling missing values along a dimension: `ffill` and `bfill`, as in xarray and bottleneck's
+//! `push`, and `interpolate_na`.
 //!
-//! - `ffill`/`bfill` carry the last (next) valid value over NaN/NaT, at most `limit` steps
-//!   into each run of missing values. Types without a missing value are returned unchanged.
-//! - `interpolate_na` interpolates each lane through its valid points: `Linear`/`Slinear`,
-//!   `Nearest` (ties to the lower point), `Zero` (the previous value), `Cubic` (scipy's
-//!   not-a-knot cubic spline), `Pchip` (Fritsch–Butland, shape-preserving), `Akima` and
-//!   `Makima`, matching scipy. Positions are the dimension's coordinate (numbers or times,
-//!   strictly increasing), another coordinate along it, or `0..n`.
-//! - `limit` fills at most the first `limit` values of each run of NaN; `max_gap` fills only
-//!   runs whose bracketing valid points are at most that far apart (in the coordinate's
-//!   unit: a number, a quantity, a time delta or a unit string such as `"3 h"`); leading and
-//!   trailing runs measure from the first or last coordinate, as xarray.
-//! - Outside the valid points nothing is filled unless `extrapolate` (xarray's
-//!   `fill_value="extrapolate"`), which extends the edge interval's curve (the edge value
-//!   for `Nearest`/`Zero`). Lanes with fewer than two valid points are left as they are.
-//! - Units and attributes are kept; `f32` stays `f32`; integers, booleans and strings (no
-//!   missing value) are returned unchanged; time data is refused.
-//! - Deviations from xarray: `Cubic` leaves lanes with fewer than four valid points unfilled
-//!   (scipy raises, failing the whole array); `max_gap` works without a coordinate (in
-//!   positions), where xarray raises; a bare number for `max_gap` along a time coordinate is
-//!   refused (xarray reads it as nanoseconds).
+//! - `ffill` and `bfill` carry the last or the next valid value over NaN and NaT, at most `limit`
+//!   steps into each run of missing values.
+//!   Types without a missing value are returned unchanged.
+//! - `interpolate_na` interpolates each lane through its valid points, matching SciPy.
+//!   The methods are `Linear` and `Slinear`, `Nearest` (ties to the lower point), `Zero`
+//!   (the previous value), `Cubic` (SciPy's not-a-knot cubic spline), `Pchip`
+//!   (Fritsch–Butland, shape-preserving), `Akima` and `Makima`.
+//!   The positions are the coordinate of the dimension (numbers or times, strictly increasing),
+//!   another coordinate along it, or `0..n`.
+//! - `limit` fills at most the first `limit` values of each run of NaN.
+//!   `max_gap` fills only the runs whose bracketing valid points are at most that far apart.
+//!   It is given in the unit of the coordinate, as a number, a quantity, a time delta or a unit
+//!   string such as `"3 h"`.
+//!   Leading and trailing runs are measured from the first or the last coordinate, as in xarray.
+//! - Outside the valid points nothing is filled, unless `extrapolate` is set, as xarray's
+//!   `fill_value="extrapolate"`.
+//!   It extends the curve of the edge interval, or the edge value for `Nearest` and `Zero`.
+//!   Lanes with fewer than two valid points are left as they are.
+//! - Units and attributes are kept, and `f32` stays `f32`.
+//!   Integers, booleans and strings, which have no missing value, are returned unchanged.
+//!   Time data is rejected.
+//! - The following points depart from xarray.
+//!   `Cubic` leaves lanes with fewer than four valid points unfilled, where SciPy raises an error
+//!   that fails the whole array.
+//!   `max_gap` works without a coordinate, in positions, where xarray raises an error.
+//!   A bare number for `max_gap` along a time coordinate is rejected, where xarray reads it as
+//!   nanoseconds.
 //! - Lazy data is read in slabs along another dimension.
 
 use annoray_units::Unit;
@@ -109,7 +116,7 @@ fn carry<S: Repr>(
     })
 }
 
-/// A variable of `data` with `v`'s dimensions, unit and attributes.
+/// Return a variable of `data` with the dimensions, unit and attributes of `v`.
 fn like(v: &Variable, data: TypedArray<crate::Owned>) -> Result<Variable> {
     let mut out = Variable::from_typed(v.dims().to_vec(), data)?;
     out.set_unit(v.unit().cloned());
@@ -119,26 +126,27 @@ fn like(v: &Variable, data: TypedArray<crate::Owned>) -> Result<Variable> {
     Ok(out)
 }
 
-/// How [`interpolate_na`](DataArrayBase::interpolate_na) interpolates (scipy's names).
+/// The interpolation method of [`interpolate_na`](DataArrayBase::interpolate_na), with the names of
+/// SciPy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum FillMethod {
-    /// Straight lines (the default).
+    /// Straight lines, the default.
     #[default]
     Linear,
-    /// The nearest valid value (the lower one on ties).
+    /// The nearest valid value, the lower one on ties.
     Nearest,
-    /// The previous valid value (a step function).
+    /// The previous valid value, as a step function.
     Zero,
-    /// Straight lines (scipy's first-order spline; the same as `Linear`).
+    /// Straight lines, as SciPy's first-order spline; the same as `Linear`.
     Slinear,
-    /// A not-a-knot cubic spline (at least four valid points).
+    /// A not-a-knot cubic spline, which requires at least four valid points.
     Cubic,
-    /// Piecewise cubic Hermite, shape-preserving (no overshoot).
+    /// A piecewise cubic Hermite interpolant, shape-preserving and without overshoot.
     Pchip,
     /// Akima's piecewise cubic.
     Akima,
-    /// The modified Akima piecewise cubic (less overshoot on flat stretches).
+    /// The modified Akima piecewise cubic, with less overshoot on flat stretches.
     Makima,
 }
 
@@ -150,7 +158,8 @@ enum Positions {
     Coordinate(Name),
 }
 
-/// Options of [`interpolate_na`](DataArrayBase::interpolate_na), as xarray's keywords.
+/// The options of [`interpolate_na`](DataArrayBase::interpolate_na), corresponding to the keywords
+/// of xarray.
 #[derive(Debug, Clone, Default)]
 pub struct InterpNaOptions {
     method: FillMethod,
@@ -161,8 +170,8 @@ pub struct InterpNaOptions {
 }
 
 impl InterpNaOptions {
-    /// Interpolate with `method` along the dimension's coordinate, filling every interior
-    /// run of NaN.
+    /// Return options that interpolate with `method` along the coordinate of the dimension,
+    /// filling every interior run of NaN.
     #[must_use]
     pub fn new(method: FillMethod) -> Self {
         Self {
@@ -178,29 +187,30 @@ impl InterpNaOptions {
         self
     }
 
-    /// Fill only runs whose bracketing valid points are at most `gap` apart: a number in the
-    /// coordinate's unit, a [`Label::Quantity`], a [`Label::TimeDelta`] or a unit string.
+    /// Fill only the runs whose bracketing valid points are at most `gap` apart.
+    /// `gap` is a number in the unit of the coordinate, a [`Label::Quantity`], a
+    /// [`Label::TimeDelta`] or a unit string.
     #[must_use]
     pub fn max_gap(mut self, gap: Label) -> Self {
         self.max_gap = Some(gap);
         self
     }
 
-    /// Interpolate along positions `0..n` instead of a coordinate (`use_coordinate=False`).
+    /// Interpolate along the positions `0..n` instead of a coordinate, as `use_coordinate=False`.
     #[must_use]
     pub fn use_positions(mut self) -> Self {
         self.positions = Positions::Index;
         self
     }
 
-    /// Interpolate along the coordinate `name` (one-dimensional, along the dimension).
+    /// Interpolate along the coordinate `name`, which must be one-dimensional along the dimension.
     #[must_use]
     pub fn use_coordinate(mut self, name: impl Into<Name>) -> Self {
         self.positions = Positions::Coordinate(name.into());
         self
     }
 
-    /// Extend the edge intervals' curves over leading and trailing NaN.
+    /// Extend the curves of the edge intervals over leading and trailing NaN values.
     #[must_use]
     pub fn extrapolate(mut self, extrapolate: bool) -> Self {
         self.extrapolate = extrapolate;
@@ -208,14 +218,14 @@ impl InterpNaOptions {
     }
 }
 
-/// The interpolating curve through a lane's valid points.
+/// The interpolating curve through the valid points of a lane.
 enum Curve {
     Linear,
     Nearest,
     Zero,
-    /// Second derivatives at the points.
+    /// The second derivatives at the points.
     Spline(Vec<f64>),
-    /// First derivatives at the points (cubic Hermite).
+    /// The first derivatives at the points, for a cubic Hermite curve.
     Hermite(Vec<f64>),
 }
 
@@ -237,7 +247,7 @@ fn secants(x: &[f64], y: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// numpy's `sign` (0 for 0).
+/// Return NumPy's `sign`, which is 0 for 0.
 fn sgn(v: f64) -> f64 {
     if v > 0.0 {
         1.0
@@ -248,7 +258,7 @@ fn sgn(v: f64) -> f64 {
     }
 }
 
-/// Second derivatives of the not-a-knot cubic spline (`n ≥ 4`).
+/// Return the second derivatives of the not-a-knot cubic spline, for `n ≥ 4`.
 fn not_a_knot(x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
     let h = steps(x);
     let d = secants(x, y);
@@ -304,7 +314,7 @@ fn not_a_knot(x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
     )
 }
 
-/// scipy's `PchipInterpolator` derivatives (`n ≥ 3`).
+/// Return the derivatives of SciPy's `PchipInterpolator`, for `n ≥ 3`.
 fn pchip_slopes(x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
     let h = steps(x);
     let m = secants(x, y);
@@ -349,7 +359,7 @@ fn pchip_slopes(x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
     )
 }
 
-/// scipy's `Akima1DInterpolator` derivatives (`n ≥ 3`), plain or modified.
+/// Return the derivatives of SciPy's `Akima1DInterpolator`, plain or modified, for `n ≥ 3`.
 fn akima_slopes(x: &[f64], y: &[f64], modified: bool) -> Option<Vec<f64>> {
     let s = secants(x, y);
     let (&s0, &s1) = (s.first()?, s.get(1)?);
@@ -395,8 +405,8 @@ fn akima_slopes(x: &[f64], y: &[f64], modified: bool) -> Option<Vec<f64>> {
 }
 
 impl<'a> Interp<'a> {
-    /// The curve through `(xs, ys)` (`xs` increasing, at least two points); `None` when the
-    /// method needs more points.
+    /// Return the curve through `(xs, ys)`, where `xs` increases and holds at least two points.
+    /// Returns `None` when the method requires more points.
     fn new(method: FillMethod, xs: &'a [f64], ys: &'a [f64]) -> Option<Self> {
         let n = xs.len();
         if n < 2 {
@@ -416,7 +426,7 @@ impl<'a> Interp<'a> {
         Some(Self { xs, ys, curve })
     }
 
-    /// The value at `t` (the edge interval's curve outside the points).
+    /// Return the value at `t`, using the curve of the edge interval outside the points.
     fn at(&self, t: f64) -> f64 {
         let n = self.xs.len();
         let i = self
@@ -475,7 +485,7 @@ impl<'a> Interp<'a> {
     }
 }
 
-/// What a lane needs besides its values.
+/// The data that a lane requires besides its values.
 struct Plan {
     x: Vec<f64>,
     method: FillMethod,
@@ -544,7 +554,7 @@ impl Plan {
     }
 }
 
-/// `gap` in the unit of positions `unit` (`time`: a time coordinate, in seconds).
+/// Return `gap` in the unit `unit` of the positions; with `time`, a time coordinate, in seconds.
 fn gap_in(gap: &Label, unit: Option<&Unit>, time: bool) -> Result<f64> {
     let quantity = |v: f64, u: &Unit| -> Result<f64> {
         let to = unit
@@ -566,30 +576,34 @@ fn gap_in(gap: &Label, unit: Option<&Unit>, time: bool) -> Result<f64> {
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// Carry the last valid value forward over NaN/NaT along `dim`, at most `limit` steps
-    /// into each run (all of it with `None`).
+    /// Carry the last valid value forward over NaN and NaT along `dim`, at most `limit` steps
+    /// into each run, or over the whole run with `None`.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] for `limit` 0.
+    /// [`CoreError::NoSuchDim`] if the array has no dimension `dim`.
+    /// [`CoreError::InvalidReduction`] for a `limit` of 0.
     pub fn ffill(&self, dim: &str, limit: Option<usize>) -> Result<DataArray> {
         carry(self, dim, limit, false)
     }
 
-    /// Carry the next valid value backward over NaN/NaT along `dim`; see
+    /// Carry the next valid value backward over NaN and NaT along `dim`; see
     /// [`ffill`](Self::ffill).
     ///
     /// # Errors
-    /// As for [`ffill`](Self::ffill).
+    /// The same errors as [`ffill`](Self::ffill).
     pub fn bfill(&self, dim: &str, limit: Option<usize>) -> Result<DataArray> {
         carry(self, dim, limit, true)
     }
 
-    /// Fill NaN along `dim` by interpolating through the valid points; see the module notes.
+    /// Fill NaN values along `dim` by interpolating through the valid points; see the module
+    /// documentation.
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::InvalidReduction`] for positions that are not
-    /// strictly increasing, a coordinate not along `dim`, or a `max_gap` of the wrong kind;
-    /// unit errors; [`CoreError::UnsupportedDType`] for time data.
+    /// [`CoreError::NoSuchDim`] if the array has no dimension `dim`.
+    /// [`CoreError::InvalidReduction`] for positions that are not strictly increasing, a coordinate
+    /// not along `dim`, or a `max_gap` of the wrong kind.
+    /// Unit errors.
+    /// [`CoreError::UnsupportedDType`] for time data.
     pub fn interpolate_na(&self, dim: &str, opts: &InterpNaOptions) -> Result<DataArray> {
         let n = self.variable().len_of(dim)?;
         match self.variable().dtype() {
@@ -672,26 +686,26 @@ impl<S: Repr> DataArrayBase<S> {
 }
 
 impl<S: Repr> DatasetBase<S> {
-    /// [`DataArrayBase::ffill`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::ffill`] to every data variable along `dim`.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::ffill`].
+    /// The same errors as [`DataArrayBase::ffill`].
     pub fn ffill(&self, dim: &str, limit: Option<usize>) -> Result<Dataset> {
         crate::reshape::per_variable(self, dim, |da| da.ffill(dim, limit))
     }
 
-    /// [`DataArrayBase::bfill`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::bfill`] to every data variable along `dim`.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::bfill`].
+    /// The same errors as [`DataArrayBase::bfill`].
     pub fn bfill(&self, dim: &str, limit: Option<usize>) -> Result<Dataset> {
         crate::reshape::per_variable(self, dim, |da| da.bfill(dim, limit))
     }
 
-    /// [`DataArrayBase::interpolate_na`] of every data variable along `dim`.
+    /// Apply [`DataArrayBase::interpolate_na`] to every data variable along `dim`.
     ///
     /// # Errors
-    /// As for [`DataArrayBase::interpolate_na`].
+    /// The same errors as [`DataArrayBase::interpolate_na`].
     pub fn interpolate_na(&self, dim: &str, opts: &InterpNaOptions) -> Result<Dataset> {
         crate::reshape::per_variable(self, dim, |da| da.interpolate_na(dim, opts))
     }

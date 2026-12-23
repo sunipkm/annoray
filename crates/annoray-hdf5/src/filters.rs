@@ -1,9 +1,11 @@
-//! Chunk filters.
+//! The chunk filters.
 //!
-//! Decoding: deflate, shuffle, fletcher32, N-bit, scale-offset, LZF, bzip2, Blosc (BloscLZ,
-//! LZ4, zlib, Zstandard) and Bitshuffle; with the `zstd` and `lz4` features also Zstandard and
-//! LZ4 on their own and inside Blosc and Bitshuffle. Encoding (in the writer): deflate, shuffle,
-//! fletcher32, Zstandard, LZ4 and Blosc.
+//! The decoder supports deflate, shuffle, Fletcher-32, SZIP, N-bit, scale-offset, LZF, bzip2, Blosc
+//! (BloscLZ, LZ4, zlib and Zstandard), Blosc2, ZFP, SZ, SZ3 and Bitshuffle.
+//! With the `zstd` and `lz4` features, it also supports Zstandard and LZ4 on their own and inside
+//! Blosc and Bitshuffle.
+//! The encoder, used by the writer, supports deflate, shuffle, Fletcher-32, Zstandard, LZ4 and
+//! Blosc.
 
 use crate::Error;
 
@@ -27,8 +29,10 @@ pub(crate) const LZF: u16 = 32000;
 pub(crate) const LZ4: u16 = 32004;
 pub(crate) const ZSTD: u16 = 32015;
 
-/// Undo the pipeline on one chunk. `mask` bit `i` set means filter `i` was skipped.
-/// `expected` bounds decompressed sizes so a corrupt chunk cannot exhaust memory.
+/// Undo the filter pipeline on one chunk.
+/// A set bit `i` of `mask` marks filter `i` as skipped.
+/// The size `expected` bounds the decompressed sizes, so that a corrupt chunk cannot exhaust
+/// memory.
 pub(crate) fn decode(
     pipeline: &[Filter],
     mask: u32,
@@ -85,12 +89,14 @@ pub(crate) fn decode(
     Ok(data)
 }
 
-/// Apply a dataset's pipeline to one chunk (what [`decode`] undoes), every filter in order.
-/// `esize`: bytes per element.
+/// Apply the filter pipeline of a dataset to one chunk, every filter in order, as the inverse of
+/// [`decode`].
+/// The size `esize` is the number of bytes per element.
 ///
 /// # Errors
-/// [`Error::Unsupported`] for filters this crate cannot encode (BloscLZ, bzip2, LZF, n-bit,
-/// scale-offset, szip, Bitshuffle and unknown plugins).
+/// [`Error::Unsupported`] for filters that this crate cannot encode: Blosc with BloscLZ, bzip2,
+/// LZF, N-bit, scale-offset, SZIP, Blosc2, ZFP, SZ, SZ3, Bitshuffle, Zstandard without the `zstd`
+/// feature, and unknown plugins.
 pub(crate) fn encode(
     pipeline: &[Filter],
     mut data: Vec<u8>,
@@ -146,8 +152,9 @@ pub(crate) fn encode(
     Ok(data)
 }
 
-/// H5Z-ZFP: the client data are a version word, then the ZFP header (field and mode) as
-/// 32-bit words; the chunk is the bare ZFP stream.
+/// Decode a chunk of the H5Z-ZFP filter.
+/// The client data are a version word followed by the ZFP header (field and mode) as 32-bit words,
+/// and the chunk is the bare ZFP stream.
 fn zfp(data: &[u8], client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let header: Vec<u8> = client
         .get(1..)
@@ -159,8 +166,9 @@ fn zfp(data: &[u8], client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     Ok(annoray_codecs::zfp::decompress(data, &h, limit)?)
 }
 
-/// The HDF5 SZ3 filter: the client data are the rank, the SZ data type and the chunk's
-/// extents; chunks of fewer than 20 values are stored as they are.
+/// Decode a chunk of the HDF5 SZ3 filter.
+/// The client data are the rank, the SZ data type and the extents of the chunk.
+/// Chunks of fewer than 20 values are stored uncompressed.
 fn sz3(data: Vec<u8>, client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let c = |i: usize| -> Result<u64, Error> {
         client
@@ -192,8 +200,9 @@ fn sz3(data: Vec<u8>, client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// The HDF5 SZ (SZ 2) filter: the client data are the rank, the SZ data type and the chunk's
-/// extents (fastest first; one dimension as two words).
+/// Decode a chunk of the HDF5 SZ (SZ 2) filter.
+/// The client data are the rank, the SZ data type and the extents of the chunk, fastest first, with
+/// a single dimension written as two words.
 fn sz2(data: &[u8], client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     let c = |i: usize| -> Result<usize, Error> {
         client
@@ -226,7 +235,7 @@ fn sz2(data: &[u8], client: &[u32], limit: usize) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// LZF (liblzf, as h5py writes it), producing at most `limit` bytes.
+/// Decode LZF (liblzf, as h5py writes it), producing at most `limit` bytes.
 pub(crate) fn lzf_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let corrupt = || bad("lzf: corrupt chunk");
     let mut out: Vec<u8> = Vec::with_capacity(limit);
@@ -270,9 +279,11 @@ pub(crate) fn lzf_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Erro
     Ok(out)
 }
 
-/// The HDF5 LZ4 filter's chunk format: the original size (8 bytes) and block size (4 bytes),
-/// big-endian, then blocks, each a 4-byte compressed size and LZ4 block data (stored raw
-/// when that size equals the block's).
+/// Decode the chunk format of the HDF5 LZ4 filter.
+/// The chunk holds the original size (8 bytes) and the block size (4 bytes), big-endian, followed
+/// by the blocks.
+/// Each block is a 4-byte compressed size and LZ4 block data, stored uncompressed when that size
+/// equals the size of the block.
 pub(crate) fn lz4_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let corrupt = || bad("lz4: corrupt chunk");
     let be = |at: usize, n: usize| -> Result<u64, Error> {
@@ -304,7 +315,8 @@ pub(crate) fn lz4_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Erro
     Ok(out)
 }
 
-/// The HDF5 LZ4 filter's chunk format, as one block (stored raw if LZ4 does not shrink it).
+/// Encode the chunk format of the HDF5 LZ4 filter as one block, stored uncompressed if LZ4 does
+/// not shrink it.
 pub(crate) fn lz4_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     let n = u32::try_from(data.len()).map_err(|_| bad("lz4: chunk too large"))?;
     let c = annoray_codecs::lz4::block_compress(data)?;
@@ -323,7 +335,9 @@ pub(crate) fn lz4_compress(data: &[u8]) -> Result<Vec<u8>, Error> {
 
 pub(crate) use annoray_codecs::shuffle::{shuffle, unshuffle};
 
-/// HDF5's Fletcher-32 checksum (H5_checksum_fletcher32), stored big-endian after the data.
+/// The Fletcher-32 checksum of HDF5 (`H5_checksum_fletcher32`), stored after the data.
+/// The writer stores it little-endian, and the reader accepts either byte order, as the HDF5
+/// library does.
 pub(crate) fn fletcher32(data: &[u8]) -> u32 {
     let (mut sum1, mut sum2) = (0u32, 0u32);
     let mut words = data.chunks(2);

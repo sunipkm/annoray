@@ -1,6 +1,6 @@
-//! Conversions between annoray's values and attributes and numpy / Python objects, the pieces
-//! the exchange format ([`parts`](crate::parts)) is built from. They need no `annoray` package
-//! at run time.
+//! Conversions between the values and attributes of annoray and NumPy or Python objects.
+//! They are the pieces from which the exchange format ([`parts`](crate::parts)) is built.
+//! They do not require the `annoray` package at run time.
 
 use std::sync::Arc;
 
@@ -19,12 +19,15 @@ fn value_error(e: impl std::fmt::Display) -> PyErr {
 
 // ----- attributes -----
 
-/// An attribute as Python: a `str`, a list of `str`, or numpy (a scalar for one value, as
-/// netCDF4-python gives). A string array of one element is a plain `str`, like a single
-/// number is a scalar, so `['Hα']` and `'Hα'` read the same; two or more strings are a list.
+/// Convert an attribute to Python: a `str`, a list of `str`, or NumPy, as a scalar for one
+/// value, as netCDF4-python gives it.
+/// A string array of one element is a plain `str`, as a single number is a scalar, so `['Hα']`
+/// and `'Hα'` read the same.
+/// Two or more strings are a list.
 ///
 /// # Errors
-/// `ValueError` for an attribute of a type annoray adds later (the type is non-exhaustive).
+/// Returns `ValueError` for an attribute of a type that a later annoray adds, because the type
+/// is non-exhaustive.
 pub fn attr_to_py<'py>(py: Python<'py>, a: &AttrValue) -> PyResult<Bound<'py, PyAny>> {
     macro_rules! num {
         ($v:expr) => {{
@@ -60,11 +63,12 @@ pub fn attr_to_py<'py>(py: Python<'py>, a: &AttrValue) -> PyResult<Bound<'py, Py
     })
 }
 
-/// A Python attribute value: `str`, `bytes` (as UTF-8 text), a sequence of `str`, or a number
-/// or array of numbers (booleans as `int8`, as netCDF stores them).
+/// Convert a Python attribute value: a `str`, `bytes` (as UTF-8 text), a sequence of `str`, or
+/// a number or array of numbers.
+/// Booleans become `int8`, as netCDF stores them.
 ///
 /// # Errors
-/// `ValueError` for other values.
+/// Returns `ValueError` for other values.
 pub fn attr_from_py(v: &Bound<'_, PyAny>) -> PyResult<AttrValue> {
     if v.is_none() {
         return Err(value_error(
@@ -124,10 +128,11 @@ pub fn attr_from_py(v: &Bound<'_, PyAny>) -> PyResult<AttrValue> {
     })
 }
 
-/// Attribute `key`'s value from Python: as [`attr_from_py`], naming the attribute in an error.
+/// Convert the value of attribute `key` from Python, as [`attr_from_py`] does, and names the
+/// attribute in an error.
 ///
 /// # Errors
-/// `ValueError` for values [`attr_from_py`] refuses.
+/// Returns `ValueError` for values that [`attr_from_py`] rejects.
 pub fn named_attr_from_py(key: &str, v: &Bound<'_, PyAny>) -> PyResult<AttrValue> {
     attr_from_py(v).map_err(|e| {
         let py = v.py();
@@ -135,10 +140,10 @@ pub fn named_attr_from_py(key: &str, v: &Bound<'_, PyAny>) -> PyResult<AttrValue
     })
 }
 
-/// Attributes as a Python dict.
+/// Convert attributes to a Python dict.
 ///
 /// # Errors
-/// As for [`attr_to_py`].
+/// Returns the errors of [`attr_to_py`].
 pub fn attrs_to_py<'py>(py: Python<'py>, attrs: &Attrs) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     for (k, v) in attrs {
@@ -147,10 +152,10 @@ pub fn attrs_to_py<'py>(py: Python<'py>, attrs: &Attrs) -> PyResult<Bound<'py, P
     Ok(d)
 }
 
-/// Attributes from a Python dict of `str` keys.
+/// Convert attributes from a Python dict with `str` keys.
 ///
 /// # Errors
-/// `TypeError` if `d` is not a dict; otherwise as for [`attr_from_py`].
+/// Returns `TypeError` if `d` is not a dict, and otherwise the errors of [`attr_from_py`].
 pub fn attrs_from_py(d: &Bound<'_, PyAny>) -> PyResult<Attrs> {
     let d = d
         .cast::<PyDict>()
@@ -166,11 +171,11 @@ pub fn attrs_from_py(d: &Bound<'_, PyAny>) -> PyResult<Attrs> {
 
 // ----- values -----
 
-/// `i64` nanosecond counts viewed as numpy's `dtype` (`"datetime64[ns]"` or
-/// `"timedelta64[ns]"`): moved, not copied.
+/// View `i64` nanosecond counts as the NumPy `dtype` `"datetime64[ns]"` or
+/// `"timedelta64[ns]"`, by moving them without a copy.
 ///
 /// # Errors
-/// As numpy's `view`.
+/// Returns the errors of the NumPy method `view`.
 pub fn nanos_into_numpy<'py>(
     py: Python<'py>,
     ns: ArrayD<i64>,
@@ -181,13 +186,15 @@ pub fn nanos_into_numpy<'py>(
         .call_method1("view", (dtype,))
 }
 
-/// Values as numpy. Numbers move into the array without a copy; text becomes an object
-/// array of `str`, and date-times and durations `datetime64[ns]` and `timedelta64[ns]` (one
-/// copy, to `i64`).
+/// Convert values to NumPy.
+/// Numbers move into the array without a copy.
+/// Text becomes an object array of `str`.
+/// Date-times and durations become `datetime64[ns]` and `timedelta64[ns]`, with one copy, to
+/// `i64`.
 ///
 /// # Errors
-/// `TypeError` for CF dates, which numpy has no type for, and for element types annoray adds
-/// later.
+/// Returns `TypeError` for CF dates, which NumPy has no type for, and for element types that a
+/// later annoray adds.
 pub fn into_numpy(py: Python<'_>, t: TypedArray<Owned>) -> PyResult<Bound<'_, PyAny>> {
     macro_rules! np {
         ($a:expr) => {
@@ -227,11 +234,11 @@ pub fn into_numpy(py: Python<'_>, t: TypedArray<Owned>) -> PyResult<Bound<'_, Py
     })
 }
 
-/// A numpy array of numbers, booleans or complex numbers (any layout and byte order) as
-/// typed values: one copy.
+/// Convert a NumPy array of numbers, booleans or complex numbers, of any layout and byte
+/// order, to typed values, with one copy.
 ///
 /// # Errors
-/// `TypeError` for other element types.
+/// Returns `TypeError` for other element types.
 pub fn numbers_from_numpy(arr: &Bound<'_, PyAny>) -> PyResult<TypedArray<Owned>> {
     let np = arr.py().import("numpy")?;
     // Native byte order (a view when it already is).
@@ -253,11 +260,12 @@ pub fn numbers_from_numpy(arr: &Bound<'_, PyAny>) -> PyResult<TypedArray<Owned>>
     )))
 }
 
-/// `i64` counts of a `datetime64` / `timedelta64` array in numpy's `unit`
-/// (`"datetime64[ns]"`, `"timedelta64[ns]"`, …), `i64::MIN` for NaT: one copy.
+/// Return the `i64` counts of a `datetime64` or `timedelta64` array in the NumPy `unit`
+/// (`"datetime64[ns]"`, `"timedelta64[ns]"`, …), with `i64::MIN` for NaT and one copy.
 ///
 /// # Errors
-/// As numpy's `astype`, for an array that is not of dates or durations.
+/// Returns the errors of the NumPy method `astype`, for an array that is not of dates or
+/// durations.
 pub fn nanos_from_numpy(arr: &Bound<'_, PyAny>, unit: &str) -> PyResult<ArrayD<i64>> {
     let ns = arr
         .call_method1("astype", (unit,))?
@@ -271,7 +279,7 @@ pub fn nanos_from_numpy(arr: &Bound<'_, PyAny>, unit: &str) -> PyResult<ArrayD<i
 
 // ----- numpy memory read in place -----
 
-/// A numpy array's memory read in place: the array stays alive with this.
+/// The memory of a NumPy array, read in place, which keeps the array alive.
 struct NumpyBuffer<T> {
     view: ndarray::RawArrayView<T, IxDyn>,
     _owner: Py<PyAny>,
@@ -296,15 +304,19 @@ impl<T: Element> ExternalBuffer for NumpyBuffer<T> {
     }
 }
 
-/// `arr` as memory annoray reads in place, if it is an aligned numpy array of a type annoray
-/// stores as it is (numbers, booleans and complex numbers in native byte order,
-/// `datetime64[ns]`, `timedelta64[ns]`). Any layout is kept. `None` otherwise (to copy).
+/// Return `arr` as memory that annoray reads in place, if it is an aligned NumPy array of a
+/// type that annoray stores as it is.
+/// Those types are numbers, booleans and complex numbers in native byte order,
+/// `datetime64[ns]` and `timedelta64[ns]`.
+/// Any layout is kept.
+/// Returns `None` otherwise, and the caller then copies the values.
 ///
-/// The caller must make sure nothing writes to the array's memory while the result lives. For
-/// an array of the user's this is their promise (`copy=False`).
+/// The caller must ensure that nothing writes to the memory of the array while the result
+/// lives.
+/// For an array that the user supplied, this is the promise of the user (`copy=False`).
 ///
 /// # Errors
-/// If numpy's attributes cannot be read.
+/// Returns an error if the attributes of the NumPy array cannot be read.
 pub fn numpy_buffer(arr: &Bound<'_, PyAny>) -> PyResult<Option<Arc<dyn ExternalBuffer>>> {
     let np = arr.py().import("numpy")?;
     if !arr.get_type().is(&np.getattr("ndarray")?)

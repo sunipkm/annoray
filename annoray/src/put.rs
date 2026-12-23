@@ -1,26 +1,32 @@
-//! `put`: a copy of a data array with the values at chosen positions replaced.
+//! The `put` operation: a copy of a data array with the values at chosen positions replaced.
 //!
-//! annoray's values are immutable from Python: an object's data never changes underneath a
-//! reference to it. `put` is the update: it returns a new array and leaves the original as it
-//! was, so there is no question of which objects a write reaches (xarray's `da[...] = v`
-//! reaches views but not copies, depending on how they were selected).
+//! The values of annoray are immutable from Python: the data of an object never changes underneath
+//! a reference to it.
+//! The `put` operation is the update: it returns a new array and leaves the original unchanged.
+//! The question of which objects a write reaches therefore does not arise; in xarray,
+//! `da[...] = v` reaches views but not copies, depending on how they were selected.
 //!
-//! - **Where.** Per dimension, one position (the dimension is not part of the selection) or
-//!   a list of positions (orthogonal, as `isel` with arrays); dimensions not named are taken
-//!   whole. A position may appear once per dimension: repeating it would leave the result
-//!   depending on write order.
-//! - **Shape.** `value`'s dimensions are a subset of the selection's, each of the selection's
-//!   length; missing dimensions are broadcast. A dimension coordinate of `value` along a
-//!   selected dimension must equal the target's coordinate at the selected positions.
-//! - **Units.** `value` is converted into the target's unit. A unitless value stands beside
-//!   a unit only as the scalar NaN, or 0 for a ratio-scale or logarithmic unit (the `where`
-//!   rule).
-//! - **Element type.** The target's type never changes. Floats are rounded into a narrower
-//!   float; integers must fit the target integer type; a float goes into an integer array
-//!   only when it is an exact integer. Booleans, text, dates and durations go only into
-//!   arrays of their own type.
-//! - **Cost.** One copy of the target (lazy data is read without being cached); the write is
-//!   a strided assignment when each list of positions is evenly spaced.
+//! - **Positions.** Each dimension has one position (the dimension is then not part of the
+//!   selection) or a list of positions (orthogonal, as `isel` with arrays).
+//!   Dimensions not named are taken whole.
+//!   A position may appear once per dimension, because a repeated position would make the result
+//!   depend on the order of the writes.
+//! - **Shape.** The dimensions of `value` are a subset of those of the selection, each with the
+//!   length of the selection.
+//!   Missing dimensions are broadcast.
+//!   A dimension coordinate of `value` along a selected dimension must equal the coordinate of the
+//!   target at the selected positions.
+//! - **Units.** `value` is converted into the unit of the target.
+//!   A unitless value is accepted beside a unit only as the scalar NaN, or as 0 for a ratio-scale
+//!   or logarithmic unit (the `where` rule).
+//! - **Element type.** The type of the target never changes.
+//!   Floats are rounded into a narrower float.
+//!   Integers must fit the target integer type.
+//!   A float goes into an integer array only when it is an exact integer.
+//!   Booleans, text, dates and durations go only into arrays of their own type.
+//! - **Cost.** The operation makes one copy of the target, and lazy data is read without being
+//!   cached.
+//!   The write is a strided assignment when each list of positions is evenly spaced.
 
 use annoray_units::{Unit, UnitKind};
 use indexmap::IndexMap;
@@ -32,12 +38,12 @@ use crate::{
     VariableBase, View,
 };
 
-/// Where [`put`](DataArrayBase::put) writes along one dimension.
+/// The positions where [`put`](DataArrayBase::put) writes along one dimension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Positions {
-    /// One position; the dimension is not part of the selection (`value` must not have it).
+    /// One position; the dimension is not part of the selection, and `value` must not have it.
     At(usize),
-    /// These positions, in this order (the dimension is selected with this length).
+    /// These positions, in this order; the dimension is selected with this length.
     Each(Vec<usize>),
 }
 
@@ -53,7 +59,7 @@ enum Plan {
     Scattered(Vec<usize>),
 }
 
-/// Evenly spaced positions as a slice (any nonzero step, as ndarray's).
+/// Return evenly spaced positions as a slice, with any nonzero step, as ndarray permits.
 fn run(p: &[usize]) -> Option<Slice> {
     let (&first, rest) = p.split_first()?;
     let Some(&second) = rest.first() else {
@@ -83,7 +89,7 @@ fn run(p: &[usize]) -> Option<Slice> {
     Some(Slice::new(lo, Some(hi), step))
 }
 
-/// `true` when unitless `bare` may stand beside data in `unit` (the `where` rule).
+/// Whether unitless `bare` may stand beside data in `unit` (the `where` rule).
 fn bare_ok<R: Repr>(unit: &Unit, bare: &VariableBase<R>) -> bool {
     let scalar = |f: &dyn Fn(f64) -> bool| {
         bare.ndim() == 0 && !bare.is_lazy() && bare.to_f64().is_ok_and(|a| a.iter().all(|x| f(*x)))
@@ -110,7 +116,7 @@ fn is_float(d: DType) -> bool {
     matches!(d, DType::F32 | DType::F64)
 }
 
-/// `v` as values of `target`, under the module's rules.
+/// Convert `v` to values of `target`, under the rules of the module.
 fn fit(v: &TypedArray<View<'_>>, target: DType) -> Result<TypedArray<Owned>> {
     let from = v.dtype();
     if from == target {
@@ -143,8 +149,8 @@ fn fit(v: &TypedArray<View<'_>>, target: DType) -> Result<TypedArray<Owned>> {
     Err(mismatch())
 }
 
-/// Write `src` (already in the selection's dimension order, single-position axes absent)
-/// into `dst` at `plans`.
+/// Write `src`, already in the dimension order of the selection and without the single-position
+/// axes, into `dst` at `plans`.
 fn write<T: Clone>(dst: &mut ArrayD<T>, plans: &[Plan], src: ArrayViewD<'_, T>) -> Result<()> {
     // Single-position axes become length 1 in the source, so the shapes line up.
     let mut src = src;
@@ -206,22 +212,30 @@ fn write<T: Clone>(dst: &mut ArrayD<T>, plans: &[Plan], src: ArrayViewD<'_, T>) 
 }
 
 impl<S: Repr> DataArrayBase<S> {
-    /// A copy with the values at `at` replaced by `value`; name, coordinates, attributes and
-    /// encoding are kept and `self` is unchanged.
+    /// Return a copy with the values at `at` replaced by `value`.
+    /// The name, coordinates, attributes and encoding are kept, and `self` is unchanged.
     ///
-    /// - **Where:** per dimension, one position ([`Positions::At`]; the dimension leaves the
-    ///   selection) or a list ([`Positions::Each`], orthogonal as `isel` with arrays);
-    ///   dimensions not named are taken whole. A position may appear once per dimension.
-    /// - **Shape:** `value`'s dimensions are a subset of the selection's, each of the
-    ///   selection's length; missing dimensions are broadcast. A dimension coordinate of
-    ///   `value` along a selected dimension must equal `self`'s at the selected positions.
-    /// - **Units:** `value` is converted into `self`'s unit; a unitless value stands beside a
-    ///   unit only as the scalar NaN, or 0 for a ratio-scale or logarithmic unit.
-    /// - **Element type:** never changes. Floats round into a narrower float; integers must
-    ///   fit; a float goes into an integer array only as an exact integer; booleans, text,
-    ///   dates and durations only into arrays of their own type.
-    /// - **Cost:** one copy of `self` (lazy data is read without being cached); evenly spaced
-    ///   positions are written by a strided assignment.
+    /// - **Positions:** each dimension has one position ([`Positions::At`]; the dimension leaves
+    ///   the
+    ///   selection) or a list ([`Positions::Each`], orthogonal as `isel` with arrays).
+    ///   Dimensions not named are taken whole.
+    ///   A position may appear once per dimension.
+    /// - **Shape:** the dimensions of `value` are a subset of those of the selection, each with the
+    ///   length of the selection.
+    ///   Missing dimensions are broadcast.
+    ///   A dimension coordinate of `value` along a selected dimension must equal that of `self` at
+    ///   the
+    ///   selected positions.
+    /// - **Units:** `value` is converted into the unit of `self`.
+    ///   A unitless value is accepted beside a unit only as the scalar NaN, or as 0 for a
+    ///   ratio-scale
+    ///   or logarithmic unit.
+    /// - **Element type:** the element type never changes.
+    ///   Floats are rounded into a narrower float, and integers must fit.
+    ///   A float goes into an integer array only as an exact integer.
+    ///   Booleans, text, dates and durations go only into arrays of their own type.
+    /// - **Cost:** the method makes one copy of `self`, and lazy data is read without being cached.
+    ///   Evenly spaced positions are written by a strided assignment.
     ///
     /// ```
     /// use annoray::{DataArray, Name, Positions, Variable};
@@ -238,10 +252,11 @@ impl<S: Repr> DataArrayBase<S> {
     /// ```
     ///
     /// # Errors
-    /// [`CoreError::NoSuchDim`]; [`CoreError::Put`] for positions out of range or repeated,
-    /// or a `value` whose dimensions or coordinates do not fit the selection; unit errors;
-    /// [`CoreError::DTypeMismatch`] or [`CoreError::Cast`] when `value` does not fit the
-    /// element type; read errors for lazy data.
+    /// [`CoreError::NoSuchDim`]; [`CoreError::Put`] for positions out of range or repeated, or a
+    /// `value` whose dimensions or coordinates do not fit the selection; unit errors;
+    /// [`CoreError::DTypeMismatch`] or [`CoreError::Cast`] when `value` does not fit the element
+    /// type;
+    /// and read errors for lazy data.
     pub fn put<R: Repr>(
         &self,
         at: &[(Name, Positions)],

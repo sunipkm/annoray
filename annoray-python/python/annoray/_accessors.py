@@ -1,7 +1,11 @@
-"""``register_dataarray_accessor`` / ``register_dataset_accessor``: custom namespaces
-(``da.myaccessor.method()``), as xarray's. An accessor is made on first access and cached
-for the object's lifetime; a name that is already an attribute (or, for datasets, shadows a
-variable) is registered with a warning, and the built-in attribute keeps precedence."""
+"""Custom namespaces (``da.myaccessor.method()``), registered as in xarray.
+
+The decorators are ``register_dataarray_accessor`` and ``register_dataset_accessor``.
+An accessor is created on first access and cached for the lifetime of the object.
+A name that is already an attribute of the class is registered with a warning, and the
+built-in attribute keeps precedence.
+On a Dataset, a registered accessor takes precedence over a variable of the same name in
+attribute access."""
 
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ _CACHE: dict[int, dict[str, Any]] = {}
 
 
 class AccessorRegistrationWarning(Warning):
-    """A registered accessor name is already taken."""
+    """A warning that a registered accessor name is already an attribute of the class."""
 
 
 def _register(kind: str, cls: type, name: str) -> Callable[[type], type]:
@@ -34,23 +38,24 @@ def _register(kind: str, cls: type, name: str) -> Callable[[type], type]:
 
 
 def register_dataarray_accessor(name: str) -> Callable[[type], type]:
-    """Register a custom accessor on DataArray objects: ``@register_dataarray_accessor("geo")``
-    then ``da.geo``; the class is called with the array."""
+    """Register a custom accessor on DataArray objects.
+
+    After ``@register_dataarray_accessor("geo")``, ``da.geo`` returns an instance of the
+    decorated class, created with the array."""
     from annoray._annoray import DataArray
 
     return _register("DataArray", DataArray, name)
 
 
 def register_dataset_accessor(name: str) -> Callable[[type], type]:
-    """Register a custom accessor on Dataset objects (see
-    ``register_dataarray_accessor``)."""
+    """Register a custom accessor on Dataset objects, as ``register_dataarray_accessor`` does."""
     from annoray._annoray import Dataset
 
     return _register("Dataset", Dataset, name)
 
 
 def lookup(obj: Any, kind: str, name: str) -> Any:
-    """The accessor ``name`` of ``obj`` (made once per object), or ``None``."""
+    """Return the accessor ``name`` of ``obj``, created once per object, or ``None``."""
     accessor = _REGISTRY[kind].get(name)
     if accessor is None:
         return None

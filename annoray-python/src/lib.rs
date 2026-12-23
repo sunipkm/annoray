@@ -1,11 +1,13 @@
-//! `annoray._annoray`: the Rust side of annoray's Python package.
+//! This crate is the extension module `annoray._annoray`, the Rust side of the Python package.
 //!
-//! - [`native`]: units-aware `DataArray` and `Dataset` backed by annoray.
-//! - [`tree`]: `DataTree`, a tree of datasets (netCDF-4 groups).
-//! - [`units`]: `Unit` and `Quantity`, the Rust unit system in Python.
-//! - [`raw`]: raw file access and writing for the xarray backend engine (`engine="annoray"`).
-//! - [`convert`]: values, labels, indexers and errors between Python and Rust.
-//! - [`interop`]: the exchange format of the `annoray-pyo3` crate, for other extensions.
+//! Its principal modules are listed below.
+//!
+//! - [`native`] defines the unit-aware `DataArray` and `Dataset`, backed by the `annoray` crate.
+//! - [`tree`] defines `DataTree`, a tree of datasets (netCDF-4 groups).
+//! - [`units`] defines `Unit` and `Quantity`, which expose the Rust units library to Python.
+//! - [`raw`] provides raw file access and writing for the xarray engine `engine="annoray"`.
+//! - [`convert`] converts values, labels, indexers and errors between Python and Rust.
+//! - [`interop`] implements the exchange format of the `annoray-pyo3` crate for other extensions.
 
 #![deny(missing_docs)]
 
@@ -39,7 +41,7 @@ use pyo3::prelude::*;
 #[global_allocator]
 static ALLOCATOR: alloc::Allocator = alloc::Allocator;
 
-/// The Rust extension module of annoray.
+/// Define the extension module `annoray._annoray`.
 #[pymodule]
 fn _annoray(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<raw::RawGroup>()?;
