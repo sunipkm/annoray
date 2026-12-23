@@ -13,15 +13,18 @@
 //!
 //! A **variable** is a dict with the following keys:
 //!
-//! | Key | Value |
-//! |---|---|
-//! | `"dims"` | tuple of `str` |
-//! | `"kind"` | `"number"`, `"text"`, `"datetime"`, `"timedelta"` or `"cfdate"` |
-//! | `"values"` | `number`: a numpy array of a numeric, `bool` or complex type; `text`: an object array of `str`; `datetime` / `timedelta`: `datetime64[ns]` / `timedelta64[ns]`; `cfdate`: a dict of arrays `year` (`int64`, `i64::MIN` for NaT), `month`, `day`, `hour`, `minute`, `second` (`uint8`) and `nanosecond` (`uint32`) |
-//! | `"calendar"` | the CF calendar of `cfdate` values, else `None` |
-//! | `"units"` | the unit as written, or `None` |
-//! | `"time_zone"` | the zone of `datetime` values, or `None` |
-//! | `"attrs"` | dict of `str` → `str`, list of `str`, or numeric numpy array / scalar |
+//! - `"dims"`: a tuple of `str`.
+//! - `"kind"`: `"number"`, `"text"`, `"datetime"`, `"timedelta"` or `"cfdate"`.
+//! - `"values"`: for `number`, a NumPy array of a numeric, `bool` or complex type.
+//!   For `text`, an object array of `str`.
+//!   For `datetime` and `timedelta`, an array of `datetime64[ns]` or `timedelta64[ns]`.
+//!   For `cfdate`, a dict of the arrays `year` (`int64`, with `i64::MIN` for NaT), `month`,
+//!   `day`, `hour`, `minute`, `second` (`uint8`) and `nanosecond` (`uint32`).
+//! - `"calendar"`: the CF calendar of `cfdate` values, and otherwise `None`.
+//! - `"units"`: the unit as written, or `None`.
+//! - `"time_zone"`: the time zone of `datetime` values, or `None`.
+//! - `"attrs"`: a dict from `str` to `str`, to a list of `str`, or to a numeric NumPy array or
+//!   scalar.
 //!
 //! A **data array** is `{"name", "variable", "coords"}`, where `coords` maps names to
 //! variables.

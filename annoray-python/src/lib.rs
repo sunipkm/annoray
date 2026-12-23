@@ -10,6 +10,8 @@
 //! - [`interop`] implements the exchange format of the `annoray-pyo3` crate for other extensions.
 
 #![deny(missing_docs)]
+// The crate is not published: its documentation describes its private modules.
+#![allow(rustdoc::private_intra_doc_links)]
 
 mod alloc;
 mod calculus;

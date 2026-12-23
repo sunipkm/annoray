@@ -357,7 +357,7 @@ The light year and the parsec follow from the exact astronomical unit and the Ju
 | light year                    | `ly`                  | `9460730472580800 m`   |
 | parsec                        | `pc`                  | `648000/pi au`         |
 
-### Symbols to read carefully
+### Symbols to Read Carefully
 
 Some short symbols mean something other than a guess might suggest.
 The meanings below are those of UDUNITS, and therefore of CF, or the established ones:

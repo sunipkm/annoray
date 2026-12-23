@@ -52,7 +52,7 @@ def test_documented_unit(name: str, symbol: str, value: str) -> None:
 def test_symbols_to_read_carefully_parse() -> None:
     text = (
         PAGE.read_text(encoding="utf-8")
-        .split("### Symbols to read carefully", 1)[1]
+        .split("### Symbols to Read Carefully", 1)[1]
         .split("\n## ", 1)[0]
     )
     for line in text.splitlines():

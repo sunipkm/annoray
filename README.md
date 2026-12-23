@@ -75,7 +75,7 @@ The workspace publishes the following crates.
 | [`annoray-units`](crates/annoray-units)   | A standalone units library: the UDUNITS-2 and CF grammar, exact conversion, CF calendars, dimension-typed quantities, and optional `uom` and `whippyunits` bridges. |
 | [`annoray-hdf5`](crates/annoray-hdf5)     | A standalone pure-Rust HDF5 reader and writer, with every layout and chunk index and the HDF5 filters.                                                              |
 | [`annoray-zarr`](crates/annoray-zarr)     | A standalone pure-Rust Zarr v2 and v3 reader and writer for local stores, with sharding and consolidated metadata.                                                  |
-| [`annoray-codecs`](crates/annoray-codecs) | The standalone compression codecs shared by the HDF5 and Zarr crates: Blosc, bzip2, zlib/gzip, Zstandard, LZ4, shuffles and CRCs.                                   |
+| [`annoray-codecs`](crates/annoray-codecs) | The standalone compression codecs shared by the HDF5 and Zarr crates: Blosc, Blosc2, bzip2, zlib/gzip, Zstandard, LZ4, ZFP, SZ 2, SZ3, shuffles and CRCs.           |
 | [`annoray-macros`](crates/annoray-macros) | The `isel!` and `sel!` procedural macros, re-exported by `annoray`.                                                                                                 |
 
 The crates depend on each other as follows; the standalone crates do not depend on `annoray`.

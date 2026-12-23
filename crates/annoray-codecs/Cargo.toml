@@ -1,6 +1,6 @@
 [package]
 name = "annoray-codecs"
-description = "Pure-Rust compression codecs for scientific array formats (Blosc, bzip2, zlib/gzip, Zstandard, LZ4, shuffles, CRCs), safe on untrusted input"
+description = "Pure-Rust compression codecs for scientific array formats (Blosc, Blosc2, bzip2, zlib/gzip, Zstandard, LZ4, ZFP, SZ 2, SZ3, shuffles, CRCs), safe on untrusted input"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

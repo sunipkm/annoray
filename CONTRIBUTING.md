@@ -205,6 +205,8 @@ The first line of every doc comment and docstring is its summary, which stands a
   Reword the sentence so that it begins with a capital.
   A line may start with a code span, such as a command in backticks.
   This includes list items: an item after a lead-in sentence starts with a capital.
+  In a doc comment, a sentence that continues past the line length continues on the next line in lowercase where its words require.
+  Names whose standard spelling is lowercase keep it where they stand alone: a heading that consists of the package name (`# annoray`), and table cells that hold unit names (SI writes them in lowercase) or operation names.
 - An error message starts with a lowercase word and ends without a period, as is conventional in Rust and Python.
   It names the value at fault, such as the dimension, the variable or the unit.
 - Do not run a formatter over Markdown documents, because formatters join and rewrap lines.

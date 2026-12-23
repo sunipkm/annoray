@@ -17,7 +17,7 @@ It checks every annoray result against the result of xarray before timing it.
 The numbers were measured as follows:
 
 - **Times** are the medians of 3 runs, after a warm-up run, with the page cache warm.
-- **Peak memory** is the peak anonymous memory of the process while the timed runs execute, sampled from `/proc/self/status`.
+- **Peak memory** is the peak anonymous memory of the process while the timed runs execute, sampled from `/proc/self/status`, in GB (10⁹ bytes).
   It counts allocations only.
   It excludes the pages of memory-mapped files, which the operating system can reclaim.
 - **Isolation.** Each file case runs in a new process, and one result is alive at a time.
@@ -32,17 +32,17 @@ python bench_large.py --only io              # or: --only compute
 
 | File         | Operation                  | xarray time                | xarray memory | annoray time | annoray memory |
 | ------------ | -------------------------- | -------------------------- | ------------- | ------------ | -------------- |
-| uncompressed | open and load all          | 0.251 s (h5netcdf 0.191 s) | 4.61 GB       | 0.217 s      | 2.29 GB        |
-| zlib         | open and load all          | 2.071 s                    | 4.62 GB       | 0.592 s      | 2.54 GB        |
-| Zarr         | open and load all          | 0.499 s                    | 7.02 GB       | 0.988 s      | 2.95 GB        |
-| uncompressed | mean over time from disk   | 0.518 s (dask)             | 1.68 GB       | 0.258 s      | 0.16 GB        |
-| zlib         | mean over time from disk   | 2.253 s (dask)             | 1.41 GB       | 0.681 s      | 0.40 GB        |
-| Zarr         | mean over time from disk   | 0.617 s (dask)             | 0.64 GB       | 1.230 s      | 0.44 GB        |
+| uncompressed | open and load all          | 0.251 s (h5netcdf 0.191 s) | 4.72 GB       | 0.217 s      | 2.34 GB        |
+| zlib         | open and load all          | 2.071 s                    | 4.73 GB       | 0.592 s      | 2.60 GB        |
+| Zarr         | open and load all          | 0.499 s                    | 7.19 GB       | 0.988 s      | 3.02 GB        |
+| uncompressed | mean over time from disk   | 0.518 s (dask)             | 1.72 GB       | 0.258 s      | 0.16 GB        |
+| zlib         | mean over time from disk   | 2.253 s (dask)             | 1.44 GB       | 0.681 s      | 0.41 GB        |
+| Zarr         | mean over time from disk   | 0.617 s (dask)             | 0.66 GB       | 1.230 s      | 0.45 GB        |
 | uncompressed | one point, all times       | 0.105 s                    | 0.18 GB       | 0.011 s      | 0.06 GB        |
-| zlib         | one point, all times       | 1.954 s                    | 0.19 GB       | 0.380 s      | 0.28 GB        |
+| zlib         | one point, all times       | 1.954 s                    | 0.19 GB       | 0.380 s      | 0.29 GB        |
 | uncompressed | one day, whole grid        | 0.003 s                    | 0.09 GB       | 0.001 s      | 0.07 GB        |
-| —            | write netCDF-4 from memory | 4.649 s                    | 2.48 GB       | 4.841 s      | 2.31 GB        |
-| —            | write Zarr v3 from memory  | 1.190 s                    | 2.48 GB       | 4.513 s      | 2.76 GB        |
+| —            | write netCDF-4 from memory | 4.649 s                    | 2.54 GB       | 4.841 s      | 2.37 GB        |
+| —            | write Zarr v3 from memory  | 1.190 s                    | 2.54 GB       | 4.513 s      | 2.83 GB        |
 
 - **Reading.**
   - The annoray library loads a file with one copy of the data.

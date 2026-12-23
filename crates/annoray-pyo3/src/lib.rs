@@ -6,13 +6,14 @@
 //! `annoray.DataTree` objects through the boundary types of this crate.
 //! These types implement the PyO3 traits `FromPyObject` and `IntoPyObject`:
 //!
-//! | Rust | Python | Type |
-//! |---|---|---|
-//! | [`Unit`](annoray::Unit) | `annoray.Unit` (or a unit string, from Python) | [`ArUnit`] |
-//! | [`Quantity<K, T>`](annoray::units::Quantity) | `annoray.Quantity` (or a unit string, from Python) | [`ArQuantity`] |
-//! | [`DataArray`](annoray::DataArray) | `annoray.DataArray` | [`ArDataArray`]; [`ArDataArrayRef`] reads values in place |
-//! | [`Dataset`](annoray::Dataset) | `annoray.Dataset` | [`ArDataset`] |
-//! | [`DataTree`](annoray::DataTree) | `annoray.DataTree` | [`ArDataTree`] |
+//! - [`ArUnit`] carries a [`Unit`](annoray::Unit) as an `annoray.Unit`, and from Python also
+//!   accepts a unit string.
+//! - [`ArQuantity`] carries a [`Quantity<K, T>`](annoray::units::Quantity) as an
+//!   `annoray.Quantity`, and from Python also accepts a unit string.
+//! - [`ArDataArray`] carries a [`DataArray`](annoray::DataArray) as an `annoray.DataArray`.
+//!   [`ArDataArrayRef`] reads the values of an `annoray.DataArray` in place.
+//! - [`ArDataset`] carries a [`Dataset`](annoray::Dataset) as an `annoray.Dataset`.
+//! - [`ArDataTree`] carries a [`DataTree`](annoray::DataTree) as an `annoray.DataTree`.
 //!
 //! A downstream `#[pyfunction]` takes and returns them directly.
 //! The following example is that of `tests/ext`, which the tests build and run:
@@ -65,12 +66,17 @@
 //! place, and keeps it alive, together with the memory that the allocating module frees.
 //! Writing to such a value in Rust first copies it.
 //!
-//! | Direction | Copies of the values |
-//! |---|---|
-//! | Rust → Python, by value ([`ArDataArray`], [`ArDataset`], [`ArDataTree`]) | none (numbers move into numpy, which annoray reads in place), or one for values Rust itself only reads from Python |
-//! | Rust → Python, by reference (`&ArDataArray`, `&ArDataset`) | one |
-//! | Python → Rust ([`ArDataArray`], [`ArDataset`], [`ArDataArrayRef`]) | none, for numbers, date-times and durations (annoray lends read-only numpy views) |
-//! | Python → Rust ([`ArDataTree`]) | one (trees do not lend their values) |
+//! The values are copied as follows:
+//!
+//! - From Rust to Python by value ([`ArDataArray`], [`ArDataset`], [`ArDataTree`]), numbers move
+//!   into NumPy without a copy, and annoray reads them in place.
+//!   Values that Rust reads in place from a NumPy array take one copy.
+//! - From Rust to Python by reference (`&ArDataArray`, `&ArDataset`), the values take one copy.
+//! - From Python to Rust ([`ArDataArray`], [`ArDataset`], [`ArDataArrayRef`]), numbers,
+//!   date-times and durations are read in place without a copy, because annoray lends read-only
+//!   NumPy views.
+//! - From Python to Rust ([`ArDataTree`]), the values take one copy, because trees do not lend
+//!   their values.
 //!
 //! Units defined at run time ([`define_unit`](annoray::units::define_unit)) belong to one
 //! extension module.

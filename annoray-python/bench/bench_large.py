@@ -124,7 +124,7 @@ def anon_gb():
         with open("/proc/self/status") as f:
             for line in f:
                 if line.startswith("RssAnon:"):
-                    return int(line.split()[1]) / 1e6
+                    return int(line.split()[1]) * 1024 / 1e9  # "kB" here is KiB
     except OSError:
         return None
 peak = [0.0]
@@ -144,7 +144,9 @@ for _ in range(P["repeat"]):
     s = time.perf_counter(); out = run(); ts.append(time.perf_counter() - s)
 done[0] = True
 sampler.join()
-mem = peak[0] if anon_gb() is not None else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+# ru_maxrss is in KiB on Linux and in bytes on macOS.
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+mem = peak[0] if anon_gb() is not None else (rss if sys.platform == "darwin" else rss * 1024) / 1e9
 print(json.dumps({{"t": statistics.median(ts), "rss_gb": mem}}))
 """
 
